@@ -8,6 +8,7 @@ import { AttentionVisualizer } from "./components/AttentionVisualizer";
 import { TrainingDashboard } from "./components/TrainingDashboard";
 import { GenerationPlayground } from "./components/GenerationPlayground";
 import { TestRunner } from "./components/TestRunner";
+import { AgentChat } from "./components/AgentChat";
 import { ModelConfigUI, SystemStatusIndicators } from "./types";
 
 export default function App() {
@@ -88,6 +89,7 @@ export default function App() {
         {activeTab === "attention" && <AttentionVisualizer />}
         {activeTab === "training" && <TrainingDashboard />}
         {activeTab === "generation" && <GenerationPlayground />}
+        {activeTab === "agent" && <AgentChat />}
         {activeTab === "tests" && <TestRunner />}
       </main>
 

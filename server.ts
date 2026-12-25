@@ -50,6 +50,9 @@ const KODRA_BACKEND_URL =
 const KODRA_CORE_DIR = path.resolve(REPO_ROOT, process.env.KODRA_CORE_DIR || "./kodra-core");
 
 const PROXY_TIMEOUT_MS = resolvePort(process.env.KODRA_PROXY_TIMEOUT_MS, 15000);
+// Agent runs take minutes (multiple model + tool steps), far beyond the
+// normal proxy timeout.
+const AGENT_PROXY_TIMEOUT_MS = resolvePort(process.env.KODRA_AGENT_PROXY_TIMEOUT_MS, 300000);
 
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.KODRA_ALLOWED_ORIGINS);
 
@@ -154,11 +157,16 @@ async function startServer() {
     return proxyRequest(req, res);
   }
 
-  async function proxyRequest(req: express.Request, res: express.Response, upstreamPath?: string) {
+  async function proxyRequest(
+    req: express.Request,
+    res: express.Response,
+    upstreamPath?: string,
+    timeoutMs: number = PROXY_TIMEOUT_MS
+  ) {
     const url = `${KODRA_BACKEND_URL}${upstreamPath || req.originalUrl}`;
     logDebug(`Proxying ${req.method} ${req.originalUrl} -> ${url}`);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -191,7 +199,7 @@ async function startServer() {
       console.error(`[Kodra AI Agent] Proxy error for ${req.originalUrl}: ${timedOut ? "timeout" : err?.message}`);
       res.status(503).json({
         success: false,
-        error: timedOut ? `Backend request timed out after ${PROXY_TIMEOUT_MS}ms` : "Backend unavailable",
+        error: timedOut ? `Backend request timed out after ${timeoutMs}ms` : "Backend unavailable",
         indicators: {
           backend_connected: false,
           model_initialized: false,
@@ -254,6 +262,9 @@ async function startServer() {
   app.get("/api/train/metrics", proxyToPy);
   app.post("/api/tests/run", requireApiKey, proxyToPy);
   app.get("/api/agent/status", proxyToPy);
+  app.post("/api/agent/run", requireApiKey, (req, res) =>
+    proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS)
+  );
   // Gateway path differs from the backend's /api/health, so pass it
   // explicitly instead of proxying the request path (which 404s upstream).
   app.get("/api/backend-health", (req, res) => proxyRequest(req, res, "/api/health"));

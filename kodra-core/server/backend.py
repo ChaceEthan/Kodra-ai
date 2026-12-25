@@ -27,7 +27,7 @@ from training.trainer import Trainer
 from inference.generator import CodeGenerator
 from training.utils import get_device, set_seed
 from server.auth import is_authorized
-from server.schemas import GenerateReq, TokenizeReq
+from server.schemas import AgentRunReq, GenerateReq, TokenizeReq
 
 RUNTIME = load_runtime_config(kodra_core_dir=SYS_DIR)
 
@@ -263,6 +263,39 @@ def agent_status():
         "repository_vector_index_status": "NOT_YET_IMPLEMENTED",
         "vector_db_provider": RUNTIME.vector_db_provider,
     }
+
+
+@app.post("/api/agent/run", dependencies=[Depends(require_api_key)])
+def agent_run(req: AgentRunReq):
+    """Dashboard Agent Chat: run one agent task server-side.
+
+    Sync def on purpose - FastAPI runs it in a threadpool, so the
+    blocking provider/tool loop does not stall the event loop. The
+    workspace is the repo root (parent of kodra-core); on hosted
+    deployments (Render) that filesystem is ephemeral. Logic and the
+    approval rules live in server/agent_api.py.
+    """
+    from agent.providers import ProviderError, build_provider
+    from server.agent_api import AgentBusyError, run_agent_task
+
+    try:
+        provider = build_provider("gemini")
+    except ProviderError as e:
+        # Clear setup message; ProviderError never contains the key.
+        raise HTTPException(status_code=503, detail=str(e))
+    workspace = os.path.abspath(os.path.join(SYS_DIR, ".."))
+    try:
+        return run_agent_task(
+            req.task,
+            req.mode,
+            req.approve_mutations,
+            req.max_steps,
+            provider,
+            workspace,
+            trained_checkpoint_loaded=state.trained_checkpoint_loaded,
+        )
+    except AgentBusyError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 @app.get("/api/model-info")

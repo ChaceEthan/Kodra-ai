@@ -26,6 +26,17 @@ except `run_terminal`, which always prompts and is disabled by default).
 `--model` overrides the provider model (`KODRA_AGENT_MODEL`, default
 `gemini-2.5-flash`).
 
+## Dashboard Agent Chat
+
+`POST /api/agent/run` (API-key protected, logic in `server/agent_api.py`)
+runs one task server-side for the dashboard's Agent Chat tab, using the
+server's `GEMINI_API_KEY` and the repo root as workspace. It is stricter
+than the CLI: `ask` mode is read-only; `run` mode mutates only when the
+request explicitly sets `approve_mutations` for that task;
+`run_terminal` is never approved from the web; one run at a time (409
+while busy). On Render the workspace filesystem is ephemeral, so file
+changes do not survive redeploys/restarts.
+
 ## What's implemented
 
 | Module | Status |

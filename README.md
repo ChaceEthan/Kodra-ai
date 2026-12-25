@@ -126,6 +126,15 @@ Mutating tools prompt for approval (`--yes` auto-approves except
 `run_terminal`, which always prompts and is disabled by default). See
 [kodra-core/agent/README.md](kodra-core/agent/README.md).
 
+The dashboard also has an **Agent Chat** tab (`POST /api/agent/run`,
+API-key protected) that runs the same loop server-side with the
+server's `GEMINI_API_KEY` — this is how the agent works on the Render
+deployment. **Ask** mode is read-only. **Run** mode changes files only
+when you tick "Approve file changes for this task"; changes land in the
+server workspace, which is **ephemeral on Render** (lost on
+redeploy/restart). Terminal commands are never approved from the web,
+and only one agent task runs at a time.
+
 ### Tests
 ```bash
 npm run lint          # TypeScript type check

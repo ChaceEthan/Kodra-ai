@@ -1,0 +1,79 @@
+"""
+Dashboard Agent Chat logic (torch-free, unit-testable).
+
+The FastAPI endpoint in server/backend.py is a thin wrapper around
+run_agent_task(); keeping the logic here means tests can drive it with a
+ScriptedProvider and a temp workspace without importing torch or the
+full backend.
+
+Safety model for the web surface (stricter than the CLI, where a human
+approves each tool call interactively):
+- mode="ask" is read-only: mutating tools are denied outright.
+- mode="run" only executes mutating tools when the user explicitly
+  ticked "approve file changes" for that task (approve_mutations).
+- run_terminal is NEVER approved from the web, regardless of mode or
+  the approval checkbox.
+- One run at a time per process; concurrent requests get AgentBusyError.
+"""
+import threading
+from typing import Any, Callable, Dict
+
+from agent.context import AgentContext
+from agent.providers import ModelProvider
+from agent.runtime import AgentRuntime
+
+_run_lock = threading.Lock()
+
+
+class AgentBusyError(RuntimeError):
+    """Another agent run is already in progress."""
+
+
+def make_approval_callback(mode: str, approve_mutations: bool) -> Callable[[str, Dict[str, Any], str], bool]:
+    """Approval decision for one web-submitted task. Pure and testable."""
+    def approve(tool_name: str, args: Dict[str, Any], rationale: str) -> bool:
+        if tool_name == "run_terminal":
+            return False  # never from the web, no exceptions
+        return mode == "run" and bool(approve_mutations)
+    return approve
+
+
+def run_agent_task(
+    task: str,
+    mode: str,
+    approve_mutations: bool,
+    max_steps: int,
+    provider: ModelProvider,
+    workspace: str,
+    trained_checkpoint_loaded: bool = False,
+) -> Dict[str, Any]:
+    """Run one agent task and return a JSON-ready result dict.
+
+    Raises AgentBusyError if another run holds the lock.
+    """
+    if not _run_lock.acquire(blocking=False):
+        raise AgentBusyError("An agent task is already running. Wait for it to finish, then retry.")
+    try:
+        context = AgentContext.build(
+            workspace,
+            trained_checkpoint_loaded=trained_checkpoint_loaded,
+            external_model_provider=True,
+        )
+        runtime = AgentRuntime(context)
+        result = runtime.run_task(
+            task,
+            provider,
+            approval_callback=make_approval_callback(mode, approve_mutations),
+            max_steps=max_steps,
+            read_only=(mode == "ask"),
+        )
+        return {
+            "success": result.status == "completed",
+            "status": result.status,
+            "message": result.message,
+            "final_answer": result.final_answer,
+            "steps": result.steps,
+            "mode": mode,
+        }
+    finally:
+        _run_lock.release()
