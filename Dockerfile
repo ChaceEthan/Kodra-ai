@@ -12,8 +12,10 @@ WORKDIR /app
 # Python dependencies first (better layer caching). CPU-only torch wheel:
 # the default PyPI wheel pulls several GB of CUDA libraries.
 COPY kodra-core/requirements.txt ./kodra-core/requirements.txt
+# --extra-index-url (not --index-url): torch's dependencies such as
+# typing-extensions live on PyPI, not on the PyTorch index.
 RUN pip3 install --no-cache-dir --break-system-packages \
-      --index-url https://download.pytorch.org/whl/cpu torch \
+      --extra-index-url https://download.pytorch.org/whl/cpu torch \
  && pip3 install --no-cache-dir --break-system-packages \
       -r kodra-core/requirements.txt
 
