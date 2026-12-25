@@ -145,6 +145,8 @@ def _public(job: Dict[str, Any]) -> Dict[str, Any]:
         "changed_files": list(job["changed_files"]),
         "branch": job["branch"],
         "summary": job["summary"],
+        "provider_mode": job.get("provider_mode"),
+        "last_brain": job.get("last_brain"),
         "error": job["error"],
         "log": list(job["log"]),
         "created_at": job["created_at"],
@@ -198,6 +200,7 @@ def start_job(repo: str, issue: Optional[int] = None,
             "issue": issue, "task": cleaned_task, "dry_run": bool(dry_run),
             "pr_url": None, "changed_files": [], "branch": None,
             "summary": None, "error": None, "log": [],
+            "provider_mode": None, "last_brain": None,
             "created_at": time.time(), "finished_at": None,
         }
         _jobs[job_id] = job
@@ -222,6 +225,8 @@ def start_job(repo: str, issue: Optional[int] = None,
                 job["changed_files"] = list(result.get("changed_files") or [])
                 job["branch"] = result.get("branch")
                 job["summary"] = result.get("summary")
+                job["provider_mode"] = result.get("provider_mode")
+                job["last_brain"] = result.get("last_brain")
         except Exception as e:  # GitHubFixError or unexpected; redact both
             with _lock:
                 job["status"] = "error"

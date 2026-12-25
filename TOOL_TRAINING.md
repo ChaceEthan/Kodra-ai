@@ -108,10 +108,12 @@ held-out tasks the generator never produced:
 
 ## Hybrid fallback (the realistic deployment)
 
-Even after gates pass, ship hybrid first: KodraGPT drives the loop;
-on planner error after retries, provider-style failure, or step budget
-exceeded, fall back to Gemini (if quota allows) or stop with a clear
-message. Log which brain handled each run. Only when hybrid logs show
+Hybrid mode is implemented (`KODRA_AGENT_PROVIDER=hybrid`, default
+stays `gemini`): KodraGPT drives the loop;
+on invalid JSON, no checkpoint, or context overflow it falls back to
+Gemini for that step (if quota allows); kodra-only mode stops with a
+clear error instead. `provider_mode`/`last_brain` are reported per run
+and per step. Only when hybrid logs show
 KodraGPT succeeding alone on real tasks for weeks should Gemini become
 optional. Approval gates for mutating tools stay regardless of brain —
 that is a safety property of the runtime, not of the model.

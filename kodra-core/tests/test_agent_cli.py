@@ -36,7 +36,7 @@ class TestAgentCli(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key-not-real"}):
             code = cli.main(["status", "--workspace", self.workspace], out=self.out)
         self.assertEqual(code, 0)
-        self.assertIn("IMPLEMENTED_EXTERNAL_PROVIDER", self.output())
+        self.assertIn("IMPLEMENTED_PLUGGABLE_PROVIDER", self.output())
         self.assertIn("GEMINI_API_KEY: set", self.output())
         self.assertNotIn("test-key-not-real", self.output())
 

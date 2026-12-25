@@ -1,15 +1,18 @@
 """
 Model providers for the Kodra Agent loop.
 
-KodraGPT (Phase 1, ~4.83M parameters, character-level, no instruction
-tuning) cannot emit structured tool calls, so it cannot drive the agent
-loop yet. The loop therefore talks to a pluggable provider:
+The loop talks to a pluggable provider, selected by
+KODRA_AGENT_PROVIDER=gemini|kodra|hybrid (default gemini, for safety):
 
-  - GeminiProvider: the default real provider, via Google's Gemini REST
-    API (stdlib urllib only - no new dependencies). This is an EXTERNAL
-    model acting as the agent's brain until KodraGPT is instruction-tuned
-    well enough to do it itself. Nothing here should be read as "KodraGPT
-    is the agent".
+  - GeminiProvider: external brain via Google's Gemini REST API
+    (stdlib urllib only - no new dependencies).
+  - KodraLocalProvider: the loaded KodraGPT checkpoint itself, prompted
+    in the exact tool-trajectory format it was fine-tuned on
+    (datasets/tool_dataset.py). EXPERIMENTAL: context is 256 tokens and
+    the model is ~5.85M params, so it can only handle tiny tasks; strict
+    JSON validation rejects anything that is not one planner step.
+  - HybridProvider: try KodraGPT first, fall back to Gemini on any
+    local failure (invalid JSON, no checkpoint, context overflow).
   - ScriptedProvider: canned responses for tests/demos, no network.
 
 A provider only turns (system prompt + conversation) into raw model text.
@@ -20,8 +23,9 @@ import json
 import os
 import urllib.error
 import urllib.request
+import threading
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Union
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -40,6 +44,38 @@ class _EmptyGeminiResponse(ProviderError):
         self.retryable = retryable
 
 
+PROVIDER_MODES = ("gemini", "kodra", "hybrid")
+DEFAULT_PROVIDER_MODE = "gemini"
+
+
+def resolve_provider_mode(name: Optional[str] = None) -> str:
+    """KODRA_AGENT_PROVIDER selection; default gemini (safe: KodraGPT
+    tool-calling is experimental and context-limited)."""
+    mode = (name or os.environ.get("KODRA_AGENT_PROVIDER")
+            or DEFAULT_PROVIDER_MODE).strip().lower()
+    if mode not in PROVIDER_MODES:
+        raise ProviderError(
+            f"Unknown KODRA_AGENT_PROVIDER {mode!r}. "
+            f"Available: {', '.join(PROVIDER_MODES)}.")
+    return mode
+
+
+# Process-wide "which brain answered last" for status endpoints.
+_last_brain_lock = threading.Lock()
+_last_brain: Optional[str] = None
+
+
+def _record_brain(brain: str) -> None:
+    global _last_brain
+    with _last_brain_lock:
+        _last_brain = brain
+
+
+def last_brain_used() -> Optional[str]:
+    with _last_brain_lock:
+        return _last_brain
+
+
 class ModelProvider(ABC):
     """Interface every agent-loop model provider implements."""
 
@@ -48,6 +84,18 @@ class ModelProvider(ABC):
     # PermissionPolicy uses this: autonomous mutation is allowed only with
     # a trained checkpoint OR an external provider (plus approval gates).
     is_external: bool = False
+    # Brain that produced the most recent completion ("gemini"/"kodra").
+    last_brain: Optional[str] = None
+    # True when a trained KodraGPT checkpoint backs this provider.
+    trained_checkpoint_loaded: Union[bool, Callable[[], bool]] = False
+
+    @property
+    def provider_mode(self) -> str:
+        return self.name
+
+    def has_trained_checkpoint(self) -> bool:
+        value = self.trained_checkpoint_loaded
+        return bool(value() if callable(value) else value)
 
     @abstractmethod
     def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
@@ -255,9 +303,12 @@ class GeminiProvider(ModelProvider):
         last_error: Optional[_EmptyGeminiResponse] = None
         for attempt_messages, low_thinking, budget in attempts:
             try:
-                return self._complete_once(system_prompt, attempt_messages,
+                text = self._complete_once(system_prompt, attempt_messages,
                                            low_thinking=low_thinking,
                                            context_budget=budget)
+                self.last_brain = "gemini"
+                _record_brain("gemini")
+                return text
             except _EmptyGeminiResponse as e:
                 last_error = e
                 if not e.retryable:
@@ -266,12 +317,242 @@ class GeminiProvider(ModelProvider):
             f"{last_error} Retried twice with low thinking and reduced "
             "context; try a narrower task.") from None
 
+class KodraLocalError(ProviderError):
+    """Local KodraGPT could not produce a valid planner step. In hybrid
+    mode this triggers Gemini fallback; in kodra-only mode it surfaces."""
+
+
+def format_tool_prompt(messages: List[Dict[str, str]],
+                       read_only: bool = False) -> str:
+    """Render runtime messages in the tool_dataset trajectory format.
+
+    The runtime's first user message is "Task: ...\\n\\nWorkspace
+    top-level entries:\\n..."; later user messages are Observations
+    (with a trailing "Reply with the next JSON step object." the
+    training data never had). The system prompt is NOT included: at
+    256 tokens it would not fit, and the fine-tune never saw it.
+    """
+    parts: List[str] = []
+    for i, msg in enumerate(messages):
+        content = str(msg.get("content", "")).strip()
+        if msg.get("role") == "assistant":
+            parts.append(f"### Assistant:\n{content}")
+        elif i == 0:
+            task = content[len("Task:"):].strip() if content.startswith("Task:") else content
+            if read_only:
+                task += "\nRead-only: do not change any files."
+            parts.append(f"### Task:\n{task}")
+        else:
+            obs = content
+            suffix = "\nReply with the next JSON step object."
+            if obs.endswith(suffix):
+                obs = obs[: -len(suffix)].rstrip()
+            parts.append(f"### Observation:\n{obs}")
+    parts.append("### Assistant:\n")
+    return "\n\n".join(parts)
+
+
+def parse_local_step(text: str) -> str:
+    """Strictly validate one planner JSON step; return canonical JSON.
+
+    Unlike Planner.parse (forgiving: fences/prose), the local model must
+    emit exactly one JSON object and nothing else (an <|endoftext|> or a
+    following trajectory marker may trail it). run_terminal is rejected:
+    it is never taught and never web-approved.
+    """
+    from agent.tool_registry import TOOL_REGISTRY
+
+    cleaned = (text or "").strip()
+    for marker in ("<|endoftext|>", "### Observation:", "### Assistant:",
+                   "### Task:"):
+        idx = cleaned.find(marker)
+        if idx != -1:
+            cleaned = cleaned[:idx].strip()
+    if not cleaned.startswith("{"):
+        raise KodraLocalError(
+            f"KodraGPT output is not a JSON step object: {cleaned[:120]!r}")
+    try:
+        obj, end = json.JSONDecoder().raw_decode(cleaned)
+    except ValueError as e:
+        raise KodraLocalError(
+            f"KodraGPT output is not valid JSON ({e}): {cleaned[:120]!r}") from None
+    if cleaned[end:].strip():
+        raise KodraLocalError(
+            "KodraGPT output has trailing text after the JSON step: "
+            f"{cleaned[end:end + 80]!r}")
+    if not isinstance(obj, dict) or set(obj) - {"tool", "args", "rationale", "final"}:
+        raise KodraLocalError(f"KodraGPT step has unexpected keys: {sorted(obj) if isinstance(obj, dict) else type(obj).__name__}")
+    if "final" in obj:
+        if set(obj) != {"final"} or not isinstance(obj["final"], str) \
+                or not obj["final"].strip():
+            raise KodraLocalError('KodraGPT "final" must be a non-empty string.')
+        return json.dumps({"final": obj["final"]})
+    tool = obj.get("tool")
+    if tool == "run_terminal":
+        raise KodraLocalError("KodraGPT chose run_terminal, which is never allowed here.")
+    if not isinstance(tool, str) or tool not in TOOL_REGISTRY:
+        raise KodraLocalError(f"KodraGPT chose unknown tool {tool!r}.")
+    args = obj.get("args", {})
+    if not isinstance(args, dict):
+        raise KodraLocalError(f'KodraGPT "args" for {tool} must be an object.')
+    rationale = obj.get("rationale", "")
+    if not isinstance(rationale, str):
+        raise KodraLocalError('KodraGPT "rationale" must be a string.')
+    return json.dumps({"tool": tool, "args": args, "rationale": rationale})
+
+
+class KodraLocalProvider(ModelProvider):
+    """KodraGPT checkpoint as the agent brain (experimental).
+
+    generate_fn(prompt, max_new_tokens, temperature) -> continuation text
+    (NOT prompt+continuation). count_tokens(text) -> int for the context
+    budget; defaults to a chars/3 estimate. Construction is torch-free:
+    agent/local_kodra.py wires the real model/tokenizer, reusing the
+    backend's already-loaded copy when running in the server.
+    """
+
+    name = "kodra"
+    is_external = False
+
+    def __init__(self, generate_fn: Callable[..., str],
+                 count_tokens: Optional[Callable[[str], int]] = None,
+                 context_length: int = 256,
+                 max_new_tokens: Optional[int] = None,
+                 temperature: Optional[float] = None,
+                 trained_checkpoint_loaded: Union[bool, Callable[[], bool]] = False):
+        self._generate = generate_fn
+        self._count = count_tokens or (lambda t: max(1, len(t) // 3))
+        self.context_length = int(context_length)
+        self.max_new_tokens = int(max_new_tokens or os.environ.get(
+            "KODRA_LOCAL_MAX_NEW_TOKENS", "96"))
+        self.temperature = float(temperature if temperature is not None
+                                 else os.environ.get("KODRA_LOCAL_TEMPERATURE", "0.1"))
+        self.trained_checkpoint_loaded = trained_checkpoint_loaded
+        self.last_brain = None
+
+    def _fit_prompt(self, messages: List[Dict[str, str]],
+                    read_only: bool) -> str:
+        budget = self.context_length - self.max_new_tokens
+        if budget <= 0:
+            raise KodraLocalError(
+                f"KodraGPT context ({self.context_length}) leaves no room "
+                f"for a {self.max_new_tokens}-token step.")
+        prompt = format_tool_prompt(messages, read_only=read_only)
+        if self._count(prompt) <= budget:
+            return prompt
+        # Compact: task + most recent assistant/observation only, with
+        # the observation truncated. Real repos overflow 256 tokens
+        # quickly; if even the compact form does not fit, fail clearly
+        # (hybrid then falls back to Gemini).
+        compact_msgs = [messages[0]] + list(messages[-2:]) if len(messages) > 2 else list(messages)
+        prompt = format_tool_prompt(compact_msgs, read_only=read_only)
+        while self._count(prompt) > budget and len(prompt) > 200:
+            # Shrink the last observation body, keep the markers/task.
+            head, sep, tail = prompt.rpartition("### Observation:\n")
+            if not sep or len(tail) < 80:
+                break
+            prompt = head + sep + tail[: len(tail) // 2] + "\n... [truncated]\n\n### Assistant:\n"
+        if self._count(prompt) > budget:
+            raise KodraLocalError(
+                f"Task context ({self._count(prompt)} tokens) exceeds "
+                f"KodraGPT's {self.context_length}-token window "
+                f"(budget {budget} + {self.max_new_tokens} generated). "
+                "Use hybrid/gemini mode or a narrower task.")
+        return prompt
+
+    def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
+        if not self.has_trained_checkpoint():
+            raise KodraLocalError(
+                "No trained KodraGPT checkpoint is loaded, so the local "
+                "provider cannot drive the agent. Train/publish a "
+                "checkpoint (TOOL_TRAINING.md) or use "
+                "KODRA_AGENT_PROVIDER=hybrid/gemini.")
+        if not messages:
+            raise KodraLocalError("No task message for KodraGPT.")
+        prompt = self._fit_prompt(messages, read_only="READ-ONLY" in (system_prompt or ""))
+        try:
+            continuation = self._generate(
+                prompt, max_new_tokens=self.max_new_tokens,
+                temperature=self.temperature)
+        except KodraLocalError:
+            raise
+        except Exception as e:
+            raise KodraLocalError(
+                f"KodraGPT generation failed: {e.__class__.__name__}: {e}") from None
+        step = parse_local_step(continuation)
+        self.last_brain = "kodra"
+        _record_brain("kodra")
+        return step
+
+
+class HybridProvider(ModelProvider):
+    """KodraGPT first, Gemini fallback on any local failure.
+
+    Both sides are built lazily via factories, so a missing checkpoint
+    does not break startup (it just always falls back) and a missing
+    GEMINI_API_KEY only matters if fallback is actually needed.
+    """
+
+    name = "hybrid"
+    is_external = True  # Gemini may drive; approval gates still apply
+
+    def __init__(self, local_factory: Callable[[], ModelProvider],
+                 gemini_factory: Callable[[], ModelProvider]):
+        self._local_factory = local_factory
+        self._gemini_factory = gemini_factory
+        self._local: Optional[ModelProvider] = None
+        self._gemini: Optional[ModelProvider] = None
+        self.last_brain = None
+        self.last_fallback_reason: Optional[str] = None
+        self.fallback_count = 0
+        self.local_success_count = 0
+
+    @property
+    def trained_checkpoint_loaded(self) -> bool:  # type: ignore[override]
+        try:
+            return self._get_local().has_trained_checkpoint()
+        except Exception:
+            return False
+
+    def _get_local(self) -> ModelProvider:
+        if self._local is None:
+            self._local = self._local_factory()
+        return self._local
+
+    def _get_gemini(self) -> ModelProvider:
+        if self._gemini is None:
+            self._gemini = self._gemini_factory()
+        return self._gemini
+
+    def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
+        try:
+            text = self._get_local().complete(system_prompt, messages)
+        except ProviderError as e:
+            self.last_fallback_reason = str(e)
+            self.fallback_count += 1
+            try:
+                text = self._get_gemini().complete(system_prompt, messages)
+            except ProviderError as gemini_error:
+                raise ProviderError(
+                    f"KodraGPT local step failed ({e}); Gemini fallback "
+                    f"also failed: {gemini_error}") from None
+            self.last_brain = "gemini"
+            _record_brain("gemini")
+            return text
+        self.local_success_count += 1
+        self.last_brain = "kodra"
+        _record_brain("kodra")
+        return text
+
+
 class ScriptedProvider(ModelProvider):
     """Deterministic provider for tests and demos: returns queued canned
     responses in order and records every call."""
 
     name = "scripted"
-    is_external = False
+    # Stands in for an external brain in tests/demos, so permission
+    # gating behaves as it does for Gemini.
+    is_external = True
 
     def __init__(self, responses: List[str]):
         self._responses = list(responses)
@@ -284,16 +565,30 @@ class ScriptedProvider(ModelProvider):
         return self._responses.pop(0)
 
 
-def build_provider(name: str = "gemini", model: Optional[str] = None,
-                   api_key: Optional[str] = None) -> ModelProvider:
-    """Factory for the CLI/runtime. Raises ProviderError with setup
-    instructions for unknown providers or a missing API key."""
-    normalized = (name or "gemini").strip().lower()
-    if normalized == "gemini":
+def build_provider(name: Optional[str] = None, model: Optional[str] = None,
+                   api_key: Optional[str] = None,
+                   local_factory: Optional[Callable[[], ModelProvider]] = None,
+                   ) -> ModelProvider:
+    """Factory honoring KODRA_AGENT_PROVIDER (default gemini).
+
+    kodra/hybrid resolve the local provider via agent/local_kodra.py,
+    which reuses the backend's loaded model when registered and
+    otherwise lazy-loads the checkpoint from disk (singleton). Tests may
+    inject local_factory to avoid torch entirely.
+    """
+    mode = resolve_provider_mode(name)
+    if mode == "gemini":
         return GeminiProvider(api_key=api_key, model=model)
-    raise ProviderError(
-        f"Unknown agent model provider '{name}'. Available: gemini "
-        "(set GEMINI_API_KEY; optionally KODRA_AGENT_MODEL). KodraGPT "
-        "itself cannot drive the agent loop yet - it has no instruction "
-        "tuning / tool-calling ability."
+
+    def make_local() -> ModelProvider:
+        if local_factory is not None:
+            return local_factory()
+        from agent.local_kodra import get_local_provider
+        return get_local_provider()
+
+    if mode == "kodra":
+        return make_local()
+    return HybridProvider(
+        local_factory=make_local,
+        gemini_factory=lambda: GeminiProvider(api_key=api_key, model=model),
     )

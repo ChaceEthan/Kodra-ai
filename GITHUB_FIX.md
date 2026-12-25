@@ -6,8 +6,10 @@ fix for you to review. Nothing is ever pushed to the default branch —
 the only branch pushed is `kodra/fix-issue-N` (or `kodra/fix-<slug>`
 for `--task`), and you merge the PR yourself.
 
-The agent loop is driven by Gemini (KodraGPT cannot emit tool calls
-yet), so both keys below are needed. Mutating agent tools are
+The agent brain is `KODRA_AGENT_PROVIDER=gemini` by default, `kodra`
+for the experimental local checkpoint, or `hybrid` (KodraGPT first,
+Gemini fallback on invalid JSON / no checkpoint / context overflow).
+Job results report `provider_mode` and `last_brain`. Mutating agent tools are
 auto-approved **only inside the temporary clone**; `run_terminal`
 stays disabled. If the agent makes no changes, no PR is opened.
 
@@ -50,7 +52,8 @@ python -m agent.github_fix --repo owner/name --issue 42 --dry-run
 
 Options: `--base <branch>` (default: the repo's default branch,
 usually `main`), `--max-steps N` (default 20), `--model <name>`,
-`--keep-workspace` (keep the temporary clone to inspect it).
+`--provider gemini|kodra|hybrid`, `--keep-workspace` (keep the
+temporary clone to inspect it).
 
 On success it prints the pull request URL. Review the diff on GitHub
 and merge it yourself — Kodra never merges.

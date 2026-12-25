@@ -229,6 +229,41 @@ class SystemState:
 state = SystemState()
 
 
+def _register_local_provider() -> None:
+    """Agent local brain reuses this process's model/tokenizer/generator
+    (never a second copy). Generation shares the single-flight lock with
+    /api/generate and is refused while training mutates the weights;
+    hybrid mode then falls back to Gemini."""
+    from agent.local_kodra import make_local_provider, register_shared_local_provider
+    from agent.providers import KodraLocalError
+
+    def generate(prompt: str, max_new_tokens: int, temperature: float) -> str:
+        with state._state_lock:
+            if state.training_running:
+                raise KodraLocalError("Training is running; local KodraGPT generation is unavailable.")
+        if not state._generate_lock.acquire(blocking=False):
+            raise KodraLocalError("A KodraGPT generation is already running.")
+        try:
+            if state.has_compatible_checkpoint() and not state.trained_checkpoint_loaded:
+                state.trainer.load_checkpoint(LATEST_CKPT_PATH)
+                state.trained_checkpoint_loaded = True
+            full = state.generator.generate(
+                prompt=prompt, max_new_tokens=max_new_tokens,
+                temperature=max(temperature, 0.01), top_k=1)
+        finally:
+            state._generate_lock.release()
+        decoded_prompt = state.tokenizer.decode(state.tokenizer.encode(prompt))
+        return full[len(decoded_prompt):] if full.startswith(decoded_prompt) else full
+
+    register_shared_local_provider(make_local_provider(
+        generate, tokenizer=state.tokenizer,
+        context_length=state.config.model.context_length,
+        trained_checkpoint_loaded=lambda: state.trained_checkpoint_loaded))
+
+
+_register_local_provider()
+
+
 # --- Auth ---
 # Request models live in server/schemas.py (validated, torch-free).
 def require_api_key(
@@ -299,25 +334,44 @@ def get_status():
 
 @app.get("/api/agent/status")
 def agent_status():
-    """Real, unembellished status of the Kodra Agent. The loop is
-    implemented but driven by an external model provider - KodraGPT
-    cannot emit tool calls yet (see agent/providers.py)."""
+    """Real, unembellished status of the Kodra Agent and its brain:
+    KODRA_AGENT_PROVIDER=gemini|kodra|hybrid (default gemini). Local
+    KodraGPT tool-calling is experimental (256-token context)."""
+    from agent.providers import ProviderError, last_brain_used, resolve_provider_mode
     from agent.runtime import KODRA_AGENT_RUNTIME_STATUS
     from agent.tool_registry import TOOL_REGISTRY
 
+    try:
+        provider_mode = resolve_provider_mode()
+        mode_error = None
+    except ProviderError as e:
+        provider_mode, mode_error = "invalid", str(e)
+    gemini_configured = bool(os.environ.get("GEMINI_API_KEY"))
+    kodra_ready = bool(state.trained_checkpoint_loaded)
+    provider_configured = {
+        "gemini": gemini_configured,
+        "kodra": kodra_ready,
+        "hybrid": gemini_configured or kodra_ready,
+    }.get(provider_mode, False)
     return {
         "success": True,
         "tools_implemented": sorted(TOOL_REGISTRY.keys()),
         "runtime_loop_status": KODRA_AGENT_RUNTIME_STATUS,
         "runtime_loop_note": (
-            "The agent loop (planner, approval-gated tools, CLI) is "
-            "implemented, but it is driven by an external model provider "
-            "(Gemini). KodraGPT itself has no instruction tuning / "
-            "tool-calling ability yet, so it cannot drive the loop alone."
+            "Brain: KODRA_AGENT_PROVIDER=gemini (default), kodra "
+            "(experimental local checkpoint, 256-token context, strict "
+            "JSON steps), or hybrid (KodraGPT first, Gemini fallback on "
+            "invalid JSON / no checkpoint / context overflow)."
         ),
-        "agent_loop_provider": "gemini (external)",
+        "agent_loop_provider": provider_mode,
+        "provider_mode": provider_mode,
+        "provider_mode_error": mode_error,
+        "last_brain_used": last_brain_used(),
+        "gemini_configured": gemini_configured,
+        "kodra_checkpoint_loaded": kodra_ready,
+        "kodra_context_length": state.config.model.context_length,
         # Boolean only - never expose the key itself.
-        "provider_configured": bool(os.environ.get("GEMINI_API_KEY")),
+        "provider_configured": provider_configured,
         "require_tool_approval": RUNTIME.require_tool_approval,
         "enable_terminal_tools": RUNTIME.enable_terminal_tools,
         "autonomous_mutation_requires_trained_checkpoint": True,
@@ -358,7 +412,7 @@ def agent_run(
     ):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
-    # Trivial greetings answer instantly without spending Gemini quota.
+    # Trivial greetings answer instantly without spending provider quota.
     if req.mode == "ask":
         reply = greeting_reply(req.task)
         if reply is not None:
@@ -369,10 +423,12 @@ def agent_run(
                 "final_answer": reply,
                 "steps": [],
                 "mode": req.mode,
+                "provider_mode": "greeting",
+                "last_brain": None,
             }
 
     try:
-        provider = build_provider("gemini")
+        provider = build_provider()  # KODRA_AGENT_PROVIDER
     except ProviderError as e:
         # Clear setup message; ProviderError never contains the key.
         raise HTTPException(status_code=503, detail=str(e))

@@ -174,7 +174,7 @@ class TestScriptedAndFactory(unittest.TestCase):
         self.assertEqual(provider.complete("s", [{"role": "user", "content": "a"}]), "one")
         self.assertEqual(provider.complete("s", [{"role": "user", "content": "b"}]), "two")
         self.assertEqual(len(provider.calls), 2)
-        self.assertFalse(provider.is_external)
+        self.assertTrue(provider.is_external)  # simulates external brain
         with self.assertRaises(ProviderError):
             provider.complete("s", [])
 

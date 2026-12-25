@@ -117,7 +117,7 @@ class TestAgentRuntime(unittest.TestCase):
         runtime = AgentRuntime(context)
         result = runtime.run_autonomous_task("fix the bug")
         self.assertEqual(result.status, "provider_required")
-        self.assertEqual(KODRA_AGENT_RUNTIME_STATUS, "IMPLEMENTED_EXTERNAL_PROVIDER")
+        self.assertEqual(KODRA_AGENT_RUNTIME_STATUS, "IMPLEMENTED_PLUGGABLE_PROVIDER")
 
 
 class TestPlanner(unittest.TestCase):
