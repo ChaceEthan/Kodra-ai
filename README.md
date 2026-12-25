@@ -104,9 +104,17 @@ npm run dev   # starts the Express gateway on :3000, which spawns the FastAPI ba
 cd kodra-core
 python -m scripts.verify_project       # end-to-end health check
 python -m pytest tests/ -q             # full test suite
-python -m training.train --epochs 5    # train Kodra Tiny locally (CPU-scale only)
+python ../scripts/download_corpus.py --output-dir ../data/corpus --max-mb 20  # permissive-license corpus
+python -m training.train --manifest ../data/corpus/manifest.json --tokenizer-type bpe --epochs 3 --require-ready
 python -m evaluation.evaluator --full  # LM + code-completion + syntax evaluation
 ```
+
+### Training KodraGPT
+
+Real corpus download (permissive licenses only), BPE tokenizer, Colab GPU
+notebook, and serving the trained checkpoint on Render via
+`KODRA_CHECKPOINT_URL` are documented step by step in
+[TRAINING.md](TRAINING.md). Notebook: `notebooks/kodra_train_colab.ipynb`.
 
 ### Kodra Agent CLI
 

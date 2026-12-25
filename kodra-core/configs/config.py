@@ -28,9 +28,26 @@ class TrainingConfig:
     mixed_precision: bool = True
 
 @dataclass
+class TokenizerConfig:
+    # "char" (Phase 1 default, tiny vocab) or "bpe" (byte-level BPE;
+    # vocab_size is the BPE target, ignored for char).
+    type: str = "char"
+    vocab_size: int = 4096
+
+    def __post_init__(self):
+        kind = (self.type or "char").strip().lower()
+        if kind not in ("char", "bpe"):
+            raise ValueError(f"tokenizer.type must be 'char' or 'bpe', got {self.type!r}")
+        self.type = kind
+        if kind == "bpe" and self.vocab_size < 300:
+            raise ValueError("tokenizer.vocab_size for BPE must be >= 300 (260 base + merges)")
+
+
+@dataclass
 class Config:
     model: ModelConfig = field(default_factory=ModelConfig)
     training: TrainingConfig = field(default_factory=TrainingConfig)
+    tokenizer: TokenizerConfig = field(default_factory=TokenizerConfig)
 
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "default_config.json")
 
@@ -42,13 +59,15 @@ def load_config(config_path: Optional[str] = None) -> Config:
             data = json.load(f)
         model_cfg = ModelConfig(**data.get("model", {}))
         train_cfg = TrainingConfig(**data.get("training", {}))
-        return Config(model=model_cfg, training=train_cfg)
+        tok_cfg = TokenizerConfig(**data.get("tokenizer", {}))
+        return Config(model=model_cfg, training=train_cfg, tokenizer=tok_cfg)
     return Config()
 
 def save_config(config: Config, config_path: str) -> None:
     data = {
         "model": asdict(config.model),
         "training": asdict(config.training),
+        "tokenizer": asdict(config.tokenizer),
     }
     os.makedirs(os.path.dirname(config_path), exist_ok=True)
     with open(config_path, "w", encoding="utf-8") as f:

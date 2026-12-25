@@ -14,5 +14,9 @@
     "weight_decay": 0.01,
     "warmup_steps": 100,
     "seed": 42
+  },
+  "tokenizer": {
+    "type": "char",
+    "vocab_size": 4096
   }
 }

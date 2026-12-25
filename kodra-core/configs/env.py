@@ -74,6 +74,14 @@ class RuntimeConfig:
     # implemented yet; nothing reads these two fields at runtime.
     vector_db_provider: str
     vector_db_path: str
+    # Trained-checkpoint persistence (see TRAINING.md): direct HTTPS URLs
+    # fetched once at startup into checkpoint_dir. Empty = local only.
+    checkpoint_url: str = ""
+    tokenizer_url: str = ""
+    # "char" (default) or "bpe"; a checkpoint with an embedded tokenizer
+    # overrides this. tokenizer_path points at a local tokenizer JSON.
+    tokenizer_type: str = "char"
+    tokenizer_path: str = ""
 
 
 def load_runtime_config(kodra_core_dir: Optional[str] = None) -> RuntimeConfig:
@@ -96,4 +104,8 @@ def load_runtime_config(kodra_core_dir: Optional[str] = None) -> RuntimeConfig:
         api_key=os.environ.get("KODRA_API_KEY", ""),
         vector_db_provider=os.environ.get("VECTOR_DB_PROVIDER", "local"),
         vector_db_path=os.environ.get("VECTOR_DB_PATH", os.path.join(core_dir, "data", "vector_store")),
+        checkpoint_url=os.environ.get("KODRA_CHECKPOINT_URL", ""),
+        tokenizer_url=os.environ.get("KODRA_TOKENIZER_URL", ""),
+        tokenizer_type=(os.environ.get("KODRA_TOKENIZER_TYPE", "char") or "char").strip().lower(),
+        tokenizer_path=os.environ.get("KODRA_TOKENIZER_PATH", ""),
     )
