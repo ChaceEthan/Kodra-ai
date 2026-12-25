@@ -14,7 +14,12 @@ class TransformerBlock(nn.Module):
         self.ln_2 = nn.LayerNorm(embedding_dim)
         self.mlp = FeedForward(embedding_dim, dropout)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, kv_cache=None, use_cache: bool = False):
+        if use_cache:
+            attn_out, new_cache = self.attn(self.ln_1(x), kv_cache=kv_cache, use_cache=True)
+            x = x + attn_out
+            x = x + self.mlp(self.ln_2(x))
+            return x, new_cache
         x = x + self.attn(self.ln_1(x))
         x = x + self.mlp(self.ln_2(x))
         return x

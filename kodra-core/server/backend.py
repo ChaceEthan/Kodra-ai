@@ -33,6 +33,19 @@ from server.schemas import AgentRunReq, GenerateReq, TokenizeReq
 
 RUNTIME = load_runtime_config(kodra_core_dir=SYS_DIR)
 
+# Torch defaults to one thread per host core. On a fractional-CPU host
+# (Render free is ~0.1 CPU but the machine has many cores) that massively
+# oversubscribes and generation thrashes for minutes. Cap it; override
+# with KODRA_TORCH_THREADS on bigger hosts.
+try:
+    torch.set_num_threads(max(1, int(os.environ.get("KODRA_TORCH_THREADS", "1"))))
+except Exception:
+    pass
+try:
+    torch.set_num_interop_threads(1)
+except Exception:
+    pass
+
 logging.basicConfig(level=getattr(logging, RUNTIME.log_level.upper(), logging.INFO))
 logger = logging.getLogger("kodra.backend")
 
@@ -151,6 +164,10 @@ class SystemState:
         self._ckpt_lock = threading.Lock()
         self._ckpt_cache_key: Optional[tuple] = None
         self._ckpt_cache_value: bool = False
+        # Single-flight generation: a gateway timeout does not cancel the
+        # backend work, so retries would otherwise stack concurrent
+        # generations on a tiny CPU and all of them time out.
+        self._generate_lock = threading.Lock()
 
         # Load a trained checkpoint eagerly if one already exists, so status
         # fields are accurate from the very first request.
@@ -415,19 +432,26 @@ def generate(req: GenerateReq):
             status_code=409,
             content={"success": False, "error": "Training is running; generation is unavailable until it stops"},
         )
-    has_ckpt = state.has_compatible_checkpoint()
-    if has_ckpt and not state.trained_checkpoint_loaded:
-        state.trainer.load_checkpoint(LATEST_CKPT_PATH)
-        state.trained_checkpoint_loaded = True
-
-    t0 = time.time()
-    generated = state.generator.generate(
-        prompt=req.prompt,
-        max_new_tokens=req.max_new_tokens,
-        temperature=req.temperature,
-        top_k=req.top_k,
-    )
-    t1 = time.time()
+    if not state._generate_lock.acquire(blocking=False):
+        return JSONResponse(
+            status_code=409,
+            content={"success": False, "error": "A generation is already running; try again in a few seconds"},
+        )
+    try:
+        has_ckpt = state.has_compatible_checkpoint()
+        if has_ckpt and not state.trained_checkpoint_loaded:
+            state.trainer.load_checkpoint(LATEST_CKPT_PATH)
+            state.trained_checkpoint_loaded = True
+        t0 = time.time()
+        generated = state.generator.generate(
+            prompt=req.prompt,
+            max_new_tokens=req.max_new_tokens,
+            temperature=req.temperature,
+            top_k=req.top_k,
+        )
+        t1 = time.time()
+    finally:
+        state._generate_lock.release()
 
     # Slice by the *decoded* prompt, not the raw prompt: characters outside
     # the tokenizer vocab are dropped on decode, so len(req.prompt) would

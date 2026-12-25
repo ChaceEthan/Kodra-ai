@@ -48,20 +48,29 @@ class KodraGPT(nn.Module):
     def forward(
         self,
         idx: torch.Tensor,
-        targets: Optional[torch.Tensor] = None
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        targets: Optional[torch.Tensor] = None,
+        kv_caches=None,
+        use_cache: bool = False,
+        start_pos: int = 0,
+    ):
         device = idx.device
         b, t = idx.size()
-        assert t <= self.config.context_length, f"Sequence length {t} exceeds context length {self.config.context_length}"
+        assert start_pos + t <= self.config.context_length, f"Sequence length {start_pos + t} exceeds context length {self.config.context_length}"
 
-        pos = torch.arange(0, t, dtype=torch.long, device=device).unsqueeze(0) # (1, t)
+        pos = torch.arange(start_pos, start_pos + t, dtype=torch.long, device=device).unsqueeze(0) # (1, t)
 
         tok_emb = self.wte(idx) # (b, t, n_embd)
         pos_emb = self.wpe(pos) # (1, t, n_embd)
         x = self.drop(tok_emb + pos_emb)
 
-        for block in self.h:
-            x = block(x)
+        new_caches = []
+        for i, block in enumerate(self.h):
+            if use_cache:
+                cache = kv_caches[i] if kv_caches is not None else None
+                x, new_cache = block(x, kv_cache=cache, use_cache=True)
+                new_caches.append(new_cache)
+            else:
+                x = block(x)
 
         x = self.ln_f(x)
 
@@ -73,6 +82,8 @@ class KodraGPT(nn.Module):
             logits = self.lm_head(x[:, -1:, :])
             loss = None
 
+        if use_cache:
+            return logits, loss, new_caches
         return logits, loss
 
     def count_parameters(self) -> int:
