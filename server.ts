@@ -37,7 +37,8 @@ dotenv.config({ path: path.join(REPO_ROOT, ".env") });
 // Bind localhost by default; set APP_HOST=0.0.0.0 only behind a trusted
 // network/reverse proxy (and set KODRA_API_KEY - see README "Security").
 const APP_HOST = process.env.APP_HOST || "127.0.0.1";
-const APP_PORT = resolvePort(process.env.APP_PORT, 3000);
+// APP_PORT wins locally; PaaS hosts (Render, Railway, Fly) inject PORT.
+const APP_PORT = resolvePort(process.env.APP_PORT || process.env.PORT, 3000);
 const APP_URL = process.env.APP_URL || `http://localhost:${APP_PORT}`;
 const LOG_LEVEL = (process.env.LOG_LEVEL || "INFO").toUpperCase();
 

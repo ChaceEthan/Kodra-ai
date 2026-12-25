@@ -1,0 +1,25 @@
+# Render Blueprint for Kodra AI.
+# Deploy: Render Dashboard -> New -> Blueprint -> select this repository.
+# Render will prompt for GEMINI_API_KEY (sync: false) during setup and
+# generate KODRA_API_KEY automatically. Never commit real keys here.
+services:
+  - type: web
+    name: kodra-ai
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/backend-health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_HOST
+        value: 0.0.0.0
+      # Protects mutating/file endpoints on the public URL. The dashboard
+      # prompts for this key once; read it in Render -> Environment.
+      - key: KODRA_API_KEY
+        generateValue: true
+      # Google AI Studio key driving the Kodra Agent loop. Entered in
+      # Render during Blueprint setup; stored only in Render.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: KODRA_AGENT_MODEL
+        value: gemini-2.5-flash

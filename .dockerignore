@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+dist
+.env
+.env.*
+!.env.example
+kodra-core/.venv
+kodra-core/checkpoints
+kodra-core/data
+**/__pycache__
+*.log
