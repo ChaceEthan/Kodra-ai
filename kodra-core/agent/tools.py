@@ -69,8 +69,10 @@ def resolve_within_root(root: str, relative_path: str) -> Optional[str]:
     directory that happens to share root's name as a prefix (e.g. root
     "/work/kodra-core" vs sibling "/work/kodra-core-secrets"), so this also
     requires a path separator (or exact equality) right after the root."""
-    resolved_root = os.path.abspath(root)
-    full = os.path.abspath(os.path.join(resolved_root, relative_path))
+    # realpath (not abspath) so a symlink inside the root that points
+    # outside it resolves to its true location and is rejected.
+    resolved_root = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(resolved_root, relative_path))
     if full != resolved_root and not full.startswith(resolved_root + os.sep):
         return None
     return full
@@ -96,6 +98,15 @@ class KodraAgentTools:
 
     # --- Read-only tools (execute immediately) ---------------------------
     def read_file(self, relative_path: str, max_bytes: int = 200_000) -> ToolResult:
+        # Never serve secrets or VCS internals, even inside the workspace:
+        # .env-style files (except the .env.example template) and .git/.
+        segments = [seg for seg in relative_path.replace("\\", "/").split("/") if seg]
+        basename = segments[-1].lower() if segments else ""
+        if ".git" in segments or (
+            (basename == ".env" or basename.startswith(".env."))
+            and basename != ".env.example"
+        ):
+            return ToolResult(ToolStatus.DENIED, message="Refusing to read secret/VCS file")
         full = self._resolve_safe_path(relative_path)
         if full is None:
             return ToolResult(ToolStatus.DENIED, message="Path escapes workspace root")
@@ -118,7 +129,8 @@ class KodraAgentTools:
 
     def search_files(self, glob_pattern: str) -> ToolResult:
         matches = []
-        for dirpath, _dirnames, filenames in os.walk(self.workspace_root):
+        for dirpath, dirnames, filenames in os.walk(self.workspace_root):
+            dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", "__pycache__", ".venv")]
             for fname in filenames:
                 rel = os.path.relpath(os.path.join(dirpath, fname), self.workspace_root)
                 if fnmatch.fnmatch(rel.replace(os.sep, "/"), glob_pattern):

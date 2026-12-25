@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { apiFetch } from "../api";
 import { Play, Sparkles, Copy, Check } from "lucide-react";
 
 export const GenerationPlayground: React.FC = () => {
@@ -14,7 +15,7 @@ export const GenerationPlayground: React.FC = () => {
   const handleGenerate = () => {
     setLoading(true);
     setError(null);
-    fetch("/api/generate", {
+    apiFetch("/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

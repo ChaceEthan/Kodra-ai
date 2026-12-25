@@ -182,7 +182,11 @@ GENERATED_LOCKFILE_BASENAMES = frozenset({
 def is_generated_lockfile(path: str) -> bool:
     """True if `path`'s basename is an exact, well-known package-manager
     lockfile name. Never a substring or extension-based match."""
-    return os.path.basename(path).lower() in GENERATED_LOCKFILE_BASENAMES
+    # Normalize both separators first: a Windows-style path such as
+    # "project\\yarn.lock" must be recognized on POSIX too, where
+    # os.path.basename does not treat "\\" as a separator.
+    basename = path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    return basename.lower() in GENERATED_LOCKFILE_BASENAMES
 
 
 # --- File records -----------------------------------------------------

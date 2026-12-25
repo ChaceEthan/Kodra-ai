@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { apiFetch } from "./api";
 import { Header } from "./components/Header";
 import { ArchitectureView } from "./components/ArchitectureView";
 import { FileExplorer } from "./components/FileExplorer";
@@ -28,7 +29,7 @@ export default function App() {
 
   useEffect(() => {
     const fetchStatus = () => {
-      fetch("/api/status")
+      apiFetch("/api/status")
         .then((res) => res.json())
         .then((data) => {
           setBackendStatus(data);

@@ -5,7 +5,14 @@ import dotenv from "dotenv";
 import express from "express";
 import { spawn } from "child_process";
 import { createServer as createViteServer } from "vite";
-import { resolveWithinRoot, resolvePort, parseAllowedOrigins } from "./server-utils";
+import {
+  resolveWithinRoot,
+  resolvePort,
+  parseAllowedOrigins,
+  isDotPath,
+  exceedsFileSizeLimit,
+  isApiKeyAuthorized,
+} from "./server-utils";
 
 // This file lives at the repository root, so resolve paths relative to it
 // rather than process.cwd() - the gateway must start reliably whether it's
@@ -27,7 +34,9 @@ const REPO_ROOT = resolveRepoRoot();
 dotenv.config({ path: path.join(REPO_ROOT, ".env") });
 
 // --- Environment-driven configuration (safe local-dev defaults) ------------
-const APP_HOST = process.env.APP_HOST || "0.0.0.0";
+// Bind localhost by default; set APP_HOST=0.0.0.0 only behind a trusted
+// network/reverse proxy (and set KODRA_API_KEY - see README "Security").
+const APP_HOST = process.env.APP_HOST || "127.0.0.1";
 const APP_PORT = resolvePort(process.env.APP_PORT, 3000);
 const APP_URL = process.env.APP_URL || `http://localhost:${APP_PORT}`;
 const LOG_LEVEL = (process.env.LOG_LEVEL || "INFO").toUpperCase();
@@ -42,6 +51,10 @@ const KODRA_CORE_DIR = path.resolve(REPO_ROOT, process.env.KODRA_CORE_DIR || "./
 const PROXY_TIMEOUT_MS = resolvePort(process.env.KODRA_PROXY_TIMEOUT_MS, 15000);
 
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.KODRA_ALLOWED_ORIGINS);
+
+// When set, mutating and file endpoints require this key (Bearer or
+// X-API-Key). Unset keeps the zero-config local-dev behavior.
+const KODRA_API_KEY = process.env.KODRA_API_KEY || "";
 
 function logDebug(...args: any[]) {
   if (LOG_LEVEL === "DEBUG") {
@@ -65,7 +78,7 @@ async function startServer() {
       res.setHeader("Access-Control-Allow-Credentials", "true");
     }
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key");
     if (req.method === "OPTIONS") {
       res.sendStatus(204);
       return;
@@ -116,18 +129,45 @@ async function startServer() {
     console.warn(`[Kodra AI Agent] KODRA_CORE_DIR not found at ${KODRA_CORE_DIR} - backend not started.`);
   }
 
+  // API-key gate for mutating/file endpoints. A no-op when KODRA_API_KEY
+  // is unset (local development); otherwise requires Bearer/X-API-Key.
+  function requireApiKey(req: express.Request, res: express.Response, next: express.NextFunction) {
+    const authorized = isApiKeyAuthorized(
+      req.headers.authorization,
+      req.headers["x-api-key"] as string | undefined,
+      KODRA_API_KEY
+    );
+    if (!authorized) {
+      res.status(401).json({ success: false, error: "Unauthorized" });
+      return;
+    }
+    next();
+  }
+
   // Helper to proxy requests to FastAPI backend with a configurable timeout
-  // and correct upstream-status/error propagation.
+  // and correct upstream-status/error propagation. `upstreamPath` overrides
+  // the request path when the gateway route differs from the backend route.
+  // Route handler form (Express passes `next` as the third argument, so
+  // the upstream-path override must live in a separate internal function).
   async function proxyToPy(req: express.Request, res: express.Response) {
-    const url = `${KODRA_BACKEND_URL}${req.originalUrl}`;
+    return proxyRequest(req, res);
+  }
+
+  async function proxyRequest(req: express.Request, res: express.Response, upstreamPath?: string) {
+    const url = `${KODRA_BACKEND_URL}${upstreamPath || req.originalUrl}`;
     logDebug(`Proxying ${req.method} ${req.originalUrl} -> ${url}`);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
 
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      // Forward credentials so the backend can enforce the same API key.
+      if (req.headers.authorization) headers["Authorization"] = req.headers.authorization;
+      const xApiKey = req.headers["x-api-key"];
+      if (typeof xApiKey === "string") headers["X-API-Key"] = xApiKey;
       const options: RequestInit = {
         method: req.method,
-        headers: { "Content-Type": "application/json" },
+        headers,
         signal: controller.signal,
       };
       if (req.method !== "GET" && req.method !== "HEAD") {
@@ -201,19 +241,21 @@ async function startServer() {
 
   // --- API Endpoints ---
 
-  // FastAPI Proxies
+  // FastAPI Proxies. POST (mutating) routes require the API key when one
+  // is configured; read-only status routes stay open for the dashboard.
   app.get("/api/status", proxyToPy);
   app.get("/api/model-info", proxyToPy);
-  app.post("/api/tokenize", proxyToPy);
-  app.post("/api/generate", proxyToPy);
-  app.post("/api/train/start", proxyToPy);
-  app.post("/api/train/stop", proxyToPy);
-  app.post("/api/train/reset", proxyToPy);
+  app.post("/api/tokenize", requireApiKey, proxyToPy);
+  app.post("/api/generate", requireApiKey, proxyToPy);
+  app.post("/api/train/start", requireApiKey, proxyToPy);
+  app.post("/api/train/stop", requireApiKey, proxyToPy);
+  app.post("/api/train/reset", requireApiKey, proxyToPy);
   app.get("/api/train/metrics", proxyToPy);
-  app.post("/api/tests/run", proxyToPy);
-  app.get("/api/attention", proxyToPy);
+  app.post("/api/tests/run", requireApiKey, proxyToPy);
   app.get("/api/agent/status", proxyToPy);
-  app.get("/api/backend-health", proxyToPy); // proxies to FastAPI GET /api/health
+  // Gateway path differs from the backend's /api/health, so pass it
+  // explicitly instead of proxying the request path (which 404s upstream).
+  app.get("/api/backend-health", (req, res) => proxyRequest(req, res, "/api/health"));
 
   // Gateway-level health check: real state only, no fabricated fields.
   app.get("/api/health", async (req, res) => {
@@ -236,7 +278,7 @@ async function startServer() {
   });
 
   // File tree & content
-  app.get("/api/files", (req, res) => {
+  app.get("/api/files", requireApiKey, (req, res) => {
     try {
       const tree = getFileTree(KODRA_CORE_DIR);
       res.json({ success: true, tree });
@@ -245,11 +287,14 @@ async function startServer() {
     }
   });
 
-  app.get("/api/file-content", (req, res) => {
+  app.get("/api/file-content", requireApiKey, (req, res) => {
     try {
       const filePath = req.query.path as string;
       if (!filePath) {
         return res.status(400).json({ success: false, error: "Path required" });
+      }
+      if (isDotPath(filePath)) {
+        return res.status(403).json({ success: false, error: "Access denied" });
       }
       const fullPath = resolveWithinRoot(KODRA_CORE_DIR, filePath);
       if (fullPath === null) {
@@ -258,8 +303,12 @@ async function startServer() {
       if (!fs.existsSync(fullPath)) {
         return res.status(404).json({ success: false, error: "File not found" });
       }
-      if (!fs.statSync(fullPath).isFile()) {
+      const stats = fs.statSync(fullPath);
+      if (!stats.isFile()) {
         return res.status(400).json({ success: false, error: "Path is not a regular file" });
+      }
+      if (exceedsFileSizeLimit(stats.size)) {
+        return res.status(413).json({ success: false, error: "File too large" });
       }
       const content = fs.readFileSync(fullPath, "utf-8");
       res.json({ success: true, path: filePath, content });

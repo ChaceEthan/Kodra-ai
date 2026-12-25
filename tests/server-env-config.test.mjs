@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 // Run via `node --import tsx/esm --test ...` (see package.json test:server)
-const { resolvePort, parseAllowedOrigins } = await import("../server-utils.ts");
+const { resolvePort, parseAllowedOrigins, apiKeyMatches, isApiKeyAuthorized } = await import("../server-utils.ts");
 
 test("resolvePort uses the fallback when unset", () => {
   assert.equal(resolvePort(undefined, 3000), 3000);
@@ -41,4 +41,24 @@ test("parseAllowedOrigins supports comma-separated origins with whitespace", () 
 test("parseAllowedOrigins does not default to a bare wildcard", () => {
   const result = parseAllowedOrigins(undefined);
   assert.ok(!result.includes("*"));
+});
+
+test("apiKeyMatches requires an exact match", () => {
+  assert.equal(apiKeyMatches("secret-key", "secret-key"), true);
+  assert.equal(apiKeyMatches("secret-kez", "secret-key"), false);
+  assert.equal(apiKeyMatches("short", "secret-key"), false);
+  assert.equal(apiKeyMatches(undefined, "secret-key"), false);
+  assert.equal(apiKeyMatches("secret-key", ""), false);
+});
+
+test("isApiKeyAuthorized allows everything when no key is configured", () => {
+  assert.equal(isApiKeyAuthorized(undefined, undefined, ""), true);
+});
+
+test("isApiKeyAuthorized accepts Bearer or X-API-Key when configured", () => {
+  assert.equal(isApiKeyAuthorized("Bearer secret-key", undefined, "secret-key"), true);
+  assert.equal(isApiKeyAuthorized(undefined, "secret-key", "secret-key"), true);
+  assert.equal(isApiKeyAuthorized("Bearer wrong", undefined, "secret-key"), false);
+  assert.equal(isApiKeyAuthorized(undefined, undefined, "secret-key"), false);
+  assert.equal(isApiKeyAuthorized("secret-key", undefined, "secret-key"), false);
 });

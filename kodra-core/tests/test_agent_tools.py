@@ -161,5 +161,40 @@ class TestAgentTools(unittest.TestCase):
         self.assertEqual(result.status, ToolStatus.ERROR)
 
 
+
+    def test_read_file_denies_env_and_git(self):
+        with open(os.path.join(self.workspace, ".env"), "w", encoding="utf-8") as f:
+            f.write("SECRET=1\n")
+        with open(os.path.join(self.workspace, ".env.example"), "w", encoding="utf-8") as f:
+            f.write("SECRET=\n")
+        os.makedirs(os.path.join(self.workspace, ".git"), exist_ok=True)
+        with open(os.path.join(self.workspace, ".git", "config"), "w", encoding="utf-8") as f:
+            f.write("[core]\n")
+        self.assertEqual(self.tools.read_file(".env").status, ToolStatus.DENIED)
+        self.assertEqual(self.tools.read_file(".env.local").status, ToolStatus.DENIED)
+        self.assertEqual(self.tools.read_file(".git/config").status, ToolStatus.DENIED)
+        # The template (no real secrets) stays readable.
+        self.assertEqual(self.tools.read_file(".env.example").status, ToolStatus.OK)
+
+    def test_search_files_skips_vcs_and_dependency_dirs(self):
+        for dirname in (".git", "node_modules", ".venv", "__pycache__"):
+            os.makedirs(os.path.join(self.workspace, dirname), exist_ok=True)
+            with open(os.path.join(self.workspace, dirname, "hidden.py"), "w", encoding="utf-8") as f:
+                f.write("x = 1\n")
+        result = self.tools.search_files("*.py")
+        self.assertEqual(result.status, ToolStatus.OK)
+        self.assertEqual(result.data, ["hello.py"])
+
+    def test_symlink_escape_denied(self):
+        outside = tempfile.mkdtemp()
+        with open(os.path.join(outside, "secret.txt"), "w", encoding="utf-8") as f:
+            f.write("top secret")
+        try:
+            os.symlink(outside, os.path.join(self.workspace, "link"))
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation not permitted on this machine")
+        self.assertIsNone(resolve_within_root(self.workspace, "link/secret.txt"))
+        self.assertEqual(self.tools.read_file("link/secret.txt").status, ToolStatus.DENIED)
+
 if __name__ == "__main__":
     unittest.main()

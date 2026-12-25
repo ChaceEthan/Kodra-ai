@@ -75,6 +75,18 @@ reserved for optional future use (synthetic-data generation, teacher-model
 distillation, benchmarking) and are never read by the Kodra Core runtime
 path today.
 
+## Security
+
+The gateway binds `127.0.0.1` by default, so a fresh checkout is only
+reachable from your own machine. If you set `APP_HOST=0.0.0.0` to reach it
+from other devices, also set `KODRA_API_KEY`: when configured, mutating
+endpoints (generate, tokenize, train start/stop/reset, run tests) and the
+file endpoints require it (`Authorization: Bearer <key>` or `X-API-Key`),
+on both the gateway and the FastAPI backend, and the dashboard prompts for
+it. Never expose the train/tests endpoints to the public internet — they
+start training jobs and execute the test suite. Put any non-local
+deployment behind a trusted network or a reverse proxy with TLS.
+
 ## Quickstart
 
 ### Frontend + backend (recommended)

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { apiFetch } from "../api";
 import { Terminal, Play, CheckCircle, Info } from "lucide-react";
 import { TokenizeResponse } from "../types";
 
@@ -11,7 +12,7 @@ export const TokenizerWorkbench: React.FC = () => {
   const handleTokenize = () => {
     setLoading(true);
     setError(null);
-    fetch("/api/tokenize", {
+    apiFetch("/api/tokenize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: inputText }),
