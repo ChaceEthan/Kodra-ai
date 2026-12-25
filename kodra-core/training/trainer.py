@@ -40,6 +40,7 @@ class Trainer:
         device: Optional[torch.device] = None,
         tokenizer_type: str = "char",
         tokenizer_version: int = 1,
+        tokenizer_artifact: Optional[Dict[str, Any]] = None,
         dataset_manifest_id: Optional[str] = None,
     ):
         self.model = model
@@ -49,6 +50,9 @@ class Trainer:
         self.device = device or torch.device("cpu")
         self.tokenizer_type = tokenizer_type
         self.tokenizer_version = tokenizer_version
+        # JSON-safe tokenizer dict embedded in every checkpoint so the
+        # backend can serve exactly the tokenizer the model trained with.
+        self.tokenizer_artifact = tokenizer_artifact
         self.dataset_manifest_id = dataset_manifest_id
 
         self.model.to(self.device)
@@ -156,6 +160,7 @@ class Trainer:
             "format_version": CHECKPOINT_FORMAT_VERSION,
             "tokenizer_type": self.tokenizer_type,
             "tokenizer_version": self.tokenizer_version,
+            "tokenizer": self.tokenizer_artifact,
             "vocab_size": self.model.config.vocab_size,
             "context_length": self.model.config.context_length,
             "model_name": "KodraGPT",

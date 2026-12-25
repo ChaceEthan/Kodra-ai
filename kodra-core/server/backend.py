@@ -20,6 +20,8 @@ from configs.config import load_config, Config
 from configs.env import load_runtime_config
 from configs.model_sizes import get_model_size
 from tokenizer.char_tokenizer import CharTokenizer
+from tokenizer.factory import build_tokenizer, load_tokenizer, tokenizer_from_dict, tokenizer_to_dict
+from server.checkpoint_fetch import ensure_file_from_url
 from datasets.sample_code import SAMPLE_CODE_CORPUS
 from datasets.dataset import create_dataloader
 from model.gpt_model import KodraGPT
@@ -68,14 +70,48 @@ class SystemState:
             logger.warning("Unknown KODRA_MODEL_SIZE=%r, falling back to default_config.json", RUNTIME.model_size)
             self.config = load_config()
 
-        # Phase 1 tokenizer: character-level, trained on the bundled sample corpus.
-        self.tokenizer_type = "char"
-        self.tokenizer = CharTokenizer()
-        self.tokenizer.train(SAMPLE_CODE_CORPUS)
-        self.config.model.vocab_size = self.tokenizer.vocab_size
+        # Durable checkpoint/tokenizer: Render disk is ephemeral, so fetch
+        # from KODRA_CHECKPOINT_URL / KODRA_TOKENIZER_URL once at startup
+        # (see TRAINING.md). Failure is non-fatal and honestly reported.
+        os.makedirs(CHECKPOINT_DIR, exist_ok=True)
+        if RUNTIME.checkpoint_url:
+            if ensure_file_from_url(RUNTIME.checkpoint_url, LATEST_CKPT_PATH):
+                logger.info("Checkpoint available at %s", LATEST_CKPT_PATH)
+            else:
+                logger.warning("KODRA_CHECKPOINT_URL set but download failed; starting untrained")
+        tokenizer_file = os.path.join(CHECKPOINT_DIR, "kodra_tokenizer.json")
+        if RUNTIME.tokenizer_url:
+            ensure_file_from_url(RUNTIME.tokenizer_url, tokenizer_file)
 
-        tok_path = os.path.join(SYS_DIR, "tokenizer", "vocab.json")
-        self.tokenizer.save(tok_path)
+        # Tokenizer + architecture: a checkpoint with an embedded tokenizer
+        # is authoritative (exact tokenizer/config it trained with). Next
+        # an explicit tokenizer file, else Phase 1 char on the sample corpus.
+        self.tokenizer = None
+        ckpt_peek = self._peek_checkpoint()
+        if ckpt_peek and ckpt_peek.get("tokenizer"):
+            try:
+                self.tokenizer = tokenizer_from_dict(ckpt_peek["tokenizer"])
+                for field_name in ("vocab_size", "context_length", "embedding_dim",
+                                   "transformer_layers", "attention_heads", "dropout"):
+                    value = (ckpt_peek.get("config") or {}).get(field_name)
+                    if value is not None:
+                        setattr(self.config.model, field_name, value)
+                logger.info("Using tokenizer embedded in checkpoint (%s)", self.tokenizer.tokenizer_type)
+            except Exception as e:
+                logger.warning("Embedded checkpoint tokenizer unusable: %s", e)
+                self.tokenizer = None
+        if self.tokenizer is None:
+            explicit = RUNTIME.tokenizer_path or (tokenizer_file if os.path.isfile(tokenizer_file) else "")
+            if explicit and os.path.isfile(explicit):
+                try:
+                    self.tokenizer = load_tokenizer(explicit)
+                except Exception as e:
+                    logger.warning("Tokenizer file %s unusable: %s", explicit, e)
+        if self.tokenizer is None:
+            self.tokenizer = build_tokenizer(RUNTIME.tokenizer_type)
+            self.tokenizer.train(SAMPLE_CODE_CORPUS)
+        self.tokenizer_type = self.tokenizer.tokenizer_type
+        self.config.model.vocab_size = self.tokenizer.vocab_size
 
         # Model - initialized with random weights until/unless a trained
         # checkpoint is loaded. These are two distinct states and must never
@@ -97,6 +133,8 @@ class SystemState:
         self.trainer = Trainer(
             self.model, self.config.training, self.train_loader,
             device=self.device, tokenizer_type=self.tokenizer_type,
+            tokenizer_version=self.tokenizer.tokenizer_version,
+            tokenizer_artifact=tokenizer_to_dict(self.tokenizer),
         )
         self.generator = CodeGenerator(self.model, self.tokenizer, self.device)
 
@@ -123,6 +161,13 @@ class SystemState:
                 logger.info("Loaded trained checkpoint from %s", LATEST_CKPT_PATH)
             except Exception as e:
                 logger.warning("Found a checkpoint but failed to load it: %s", e)
+
+    def _peek_checkpoint(self):
+        """weights_only peek at checkpoint metadata (tokenizer/config)."""
+        try:
+            return torch.load(LATEST_CKPT_PATH, map_location="cpu", weights_only=True)
+        except Exception:
+            return None
 
     def has_compatible_checkpoint(self) -> bool:
         try:

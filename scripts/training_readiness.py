@@ -14,7 +14,7 @@ sys.path.insert(0, CORE)
 from configs.model_sizes import get_model_size, estimate_resources
 from datasets.corpus_pipeline import DatasetManifest, build_training_text
 from model.gpt_model import KodraGPT
-from tokenizer.char_tokenizer import CharTokenizer
+from tokenizer.factory import load_tokenizer
 from training.readiness import check_serious_training_gate
 import torch
 
@@ -48,8 +48,7 @@ def main() -> int:
     tokenizer = None
     if tokenizer_ready:
         try:
-            tokenizer = CharTokenizer()
-            tokenizer.load(args.tokenizer)
+            tokenizer = load_tokenizer(args.tokenizer)
             token_estimate = len(tokenizer.encode(train_text))
         except (OSError, KeyError, TypeError, ValueError) as exc:
             blockers.append(f"tokenizer could not be loaded: {exc}")

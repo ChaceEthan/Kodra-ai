@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from collections import Counter
 from typing import Dict, List, Tuple
 
@@ -19,7 +20,7 @@ class ByteLevelBPETokenizer:
     vocab_size always produce the same merge list.
     """
     tokenizer_type: str = "bpe"
-    tokenizer_version: int = 1
+    tokenizer_version: int = 2
 
     def __init__(self, vocab_size: int = 8000):
         self.target_vocab_size = vocab_size
@@ -28,6 +29,7 @@ class ByteLevelBPETokenizer:
         self.stoi: Dict[str, int] = {}
         self.itos: Dict[int, bytes] = {}
         self.vocab_size: int = 0
+        self._encode_cache: Dict[str, Tuple[int, ...]] = {}
         self._build_base_vocab()
 
     def _build_base_vocab(self) -> None:
@@ -39,30 +41,50 @@ class ByteLevelBPETokenizer:
             self.itos[offset + b] = bytes([b])
         self.vocab_size = len(self.itos)
 
+    # Pre-tokenization: merges never cross these chunk boundaries
+    # (identifiers, whitespace runs, single punctuation chars). This is
+    # what makes training on a multi-MB corpus feasible in pure Python:
+    # we count unique chunks once and run BPE on the weighted chunk set
+    # instead of rescanning the whole corpus for every merge.
+    _CHUNK_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|\s+|[^\sA-Za-z0-9_]")
+
+    @classmethod
+    def _chunks(cls, text: str) -> List[str]:
+        return cls._CHUNK_RE.findall(text)
+
     def train(self, text: str, vocab_size: int = None) -> None:
         if vocab_size is not None:
             self.target_vocab_size = vocab_size
         self._build_base_vocab()
         self.merges = {}
-
+        self._encode_cache = {}
         base_offset = len(self.special_tokens)
-        tokens: List[int] = [base_offset + b for b in text.encode("utf-8")]
+
+        # Weighted unique chunks: chunk -> [token ids, frequency]
+        chunk_counts = Counter(self._chunks(text))
+        words: List[List] = [
+            [[base_offset + b for b in chunk.encode("utf-8")], count]
+            for chunk, count in chunk_counts.items()
+        ]
 
         num_merges = max(0, self.target_vocab_size - self.vocab_size)
         for _ in range(num_merges):
-            pair_counts = Counter(zip(tokens, tokens[1:]))
+            pair_counts: Counter = Counter()
+            for tokens, count in words:
+                for pair in zip(tokens, tokens[1:]):
+                    pair_counts[pair] += count
             if not pair_counts:
                 break
             best_pair = max(pair_counts.items(), key=lambda kv: (kv[1], -kv[0][0], -kv[0][1]))[0]
             if pair_counts[best_pair] < 2:
                 break
-
             new_id = self.vocab_size
             self.merges[best_pair] = new_id
             self.itos[new_id] = self.itos[best_pair[0]] + self.itos[best_pair[1]]
             self.vocab_size += 1
-            tokens = self._merge_pair(tokens, best_pair, new_id)
-
+            for word in words:
+                if len(word[0]) > 1:
+                    word[0] = self._merge_pair(word[0], best_pair, new_id)
         self.stoi = {}
 
     def _merge_pair(self, tokens: List[int], pair: Tuple[int, int], new_id: int) -> List[int]:
@@ -78,12 +100,25 @@ class ByteLevelBPETokenizer:
                 i += 1
         return merged
 
-    def encode(self, text: str) -> List[int]:
+    def _encode_chunk(self, chunk: str) -> List[int]:
+        cached = self._encode_cache.get(chunk)
+        if cached is not None:
+            return list(cached)
         base_offset = len(self.special_tokens)
-        tokens: List[int] = [base_offset + b for b in text.encode("utf-8")]
+        tokens: List[int] = [base_offset + b for b in chunk.encode("utf-8")]
         for pair, new_id in sorted(self.merges.items(), key=lambda kv: kv[1]):
+            if len(tokens) < 2:
+                break
             tokens = self._merge_pair(tokens, pair, new_id)
+        if len(self._encode_cache) < 200_000:
+            self._encode_cache[chunk] = tuple(tokens)
         return tokens
+
+    def encode(self, text: str) -> List[int]:
+        out: List[int] = []
+        for chunk in self._chunks(text):
+            out.extend(self._encode_chunk(chunk))
+        return out
 
     def decode(self, tokens: List[int]) -> str:
         special_ids = set(range(len(self.special_tokens)))
@@ -129,3 +164,4 @@ class ByteLevelBPETokenizer:
         self.vocab_size = data["vocab_size"]
         self.merges = {(a, b): new_id for a, b, new_id in data["merges"]}
         self.itos = {int(k): bytes(v) for k, v in data["itos"].items()}
+        self._encode_cache = {}
