@@ -265,9 +265,17 @@ def agent_status():
     }
 
 
-@app.post("/api/agent/run", dependencies=[Depends(require_api_key)])
-def agent_run(req: AgentRunReq):
+@app.post("/api/agent/run")
+def agent_run(
+    req: AgentRunReq,
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
     """Dashboard Agent Chat: run one agent task server-side.
+
+    Auth split: Ask mode is read-only and public (gateway rate-limits
+    it); Run mode can change files and requires KODRA_API_KEY, checked
+    here as well as at the gateway so direct backend access is safe.
 
     Sync def on purpose - FastAPI runs it in a threadpool, so the
     blocking provider/tool loop does not stall the event loop. The
@@ -276,7 +284,30 @@ def agent_run(req: AgentRunReq):
     approval rules live in server/agent_api.py.
     """
     from agent.providers import ProviderError, build_provider
-    from server.agent_api import AgentBusyError, run_agent_task
+    from server.agent_api import (
+        AgentBusyError,
+        greeting_reply,
+        requires_api_key,
+        run_agent_task,
+    )
+
+    if requires_api_key(req.mode) and not is_authorized(
+        authorization, x_api_key, RUNTIME.api_key
+    ):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    # Trivial greetings answer instantly without spending Gemini quota.
+    if req.mode == "ask":
+        reply = greeting_reply(req.task)
+        if reply is not None:
+            return {
+                "success": True,
+                "status": "completed",
+                "message": reply,
+                "final_answer": reply,
+                "steps": [],
+                "mode": req.mode,
+            }
 
     try:
         provider = build_provider("gemini")

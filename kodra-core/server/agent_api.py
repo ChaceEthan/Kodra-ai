@@ -15,14 +15,65 @@ approves each tool call interactively):
   the approval checkbox.
 - One run at a time per process; concurrent requests get AgentBusyError.
 """
+import re
 import threading
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 from agent.context import AgentContext
 from agent.providers import ModelProvider
 from agent.runtime import AgentRuntime
 
 _run_lock = threading.Lock()
+
+# Public Ask mode is step-capped server-side (gateway enforces the same).
+ASK_MAX_STEPS = 8
+
+
+def requires_api_key(mode: str) -> bool:
+    """Auth split: read-only ask is public; anything else needs the key."""
+    return mode != "ask"
+
+
+def effective_max_steps(mode: str, requested: int) -> int:
+    if mode == "ask":
+        return max(1, min(requested, ASK_MAX_STEPS))
+    return requested
+
+
+_GREETINGS_EN = {
+    "hi", "hello", "hey", "hiya", "yo", "hi there", "hello there",
+    "hey there", "good morning", "good afternoon", "good evening",
+    "bonjour", "salut", "hola",
+}
+_GREETINGS_RW = {
+    "muraho", "bwakeye", "mwiriwe", "amakuru", "amahoro",
+    "muraho neza", "bwakeye neza",
+}
+
+
+def greeting_reply(task: str) -> Optional[str]:
+    """Instant reply for a trivial greeting, else None.
+
+    Saves a Gemini call (quota + latency) for "Hi"-style messages.
+    Only matches short, greeting-only text.
+    """
+    if len(task.strip()) > 30:
+        return None
+    normalized = re.sub(r"[^a-zà-ÿ ]", "", task.lower()).strip()
+    normalized = re.sub(r"\s+", " ", normalized)
+    if normalized in _GREETINGS_RW:
+        return (
+            "Muraho! Ndi Kodra, AI ifasha abakora porogaramu. "
+            "Mbaza ikibazo kijyanye na code cyangwa iyi project, "
+            "urugero: \"How does training work in this project?\""
+        )
+    if normalized in _GREETINGS_EN:
+        return (
+            "Hi! I'm Kodra, an AI coding partner. Ask me about this "
+            "codebase — for example: \"How does training work in this "
+            "project?\" — or switch to Run mode to give me a task."
+        )
+    return None
 
 
 class AgentBusyError(RuntimeError):
@@ -64,7 +115,7 @@ def run_agent_task(
             task,
             provider,
             approval_callback=make_approval_callback(mode, approve_mutations),
-            max_steps=max_steps,
+            max_steps=effective_max_steps(mode, max_steps),
             read_only=(mode == "ask"),
         )
         return {

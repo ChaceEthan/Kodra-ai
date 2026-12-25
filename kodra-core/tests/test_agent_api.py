@@ -14,7 +14,13 @@ if SYS_DIR not in sys.path:
     sys.path.insert(0, SYS_DIR)
 
 from agent.providers import ScriptedProvider
-from server.agent_api import make_approval_callback, run_agent_task
+from server.agent_api import (
+    effective_max_steps,
+    greeting_reply,
+    make_approval_callback,
+    requires_api_key,
+    run_agent_task,
+)
 from server.schemas import AgentRunReq
 
 CREATE_X = '{"tool": "create_file", "args": {"relative_path": "x.py", "content": "x=1\\n"}}'
@@ -83,6 +89,36 @@ class TestRunAgentTask(unittest.TestCase):
     def test_run_without_approval_denies_mutation(self):
         result, workspace = self._run([CREATE_X, FINAL], "run", False)
         self.assertFalse(os.path.exists(os.path.join(workspace, "x.py")))
+
+
+class TestAuthSplitAndCaps(unittest.TestCase):
+    def test_ask_is_public_run_is_protected(self):
+        self.assertFalse(requires_api_key("ask"))
+        self.assertTrue(requires_api_key("run"))
+        self.assertTrue(requires_api_key("anything-else"))
+
+    def test_ask_max_steps_capped_at_8(self):
+        self.assertEqual(effective_max_steps("ask", 20), 8)
+        self.assertEqual(effective_max_steps("ask", 3), 3)
+        self.assertEqual(effective_max_steps("run", 20), 20)
+
+
+class TestGreetingReply(unittest.TestCase):
+    def test_english_greetings(self):
+        for text in ["Hi", "hello!", "HEY", "Good morning", "bonjour"]:
+            reply = greeting_reply(text)
+            self.assertIsNotNone(reply, text)
+            self.assertIn("Kodra", reply)
+
+    def test_kinyarwanda_greeting_replies_in_kinyarwanda(self):
+        reply = greeting_reply("Muraho!")
+        self.assertIsNotNone(reply)
+        self.assertIn("Muraho", reply)
+
+    def test_real_questions_are_not_greetings(self):
+        self.assertIsNone(greeting_reply("How does training work?"))
+        self.assertIsNone(greeting_reply("hi, explain the tokenizer please"))
+        self.assertIsNone(greeting_reply("hello " + "x" * 40))
 
 
 if __name__ == "__main__":

@@ -108,3 +108,42 @@ export function parseAllowedOrigins(raw: string | undefined, fallback: string[] 
   const origins = raw.split(",").map((o) => o.trim()).filter(Boolean);
   return origins.length > 0 ? origins : fallback;
 }
+
+/** Agent Chat auth split: read-only "ask" mode is public (rate-limited at
+ * the gateway); "run" mode can change files and requires KODRA_API_KEY.
+ * Anything that is not explicitly "ask" is treated as protected. */
+export function agentRunRequiresApiKey(mode: unknown): boolean {
+  return mode !== "ask";
+}
+
+export interface RateLimitDecision {
+  allowed: boolean;
+  remaining: number;
+  retryAfterMs: number;
+}
+
+/**
+ * Simple in-memory fixed-window rate limiter (per key, usually client IP).
+ * Pure/testable: callers pass `now` in tests. State is process-local,
+ * which is fine for a single-instance deployment abuse guard.
+ */
+export function createRateLimiter(limit: number, windowMs: number) {
+  const hits = new Map<string, number[]>();
+  return {
+    check(key: string, now: number = Date.now()): RateLimitDecision {
+      const cutoff = now - windowMs;
+      const recent = (hits.get(key) || []).filter((t) => t > cutoff);
+      if (recent.length >= limit) {
+        hits.set(key, recent);
+        return {
+          allowed: false,
+          remaining: 0,
+          retryAfterMs: Math.max(0, recent[0] + windowMs - now),
+        };
+      }
+      recent.push(now);
+      hits.set(key, recent);
+      return { allowed: true, remaining: limit - recent.length, retryAfterMs: 0 };
+    },
+  };
+}
