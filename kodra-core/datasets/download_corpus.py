@@ -17,6 +17,8 @@ curated dataset. License is taken from the dataset's per-file field.
 import hashlib
 import json
 import os
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -59,14 +61,32 @@ def build_rows_url(dataset: str, config: str, split: str, offset: int, length: i
     return f"{ROWS_API}?{query}"
 
 
-def fetch_rows_page(url: str, opener: Optional[Callable] = None, timeout: float = 60.0) -> List[Dict]:
+def fetch_rows_page(url: str, opener: Optional[Callable] = None, timeout: float = 60.0,
+                    retries: int = 6, sleep_fn: Callable[[float], None] = time.sleep) -> List[Dict]:
     """GET one /rows page; returns the list of row dicts. `opener` is
-    injectable for tests (defaults to urllib.request.urlopen)."""
-    request = urllib.request.Request(url, headers={"User-Agent": "kodra-ai corpus downloader"})
+    injectable for tests. Retries HTTP 429/5xx with backoff (anonymous
+    datasets-server calls are rate-limited, especially from Colab)."""
     open_fn = opener or urllib.request.urlopen
-    with open_fn(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    return [entry.get("row", {}) for entry in payload.get("rows", [])]
+    headers = {"User-Agent": "kodra-ai corpus downloader"}
+    token = os.environ.get("HF_TOKEN", "")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    delay = 5.0
+    for attempt in range(retries + 1):
+        request = urllib.request.Request(url, headers=headers)
+        try:
+            with open_fn(request, timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            return [entry.get("row", {}) for entry in payload.get("rows", [])]
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503, 504) or attempt == retries:
+                raise
+            retry_after = e.headers.get("Retry-After") if e.headers else None
+            wait = float(retry_after) if retry_after and str(retry_after).isdigit() else delay
+            print(f"HF rate limit (HTTP {e.code}); waiting {wait:.0f}s then retrying...")
+            sleep_fn(min(wait, 120.0))
+            delay = min(delay * 2, 120.0)
+    raise RuntimeError("unreachable")
 
 
 def extract_code(row: Dict) -> Optional[str]:
