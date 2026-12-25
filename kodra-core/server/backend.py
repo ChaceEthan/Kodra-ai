@@ -392,6 +392,23 @@ def agent_run(
 
 
 
+@app.get("/api/github/repos", dependencies=[Depends(require_api_key)])
+def github_repos():
+    """Repos the server GITHUB_TOKEN can access (dashboard dropdown).
+
+    Requires KODRA_API_KEY like GitHub Fix itself; the GitHub token
+    stays server-side and is never returned. 503 if it is not set."""
+    from agent.github_fix import GitHubFixError
+    from server.github_fix_api import GitHubTokenMissingError, list_repos
+
+    try:
+        return list_repos()
+    except GitHubTokenMissingError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except GitHubFixError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @app.post("/api/github/fix", dependencies=[Depends(require_api_key)])
 def github_fix_start(req: GitHubFixReq):
     """Dashboard GitHub Fix: start a background issue/task -> PR job.
