@@ -23,6 +23,10 @@ services:
         sync: false
       - key: KODRA_AGENT_MODEL
         value: gemini-3.5-flash-lite
+      # Agent brain: gemini (default) | kodra (experimental local
+      # checkpoint) | hybrid (KodraGPT first, Gemini fallback).
+      - key: KODRA_AGENT_PROVIDER
+        value: gemini
       # Fine-grained PAT for the dashboard GitHub Fix tab (Contents +
       # Pull requests write, Issues read; see GITHUB_FIX.md). Entered
       # in Render only; never commit a real token here.

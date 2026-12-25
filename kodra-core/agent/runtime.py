@@ -5,11 +5,10 @@ execution -> observation loop.
     provider -> planner.parse -> approval (mutating) -> call_tool
              -> observation -> provider ... -> {"final": ...}
 
-Honesty note: the loop is implemented, but KodraGPT (Phase 1, ~4.83M
-params, char-level, no instruction tuning) cannot emit structured tool
-calls, so it cannot be the model driving this loop yet. A pluggable
-external provider (Gemini by default, see agent/providers.py) does that
-until KodraGPT is instruction-tuned. KODRA_AGENT_RUNTIME_STATUS says so.
+Provider selection is KODRA_AGENT_PROVIDER=gemini|kodra|hybrid
+(default gemini). KodraGPT tool-calling is experimental: 256-token
+context, ~5.85M params, strict JSON validation, and hybrid mode falls
+back to Gemini on any local failure (see agent/providers.py).
 
 Safety is unchanged from the scaffolding phase and enforced here, not by
 the model: read-only tools execute immediately; mutating tools require
@@ -30,9 +29,9 @@ from agent.providers import ModelProvider, ProviderError
 from agent.tool_registry import get_tool
 from agent.tools import ToolResult, ToolStatus
 
-# Implemented, but driven by an external provider - KodraGPT alone still
-# cannot drive this loop (no instruction tuning / tool-calling ability).
-KODRA_AGENT_RUNTIME_STATUS = "IMPLEMENTED_EXTERNAL_PROVIDER"
+# Loop implemented with pluggable brains: gemini (default), kodra
+# (experimental local checkpoint), hybrid (kodra first, gemini fallback).
+KODRA_AGENT_RUNTIME_STATUS = "IMPLEMENTED_PLUGGABLE_PROVIDER"
 
 _MAX_OBSERVATION_CHARS = 4000
 _MAX_CONTEXT_CHARS = 2000
@@ -68,6 +67,8 @@ class AgentRunResult:
     steps: List[Dict[str, Any]] = field(default_factory=list)
     transcript: List[Dict[str, Any]] = field(default_factory=list)
     final_answer: Optional[str] = None
+    provider_mode: Optional[str] = None
+    last_brain: Optional[str] = None
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -150,10 +151,13 @@ class AgentRuntime:
         on_event receives structured step dicts for display/logging.
         """
         if getattr(provider, "is_external", False):
-            # An external provider is driving: autonomous mutation may
-            # proceed to the approval gate (see permissions.py gate 3).
+            # An external provider is (or may be, hybrid) driving:
+            # autonomous mutation may proceed to the approval gate.
             self.context.external_model_provider = True
             self.context.permissions.external_model_provider = True
+        if provider.has_trained_checkpoint():
+            self.context.trained_checkpoint_loaded = True
+            self.context.permissions.trained_checkpoint_loaded = True
 
         system_prompt = build_system_prompt(read_only=read_only)
         context_text = self._initial_context()
@@ -170,26 +174,31 @@ class AgentRuntime:
 
         def finish(status: str, message: str, final_answer: Optional[str] = None) -> AgentRunResult:
             return AgentRunResult(status=status, message=message, steps=steps,
-                                  transcript=steps, final_answer=final_answer)
+                                  transcript=steps, final_answer=final_answer,
+                                  provider_mode=provider.provider_mode,
+                                  last_brain=provider.last_brain)
 
         for step_number in range(1, max_steps + 1):
             try:
                 model_output = provider.complete(system_prompt, messages)
             except ProviderError as e:
-                emit({"type": "provider_error", "step": step_number, "message": str(e)})
+                emit({"type": "provider_error", "step": step_number, "message": str(e),
+                      "brain": provider.last_brain})
                 return finish("provider_error", str(e))
             messages.append({"role": "assistant", "content": model_output})
 
             try:
                 parsed = self.planner.parse(model_output)
             except PlannerError as e:
-                emit({"type": "planner_error", "step": step_number, "message": str(e)})
+                emit({"type": "planner_error", "step": step_number, "message": str(e),
+                      "brain": provider.last_brain})
                 messages.append({"role": "user", "content":
                                  f"Observation: invalid step. {e} Reply with one valid JSON object."})
                 continue
 
             if parsed.is_final:
-                emit({"type": "final", "step": step_number, "final_answer": parsed.final_answer})
+                emit({"type": "final", "step": step_number, "final_answer": parsed.final_answer,
+                      "brain": provider.last_brain})
                 return finish("completed", parsed.final_answer or "", final_answer=parsed.final_answer)
 
             request = parsed.tool_request
@@ -197,7 +206,7 @@ class AgentRuntime:
             tool_def = get_tool(request.tool_name)  # planner already validated
             emit({"type": "tool_request", "step": step_number, "tool": request.tool_name,
                   "args": request.arguments, "rationale": request.rationale,
-                  "mutating": tool_def.mutating})
+                  "mutating": tool_def.mutating, "brain": provider.last_brain})
 
             approved = False
             denial: Optional[str] = None
@@ -235,17 +244,16 @@ class AgentRuntime:
                       "Increase --max-steps or narrow the task.")
 
     def run_autonomous_task(self, user_task: str, provider: Optional[ModelProvider] = None, **kwargs: Any) -> AgentRunResult:
-        """The full loop. Without a provider there is nothing to drive it:
-        KodraGPT cannot emit tool calls yet (see module docstring)."""
+        """The full loop. Without a provider there is nothing to drive it."""
         if provider is None:
             return AgentRunResult(
                 status="provider_required",
                 message=(
-                    "Kodra Agent's loop is implemented but needs a model "
-                    "provider: KodraGPT has no instruction tuning / "
-                    "tool-calling ability yet. Configure an external "
-                    "provider (GEMINI_API_KEY, see agent/providers.py) or "
-                    "pass provider=... explicitly."
+                    "Kodra Agent's loop needs a model provider: set "
+                    "KODRA_AGENT_PROVIDER=gemini (GEMINI_API_KEY), kodra "
+                    "(trained local checkpoint, experimental), or hybrid "
+                    "(KodraGPT first, Gemini fallback), or pass "
+                    "provider=... explicitly."
                 ),
             )
         return self.run_task(user_task, provider, **kwargs)

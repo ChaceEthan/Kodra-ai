@@ -3,7 +3,8 @@ Kodra GitHub fix flow: issue (or free-text task) -> agent fix -> PR.
 
 Usage (from kodra-core/):
     export GITHUB_TOKEN=...     # fine-grained PAT, see GITHUB_FIX.md
-    export GEMINI_API_KEY=...   # drives the agent loop (agent/providers.py)
+    export GEMINI_API_KEY=...   # default brain; or KODRA_AGENT_PROVIDER=
+                                # kodra|hybrid for the local checkpoint
     python -m agent.github_fix --repo owner/name --issue 42
     python -m agent.github_fix --repo owner/name --task "fix the login bug"
     python -m agent.github_fix --repo owner/name --issue 42 --dry-run
@@ -232,8 +233,10 @@ def _default_agent_runner(workspace: str, task: str, provider: ModelProvider,
     throwaway clone and the outcome is a PR for human review.
     run_terminal is forced off and never approved.
     """
-    context = AgentContext.build(workspace, trained_checkpoint_loaded=False,
-                                 external_model_provider=True)
+    context = AgentContext.build(
+        workspace,
+        trained_checkpoint_loaded=provider.has_trained_checkpoint(),
+        external_model_provider=bool(getattr(provider, "is_external", False)))
     context.permissions.enable_terminal_tools = False
     context.tools.enable_terminal_tools = False
 
@@ -315,7 +318,7 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
             result = agent_runner(workspace, agent_task)
         else:
             if provider is None:
-                provider = build_provider("gemini")
+                provider = build_provider()  # KODRA_AGENT_PROVIDER
             result = _default_agent_runner(workspace, agent_task, provider,
                                            max_steps, out)
         status = getattr(result, "status", "unknown")
@@ -336,6 +339,8 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
             out("Dry run: stopping before commit/push/PR.")
             return {"pr_url": None, "changed_files": changed, "branch": branch,
                     "dry_run": True,
+                    "provider_mode": getattr(result, "provider_mode", None),
+                    "last_brain": getattr(result, "last_brain", None),
                     "summary": f"dry-run: {len(changed)} file(s) would be committed on {branch}"}
 
         # Final guard right before pushing: never push base/default.
@@ -370,6 +375,8 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
         out(f"Pull request opened: {url}")
         return {"pr_url": url or None, "changed_files": changed,
                 "branch": branch, "dry_run": False,
+                "provider_mode": getattr(result, "provider_mode", None),
+                "last_brain": getattr(result, "last_brain", None),
                 "summary": f"Pull request opened: {url}"}
     finally:
         if keep_workspace:
@@ -389,7 +396,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kodra-github-fix",
         description="Fix a GitHub issue with the Kodra agent and open a PR "
-                    "(see GITHUB_FIX.md). Requires GITHUB_TOKEN and GEMINI_API_KEY.")
+                    "(see GITHUB_FIX.md). Requires GITHUB_TOKEN and a provider "
+                    "(GEMINI_API_KEY by default; see KODRA_AGENT_PROVIDER).")
     parser.add_argument("--repo", required=True, help="owner/name")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--issue", type=int, help="issue number to fix")
@@ -401,6 +409,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-steps", type=int, default=20)
     parser.add_argument("--model", default=None,
                         help="provider model override (default: KODRA_AGENT_MODEL or gemini-3.5-flash-lite)")
+    parser.add_argument("--provider", default=None, choices=["gemini", "kodra", "hybrid"],
+                        help="agent brain (default: KODRA_AGENT_PROVIDER or gemini)")
     parser.add_argument("--keep-workspace", action="store_true",
                         help="keep the temporary clone for inspection")
     return parser
@@ -417,7 +427,7 @@ def main(argv: Optional[List[str]] = None,
     token = os.environ.get("GITHUB_TOKEN", "")
     if provider is None and agent_runner is None:
         try:
-            provider = build_provider("gemini", model=args.model)
+            provider = build_provider(args.provider, model=args.model)
         except ProviderError as e:
             out(f"Cannot start Kodra Agent: {redact(str(e), token)}")
             return 2

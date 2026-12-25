@@ -7,9 +7,9 @@ Usage (from kodra-core/):
     python -m agent.cli tools
     python -m agent.cli status
 
-The loop is driven by an external model provider (Gemini; set
-GEMINI_API_KEY, optionally KODRA_AGENT_MODEL) because KodraGPT is not
-instruction-tuned and cannot emit tool calls yet - see agent/providers.py.
+Brain selection: KODRA_AGENT_PROVIDER=gemini (default; GEMINI_API_KEY),
+kodra (experimental local checkpoint), or hybrid (KodraGPT first,
+Gemini fallback) - see agent/providers.py.
 Mutating tools prompt for approval before running (--yes skips the prompt
 except for run_terminal, which always prompts and is disabled by default).
 `ask` is read-only: mutating tools are always denied.
@@ -27,7 +27,7 @@ if _SYS_DIR not in sys.path:
     sys.path.insert(0, _SYS_DIR)
 
 from agent.context import AgentContext
-from agent.providers import ModelProvider, ProviderError, build_provider
+from agent.providers import ModelProvider, ProviderError, build_provider, resolve_provider_mode
 from agent.runtime import KODRA_AGENT_RUNTIME_STATUS, AgentRuntime
 from agent.tool_registry import list_tools
 from configs.env import load_dotenv_once, load_runtime_config
@@ -98,9 +98,12 @@ def _cmd_status(workspace: str, out: Callable[[str], None]) -> int:
     load_dotenv_once()
     runtime_cfg = load_runtime_config()
     out(f"Runtime loop status: {KODRA_AGENT_RUNTIME_STATUS}")
-    out("  (loop implemented; driven by an external provider - KodraGPT "
-        "cannot emit tool calls yet)")
-    out(f"Provider: gemini, model={os.environ.get('KODRA_AGENT_MODEL') or 'gemini-3.5-flash-lite'}")
+    try:
+        mode = resolve_provider_mode()
+    except ProviderError as e:
+        mode = f"invalid ({e})"
+    out(f"Provider mode: {mode} (KODRA_AGENT_PROVIDER; default gemini)")
+    out(f"Gemini model: {os.environ.get('KODRA_AGENT_MODEL') or 'gemini-3.5-flash-lite'}")
     out(f"GEMINI_API_KEY: {'set' if os.environ.get('GEMINI_API_KEY') else 'not set'}")
     out(f"Workspace: {os.path.abspath(workspace)}")
     out(f"Require tool approval: {runtime_cfg.require_tool_approval}")
@@ -110,11 +113,12 @@ def _cmd_status(workspace: str, out: Callable[[str], None]) -> int:
 
 def _cmd_run(task: str, workspace: str, max_steps: int, auto_yes: bool, model: Optional[str],
              read_only: bool, provider: Optional[ModelProvider],
-             input_fn: Callable[[str], str], out: Callable[[str], None]) -> int:
+             input_fn: Callable[[str], str], out: Callable[[str], None],
+             provider_mode: Optional[str] = None) -> int:
     load_dotenv_once()
     if provider is None:
         try:
-            provider = build_provider("gemini", model=model)
+            provider = build_provider(provider_mode, model=model)
         except ProviderError as e:
             out(f"Cannot start Kodra Agent: {e}")
             return 2
@@ -122,11 +126,13 @@ def _cmd_run(task: str, workspace: str, max_steps: int, auto_yes: bool, model: O
     if not os.path.isdir(workspace_abs):
         out(f"Workspace is not a directory: {workspace_abs}")
         return 2
-    context = AgentContext.build(workspace_abs, trained_checkpoint_loaded=False,
-                                 external_model_provider=True)
+    context = AgentContext.build(
+        workspace_abs,
+        trained_checkpoint_loaded=provider.has_trained_checkpoint(),
+        external_model_provider=bool(getattr(provider, "is_external", False)))
     runtime = AgentRuntime(context)
     mode = "ask (read-only)" if read_only else "run"
-    out(f"Kodra Agent {mode} | provider={provider.name} | workspace={workspace_abs}")
+    out(f"Kodra Agent {mode} | provider={provider.provider_mode} | workspace={workspace_abs}")
     result = runtime.run_task(
         task,
         provider,
@@ -144,7 +150,7 @@ def _cmd_run(task: str, workspace: str, max_steps: int, auto_yes: bool, model: O
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="kodra", description="Kodra Agent CLI (external-provider driven; see agent/providers.py)")
+    parser = argparse.ArgumentParser(prog="kodra", description="Kodra Agent CLI (gemini/kodra/hybrid provider; see agent/providers.py)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("run", help="Run a task; mutating tools prompt for approval")
@@ -153,12 +159,15 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-steps", type=int, default=12)
     run.add_argument("--yes", action="store_true", help="auto-approve mutating tools (run_terminal still prompts)")
     run.add_argument("--model", default=None, help="provider model override (default: KODRA_AGENT_MODEL or gemini-3.5-flash-lite)")
+    run.add_argument("--provider", default=None, choices=["gemini", "kodra", "hybrid"],
+                     help="agent brain (default: KODRA_AGENT_PROVIDER or gemini)")
 
     ask = sub.add_parser("ask", help="Ask a question; read-only, mutating tools are denied")
     ask.add_argument("question")
     ask.add_argument("--workspace", default=".")
     ask.add_argument("--max-steps", type=int, default=12)
     ask.add_argument("--model", default=None)
+    ask.add_argument("--provider", default=None, choices=["gemini", "kodra", "hybrid"])
 
     sub.add_parser("tools", help="List agent tools")
     status = sub.add_parser("status", help="Show agent/provider status (never prints secrets)")
@@ -175,11 +184,12 @@ def main(argv: Optional[List[str]] = None, provider: Optional[ModelProvider] = N
         return _cmd_status(args.workspace, out)
     if args.command == "run":
         return _cmd_run(args.task, args.workspace, args.max_steps, args.yes, args.model,
-                        read_only=False, provider=provider, input_fn=input_fn, out=out)
+                        read_only=False, provider=provider, provider_mode=args.provider,
+                        input_fn=input_fn, out=out)
     if args.command == "ask":
         return _cmd_run(args.question, args.workspace, args.max_steps, auto_yes=False,
                         model=args.model, read_only=True, provider=provider,
-                        input_fn=input_fn, out=out)
+                        provider_mode=args.provider, input_fn=input_fn, out=out)
     return 2  # pragma: no cover - argparse enforces subcommands
 
 

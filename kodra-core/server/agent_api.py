@@ -107,8 +107,9 @@ def run_agent_task(
     try:
         context = AgentContext.build(
             workspace,
-            trained_checkpoint_loaded=trained_checkpoint_loaded,
-            external_model_provider=True,
+            trained_checkpoint_loaded=(
+                trained_checkpoint_loaded or provider.has_trained_checkpoint()),
+            external_model_provider=bool(getattr(provider, "is_external", False)),
         )
         runtime = AgentRuntime(context)
         result = runtime.run_task(
@@ -125,6 +126,8 @@ def run_agent_task(
             "final_answer": result.final_answer,
             "steps": result.steps,
             "mode": mode,
+            "provider_mode": result.provider_mode or provider.provider_mode,
+            "last_brain": result.last_brain or provider.last_brain,
         }
     finally:
         _run_lock.release()

@@ -70,10 +70,11 @@ local-development default, so the app runs correctly even with no `.env`
 file at all. See the comments in `.env.example` for the full list —
 notably: the gateway/backend host+port, `KODRA_MODEL_SIZE`, `KODRA_DEVICE`,
 `KODRA_ALLOWED_ORIGINS` (CORS), and the agent tool safety flags
-(`KODRA_REQUIRE_TOOL_APPROVAL`, `KODRA_ENABLE_TERMINAL_TOOLS`). `GEMINI_API_KEY` drives the Kodra Agent loop/CLI (see below): KodraGPT is
-not instruction-tuned and cannot emit tool calls yet, so an external
-provider is the agent's brain for now. It is not needed to train, evaluate,
-or generate with KodraGPT itself. `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
+(`KODRA_REQUIRE_TOOL_APPROVAL`, `KODRA_ENABLE_TERMINAL_TOOLS`).
+`KODRA_AGENT_PROVIDER` selects the agent brain: `gemini` (default),
+`kodra` (experimental local checkpoint), or `hybrid` (KodraGPT first,
+Gemini fallback). `GEMINI_API_KEY` drives gemini mode / hybrid fallback;
+it is not needed to train, evaluate, or generate with KodraGPT itself. `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
 remain reserved for optional future use.
 
 ## Security
@@ -118,8 +119,10 @@ notebook, and serving the trained checkpoint on Render via
 
 ### Kodra Agent CLI
 
-The agent loop (planner + approval-gated tools) is implemented and driven
-by an external provider (Gemini) until KodraGPT is instruction-tuned:
+The agent loop (planner + approval-gated tools) is implemented; the brain
+is `KODRA_AGENT_PROVIDER=gemini` (default), `kodra` (experimental local
+checkpoint, 256-token context), or `hybrid` (KodraGPT first, Gemini
+fallback on invalid JSON / no checkpoint / context overflow):
 
 ```bash
 cd kodra-core
@@ -146,7 +149,8 @@ See [GITHUB_FIX.md](GITHUB_FIX.md) for token permissions and safety notes.
 
 The dashboard also has an **Agent Chat** tab (`POST /api/agent/run`,
 API-key protected) that runs the same loop server-side with the
-server's `GEMINI_API_KEY` — this is how the agent works on the Render
+server's provider (`KODRA_AGENT_PROVIDER`; Gemini by default) — this is
+how the agent works on the Render
 deployment. **Ask** mode is read-only. **Run** mode changes files only
 when you tick "Approve file changes for this task"; changes land in the
 server workspace, which is **ephemeral on Render** (lost on
