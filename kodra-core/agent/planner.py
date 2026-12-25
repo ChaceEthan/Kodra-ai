@@ -1,31 +1,146 @@
 """
-Planner interface boundary (roadmap placeholder - not implemented).
+Planner: turns raw model-provider output into a structured next step.
 
-A real planner takes the model's raw output and turns it into a structured
-ToolRequest (or a final answer). That requires an instruction-tuned model
-that actually emits tool calls in a parseable format. Kodra GPT Phase 1 is
-a plain causal language model with no tool-calling head and no instruction
-tuning (see training/instruction_schema.py for the Phase 3 data format that
-would eventually make this possible) - so there is nothing for a planner to
-parse yet.
+The model (currently an external provider such as Gemini - KodraGPT has no
+instruction tuning / tool-calling ability yet, see agent/providers.py) must
+reply with exactly ONE JSON object per step:
 
-This class exists purely to give the future runtime a stable interface to
-call, and to make the "not implemented" status explicit and testable rather
-than silently absent.
+    {"tool": "<tool_name>", "args": {...}, "rationale": "why"}
+    {"final": "<final answer for the user>"}
+
+The parser is deliberately forgiving about presentation (markdown code
+fences, surrounding prose) and strict about content (known tool name,
+args must be an object). Anything else raises PlannerError; the runtime
+feeds that error back to the model as an observation so it can correct
+itself on the next step instead of crashing the loop.
 """
-from agent.runtime import ToolRequest
+import json
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+from agent.tool_registry import TOOL_REGISTRY, ToolDefinition, list_tools
+
+
+class PlannerError(ValueError):
+    """Model output could not be parsed into a tool request / final answer."""
+
+
+@dataclass
+class ToolRequest:
+    """A tool call the planner wants to make, before approval/execution."""
+    tool_name: str
+    arguments: Dict[str, Any] = field(default_factory=dict)
+    rationale: str = ""
+
+
+@dataclass
+class ParsedStep:
+    """Exactly one of tool_request / final_answer is set."""
+    tool_request: Optional[ToolRequest] = None
+    final_answer: Optional[str] = None
+
+    @property
+    def is_final(self) -> bool:
+        return self.final_answer is not None
+
+
+def _extract_json_object(text: str) -> Optional[Dict[str, Any]]:
+    """First balanced JSON object in `text` that looks like a planner step
+    (has a "tool" or "final" key). Tolerates code fences and prose."""
+    decoder = json.JSONDecoder()
+    for start, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, _end = decoder.raw_decode(text[start:])
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and ("tool" in obj or "final" in obj):
+            return obj
+    return None
 
 
 class Planner:
-    def __init__(self, model_can_emit_tool_calls: bool = False):
-        self.model_can_emit_tool_calls = model_can_emit_tool_calls
-
-    def plan_next_step(self, model_output: str) -> ToolRequest:
-        if not self.model_can_emit_tool_calls:
-            raise NotImplementedError(
-                "Planner.plan_next_step is a roadmap placeholder: Kodra GPT "
-                "does not yet emit structured tool calls (no instruction "
-                "tuning / tool-calling head). See training/instruction_schema.py "
-                "for the Phase 3 data format this depends on."
+    def parse(self, model_output: str) -> ParsedStep:
+        if not model_output or not model_output.strip():
+            raise PlannerError("Empty model output. Reply with one JSON object: "
+                               '{"tool": "<name>", "args": {...}} or {"final": "<answer>"}.')
+        obj = _extract_json_object(model_output)
+        if obj is None:
+            raise PlannerError(
+                "Could not find a JSON step object in your reply. Reply with "
+                'exactly one JSON object: {"tool": "<name>", "args": {...}, '
+                '"rationale": "..."} or {"final": "<answer>"}.'
             )
-        raise NotImplementedError("Tool-call parsing is not implemented yet.")
+        if "final" in obj:
+            final = obj["final"]
+            if not isinstance(final, str) or not final.strip():
+                raise PlannerError('"final" must be a non-empty string.')
+            return ParsedStep(final_answer=final)
+
+        tool_name = obj.get("tool")
+        if not isinstance(tool_name, str) or tool_name not in TOOL_REGISTRY:
+            raise PlannerError(
+                f"Unknown tool {tool_name!r}. Available tools: {sorted(TOOL_REGISTRY.keys())}."
+            )
+        args = obj.get("args", {})
+        if args is None:
+            args = {}
+        if not isinstance(args, dict):
+            raise PlannerError(f'"args" for tool "{tool_name}" must be a JSON object.')
+        rationale = obj.get("rationale", "")
+        if not isinstance(rationale, str):
+            rationale = str(rationale)
+        return ParsedStep(tool_request=ToolRequest(tool_name=tool_name, arguments=args, rationale=rationale))
+
+    # Backwards-compatible name: previously a NotImplementedError
+    # placeholder (KodraGPT could not emit tool calls). Parsing itself no
+    # longer depends on KodraGPT - the external provider emits the JSON.
+    def plan_next_step(self, model_output: str) -> ParsedStep:
+        return self.parse(model_output)
+
+
+def build_system_prompt(tools: Optional[List[ToolDefinition]] = None, read_only: bool = False) -> str:
+    tools = tools if tools is not None else list_tools()
+    lines = [
+        "You are Kodra Agent, a coding assistant working inside a user's "
+        "workspace through tools. (You are an external model provider "
+        "driving Kodra's agent loop; KodraGPT itself is not instruction-"
+        "tuned yet.)",
+        "",
+        "Reply with EXACTLY ONE JSON object per step, nothing else:",
+        '  {"tool": "<tool_name>", "args": {...}, "rationale": "<short why>"}',
+        '  {"final": "<your final answer to the user>"}',
+        "After each tool call you will receive an Observation message with "
+        "the result; then reply with the next JSON object.",
+        "",
+        "Tools:",
+    ]
+    for tool in tools:
+        kind = "mutating, requires approval" if tool.mutating else "read-only"
+        if tool.requires_terminal:
+            kind += ", terminal"
+        arg_spec = ", ".join(tool.arguments) if tool.arguments else "no arguments"
+        lines.append(f"- {tool.name}({arg_spec}) [{kind}]: {tool.description}")
+    lines += [
+        "",
+        "Rules:",
+        "- Read/search before editing; never invent file contents, paths, "
+        "or test results - use the tools to check.",
+        "- Prefer apply_patch for edits to existing files; use create_file "
+        "only for new files; edit_file replaces the whole file.",
+        "- After changing code, run the relevant tests (run_tests) before "
+        "giving a final answer.",
+        "- Paths are relative to the workspace root. You cannot access "
+        "anything outside it, .env files, or .git internals.",
+        "- Mutating tools may be denied by the user; if so, adapt or "
+        "explain in your final answer - do not retry the same call.",
+        "- Keep rationales to one short sentence. When the task is done, "
+        'reply {"final": "..."} summarizing what you did and any test results.',
+    ]
+    if read_only:
+        lines.append(
+            "- READ-ONLY MODE: mutating tools will be denied. Answer the "
+            "question from reading/searching only."
+        )
+    return "\n".join(lines)
