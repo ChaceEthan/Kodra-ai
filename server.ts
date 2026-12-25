@@ -298,6 +298,7 @@ async function startServer() {
   // GITHUB_TOKEN, so both starting and polling require the API key
   // (backend enforces it too; proxy forwards the credentials).
   app.get("/api/github/repos", requireApiKey, proxyToPy);
+  app.get("/api/github/issues", requireApiKey, proxyToPy);
   app.post("/api/github/fix", requireApiKey, proxyToPy);
   app.get("/api/github/fix/:jobId", requireApiKey, proxyToPy);
   app.post("/api/agent/run", agentRunGate, (req, res) =>

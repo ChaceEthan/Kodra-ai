@@ -146,6 +146,18 @@ class GitHubClient:
             raise GitHubFixError("GitHub API returned an unexpected repo list")
         return result
 
+    def list_issues(self, owner: str, name: str) -> List[Dict[str, Any]]:
+        """Open issues, most recently updated first. Note: GitHub's
+        issues endpoint also returns pull requests (marked with a
+        `pull_request` key); callers filter those out."""
+        result = self.request(
+            "GET",
+            f"/repos/{owner}/{name}/issues"
+            "?state=open&per_page=100&sort=updated")
+        if not isinstance(result, list):
+            raise GitHubFixError("GitHub API returned an unexpected issue list")
+        return result
+
     def get_repo(self, owner: str, name: str) -> Dict[str, Any]:
         return self.request("GET", f"/repos/{owner}/{name}")
 

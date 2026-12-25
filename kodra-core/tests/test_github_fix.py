@@ -176,6 +176,32 @@ class TestGitHubClient(unittest.TestCase):
             "https://api.github.com/user/repos?per_page=100&sort=updated")
         self.assertEqual(seen["method"], "GET")
 
+    def test_list_issues_path(self):
+        seen = {}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps([{"number": 1, "title": "bug"}]).encode()
+
+        def opener(req, timeout=None):
+            seen["url"] = req.full_url
+            seen["method"] = req.get_method()
+            return Resp()
+
+        issues = GitHubClient(TOKEN, opener=opener).list_issues("o", "r")
+        self.assertEqual(issues, [{"number": 1, "title": "bug"}])
+        self.assertEqual(
+            seen["url"],
+            "https://api.github.com/repos/o/r/issues"
+            "?state=open&per_page=100&sort=updated")
+        self.assertEqual(seen["method"], "GET")
+
     def test_missing_token_refused(self):
         with self.assertRaises(GitHubFixError):
             GitHubClient("")

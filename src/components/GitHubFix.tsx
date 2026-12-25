@@ -24,6 +24,12 @@ interface RepoOption {
   updated_at: string | null;
 }
 
+interface IssueOption {
+  number: number;
+  title: string;
+  updated_at: string | null;
+}
+
 const inputClass =
   "w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500";
 
@@ -34,6 +40,9 @@ export const GitHubFix: React.FC = () => {
   const [reposError, setReposError] = useState<string | null>(null);
   const [manualRepo, setManualRepo] = useState(false);
   const [issue, setIssue] = useState("");
+  const [issues, setIssues] = useState<IssueOption[]>([]);
+  const [issuesLoading, setIssuesLoading] = useState(false);
+  const [issuesError, setIssuesError] = useState<string | null>(null);
   const [task, setTask] = useState("");
   const [dryRun, setDryRun] = useState(true);
   const [job, setJob] = useState<FixJob | null>(null);
@@ -73,6 +82,48 @@ export const GitHubFix: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const issuesReqRef = useRef(0);
+
+  const loadIssues = async (forRepo: string) => {
+    const reqId = ++issuesReqRef.current;
+    setIssuesLoading(true);
+    setIssuesError(null);
+    try {
+      const res = await apiFetch(
+        `/api/github/issues?repo=${encodeURIComponent(forRepo)}`
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.detail || data?.error || `HTTP ${res.status}`);
+      }
+      if (issuesReqRef.current !== reqId) return; // repo changed meanwhile
+      setIssues(Array.isArray(data?.issues) ? data.issues : []);
+    } catch (e: any) {
+      if (issuesReqRef.current !== reqId) return;
+      setIssues([]);
+      setIssuesError(e?.message || "Could not load issues.");
+    } finally {
+      if (issuesReqRef.current === reqId) setIssuesLoading(false);
+    }
+  };
+
+  // Load open issues whenever a valid owner/name repo is chosen
+  // (debounced so manual typing doesn't fire per keystroke).
+  useEffect(() => {
+    setIssue("");
+    const trimmed = repo.trim();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(trimmed)) {
+      issuesReqRef.current++;
+      setIssues([]);
+      setIssuesError(null);
+      setIssuesLoading(false);
+      return;
+    }
+    const t = window.setTimeout(() => loadIssues(trimmed), 500);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repo]);
+
   const poll = (jobId: string) => {
     if (pollRef.current) window.clearInterval(pollRef.current);
     pollRef.current = window.setInterval(async () => {
@@ -100,7 +151,7 @@ export const GitHubFix: React.FC = () => {
       return;
     }
     if ((issueNum === null) === (trimmedTask === null)) {
-      setError("Give either an issue number or describe the task (not both).");
+      setError("Describe the task, or pick an open issue (not both).");
       return;
     }
     if (issueNum !== null && (!Number.isInteger(issueNum) || issueNum < 1)) {
@@ -142,7 +193,7 @@ export const GitHubFix: React.FC = () => {
           <GitPullRequest className="w-5 h-5 text-cyan-400" /> GitHub Fix
         </h2>
         <p className="text-sm text-slate-400 mt-1">
-          Give Kodra a repo and an issue (or a task). It clones the repo,
+          Give Kodra a repo and a task (or pick an open issue). It clones the repo,
           fixes the code, and opens a pull request for you to review.
           Nothing is pushed to the main branch.
         </p>
@@ -211,25 +262,79 @@ export const GitHubFix: React.FC = () => {
           )}
         </div>
         <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1">Issue number</label>
-          <input
-            className={inputClass}
-            placeholder="e.g. 42"
-            inputMode="numeric"
-            value={issue}
-            onChange={(e) => setIssue(e.target.value)}
-          />
-        </div>
-        <div className="text-center text-xs text-slate-500">— or —</div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1">Task</label>
+          <label className="block text-xs font-semibold text-slate-300 mb-1">
+            Task
+          </label>
           <textarea
             className={inputClass}
             rows={3}
             placeholder="Describe what to fix, e.g. Fix the login redirect bug"
             value={task}
-            onChange={(e) => setTask(e.target.value)}
+            onChange={(e) => {
+              setTask(e.target.value);
+              if (e.target.value.trim()) setIssue("");
+            }}
           />
+          <p className="mt-1 text-xs text-slate-500">
+            Just describe the problem — no issue needed.
+          </p>
+        </div>
+        <div className="text-center text-xs text-slate-500">
+          — or pick an open issue —
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-300 mb-1">
+            Issue (optional)
+          </label>
+          {!repo.trim() ? (
+            <p className="text-sm text-slate-500 py-1">
+              Select a repository first to see its open issues.
+            </p>
+          ) : issuesLoading ? (
+            <p className="flex items-center gap-2 text-sm text-slate-400 py-2">
+              <Loader2 className="w-4 h-4 animate-spin" /> Loading open
+              issues…
+            </p>
+          ) : issuesError ? (
+            <p className="text-xs text-amber-400 break-words py-1">
+              Could not load issues: {issuesError}{" "}
+              <button
+                type="button"
+                onClick={() => loadIssues(repo.trim())}
+                className="underline"
+              >
+                Retry
+              </button>{" "}
+              — or just describe a task above.
+            </p>
+          ) : issues.length === 0 ? (
+            <p className="text-sm text-slate-500 py-1">
+              No open issues in this repo — describe a task above.
+            </p>
+          ) : (
+            <select
+              className={inputClass}
+              value={issue}
+              onChange={(e) => {
+                setIssue(e.target.value);
+                if (e.target.value) setTask("");
+              }}
+              aria-label="Issue"
+            >
+              <option value="">No issue — use the task above</option>
+              {issues.map((i) => (
+                <option key={i.number} value={String(i.number)}>
+                  #{i.number} {i.title}
+                </option>
+              ))}
+            </select>
+          )}
+          {issue && (
+            <p className="mt-1 text-xs text-slate-500">
+              Kodra will fix issue #{issue}. Typing a task above switches
+              back to task mode.
+            </p>
+          )}
         </div>
         <label className="flex items-center justify-between gap-3 text-sm text-slate-300">
           <span>

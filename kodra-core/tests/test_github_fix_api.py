@@ -126,6 +126,54 @@ class GitHubFixApiTests(unittest.TestCase):
             with self.assertRaises(api.GitHubTokenMissingError):
                 api.list_repos()
 
+    def test_list_issues_excludes_prs_and_malformed(self):
+        seen = {}
+
+        class FakeClient:
+            def __init__(self, token):
+                seen["token"] = token
+
+            def list_issues(self, owner, name):
+                seen["repo"] = (owner, name)
+                return [
+                    {"number": 7, "title": "Login bug",
+                     "updated_at": "2026-12-25T00:00:00Z",
+                     "body": "details not returned"},
+                    {"number": 8, "title": "A PR",
+                     "pull_request": {"url": "https://example.invalid"}},
+                    {"number": "9", "title": "bad number"},
+                    {"number": 10},
+                    "junk",
+                ]
+
+        result = api.list_issues("o/r", token="secret-token",
+                                 client_factory=FakeClient)
+        self.assertEqual(seen, {"token": "secret-token", "repo": ("o", "r")})
+        self.assertEqual(result, {"success": True, "repo": "o/r", "issues": [{
+            "number": 7, "title": "Login bug",
+            "updated_at": "2026-12-25T00:00:00Z"}]})
+        self.assertNotIn("secret-token", str(result))
+
+    def test_list_issues_bad_repo_and_missing_token(self):
+        with self.assertRaises(ValueError):
+            api.list_issues("nope", token="t")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(api.GitHubTokenMissingError):
+                api.list_issues("o/r")
+
+    def test_list_issues_error_is_redacted(self):
+        class BoomClient:
+            def __init__(self, token):
+                self.token = token
+
+            def list_issues(self, owner, name):
+                raise RuntimeError(f"failed with {self.token}")
+
+        with self.assertRaises(Exception) as ctx:
+            api.list_issues("o/r", token="secret-token",
+                            client_factory=BoomClient)
+        self.assertNotIn("secret-token", str(ctx.exception))
+
     def test_list_repos_error_is_redacted(self):
         class BoomClient:
             def __init__(self, token):
