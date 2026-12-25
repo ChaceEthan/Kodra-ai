@@ -30,7 +30,7 @@
 │   ├── training/           # Trainer (AdamW, warmup+cosine LR, grad accum/clip, AMP, checkpoints)
 │   ├── evaluation/         # LM perplexity, code-completion, and syntax evaluation
 │   ├── inference/          # Autoregressive code generation
-│   ├── agent/              # Kodra Agent tool foundation (roadmap scaffolding)
+│   ├── agent/              # Kodra Agent loop + CLI (external-provider driven)
 │   ├── server/             # FastAPI backend serving real model/training state to the dashboard
 │   ├── scripts/            # Project health verifier
 │   ├── notebooks/          # Google Colab training notebook
@@ -51,9 +51,10 @@
 | Training   | Python/PyTorch, Google Colab-compatible notebook (`kodra-core/notebooks/`) |
 
 Kodra GPT is a from-scratch PyTorch model — it does not call Claude, Gemini,
-or OpenAI, and none of those providers are required to run, train, or
-evaluate Kodra AI Agent. See [Environment Configuration](#environment-configuration)
-below for how those provider keys are treated as strictly optional.
+or OpenAI, and none of those providers are required to train, evaluate, or
+generate with it. The one exception is the Kodra Agent CLI: its loop is
+currently driven by an external provider (Gemini) because KodraGPT is not
+instruction-tuned yet. See [Environment Configuration](#environment-configuration).
 
 *Kodra AI Agent is not comparable in capability to Claude Code or other
 production coding assistants yet — see [ROADMAP](kodra-core/ROADMAP.md).*
@@ -69,11 +70,11 @@ local-development default, so the app runs correctly even with no `.env`
 file at all. See the comments in `.env.example` for the full list —
 notably: the gateway/backend host+port, `KODRA_MODEL_SIZE`, `KODRA_DEVICE`,
 `KODRA_ALLOWED_ORIGINS` (CORS), and the agent tool safety flags
-(`KODRA_REQUIRE_TOOL_APPROVAL`, `KODRA_ENABLE_TERMINAL_TOOLS`). The
-`GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` variables are
-reserved for optional future use (synthetic-data generation, teacher-model
-distillation, benchmarking) and are never read by the Kodra Core runtime
-path today.
+(`KODRA_REQUIRE_TOOL_APPROVAL`, `KODRA_ENABLE_TERMINAL_TOOLS`). `GEMINI_API_KEY` drives the Kodra Agent loop/CLI (see below): KodraGPT is
+not instruction-tuned and cannot emit tool calls yet, so an external
+provider is the agent's brain for now. It is not needed to train, evaluate,
+or generate with KodraGPT itself. `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
+remain reserved for optional future use.
 
 ## Security
 
@@ -106,6 +107,24 @@ python -m pytest tests/ -q             # full test suite
 python -m training.train --epochs 5    # train Kodra Tiny locally (CPU-scale only)
 python -m evaluation.evaluator --full  # LM + code-completion + syntax evaluation
 ```
+
+### Kodra Agent CLI
+
+The agent loop (planner + approval-gated tools) is implemented and driven
+by an external provider (Gemini) until KodraGPT is instruction-tuned:
+
+```bash
+cd kodra-core
+export GEMINI_API_KEY=...   # or set it in the repo-root .env
+python -m agent.cli run "fix the failing test" --workspace ..
+python -m agent.cli ask "how does training work?" --workspace ..  # read-only
+python -m agent.cli tools
+python -m agent.cli status
+```
+
+Mutating tools prompt for approval (`--yes` auto-approves except
+`run_terminal`, which always prompts and is disabled by default). See
+[kodra-core/agent/README.md](kodra-core/agent/README.md).
 
 ### Tests
 ```bash

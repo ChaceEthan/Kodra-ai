@@ -1,38 +1,47 @@
 """
-Kodra Agent runtime (roadmap scaffolding - the full autonomous loop is NOT
-implemented).
+Kodra Agent runtime: the model -> planner -> permission check -> tool
+execution -> observation loop.
 
-The intended loop is:
+    provider -> planner.parse -> approval (mutating) -> call_tool
+             -> observation -> provider ... -> {"final": ...}
 
-    KodraGPT -> planner -> tool selection -> permission check
-             -> tool execution -> observation -> next model step
-             -> final answer
+Honesty note: the loop is implemented, but KodraGPT (Phase 1, ~4.83M
+params, char-level, no instruction tuning) cannot emit structured tool
+calls, so it cannot be the model driving this loop yet. A pluggable
+external provider (Gemini by default, see agent/providers.py) does that
+until KodraGPT is instruction-tuned. KODRA_AGENT_RUNTIME_STATUS says so.
 
-KODRA_AGENT_RUNTIME_STATUS below is the single source of truth for whether
-that loop exists. It does not: Kodra GPT Phase 1 has no tool-calling head,
-so there is no way for the model to select a tool in the first place (see
-agent/planner.py). Do not present Kodra AI Agent as a working autonomous
-coding agent while this says NOT_YET_COMPLETE.
-
-What IS real and usable today:
-  - Every individual tool in agent/tools.py works and is tested.
-  - `AgentRuntime.call_tool` lets a human (e.g. via a future UI) invoke any
-    tool directly, still gated by the same PermissionPolicy that a real
-    autonomous loop would use. Read-only tools execute immediately;
-    mutating tools still require explicit approval; autonomous mutation
-    (i.e. the model deciding to call a mutating tool with nobody in the
-    loop) is refused unless a trained checkpoint is loaded.
+Safety is unchanged from the scaffolding phase and enforced here, not by
+the model: read-only tools execute immediately; mutating tools require
+human approval by default (approval_callback); run_terminal stays
+disabled unless explicitly enabled and always requires approval;
+autonomous mutation is refused unless a trained checkpoint is loaded OR
+an external provider is driving (agent/permissions.py).
 """
+import json
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from agent.context import AgentContext
 from agent.permissions import PermissionDecision
+from agent.planner import Planner, PlannerError, ToolRequest, build_system_prompt
+from agent.providers import ModelProvider, ProviderError
 from agent.tool_registry import get_tool
 from agent.tools import ToolResult, ToolStatus
 
-KODRA_AGENT_RUNTIME_STATUS = "NOT_YET_COMPLETE"
+# Implemented, but driven by an external provider - KodraGPT alone still
+# cannot drive this loop (no instruction tuning / tool-calling ability).
+KODRA_AGENT_RUNTIME_STATUS = "IMPLEMENTED_EXTERNAL_PROVIDER"
+
+_MAX_OBSERVATION_CHARS = 4000
+_MAX_CONTEXT_CHARS = 2000
+
+# Re-exported for backwards compatibility (previously defined here).
+__all__ = [
+    "KODRA_AGENT_RUNTIME_STATUS", "AgentRuntime", "AgentRunResult",
+    "AgentStep", "AgentStepKind", "ToolRequest",
+]
 
 
 class AgentStepKind(str, Enum):
@@ -42,18 +51,8 @@ class AgentStepKind(str, Enum):
 
 
 @dataclass
-class ToolRequest:
-    """A tool call the planner wants to make, before approval/execution."""
-    tool_name: str
-    arguments: Dict[str, Any] = field(default_factory=dict)
-    rationale: str = ""
-
-
-@dataclass
 class AgentStep:
-    """One step in the future model<->tool loop. `kind` distinguishes a
-    pending tool request from its resulting observation or the model's next
-    continuation, so a transcript of steps fully reconstructs the loop."""
+    """One step in the model<->tool loop, for transcript reconstruction."""
     kind: AgentStepKind
     tool_request: Optional[ToolRequest] = None
     tool_result: Optional[ToolResult] = None
@@ -65,16 +64,40 @@ class AgentRunResult:
     status: str
     message: str
     tool_result: Optional[ToolResult] = None
+    # Loop results (run_task); empty/None for single call_tool dispatches.
+    steps: List[Dict[str, Any]] = field(default_factory=list)
+    transcript: List[Dict[str, Any]] = field(default_factory=list)
+    final_answer: Optional[str] = None
+
+
+def _truncate(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n... [truncated, {len(text) - limit} more chars]"
+
+
+def _format_observation(tool_name: str, result: AgentRunResult) -> str:
+    parts = [f"Observation: tool '{tool_name}' status={result.status}"]
+    if result.message:
+        parts.append(f"message: {result.message}")
+    if result.tool_result is not None and result.tool_result.data is not None:
+        data = result.tool_result.data
+        if not isinstance(data, str):
+            try:
+                data = json.dumps(data, default=str)
+            except (TypeError, ValueError):
+                data = str(data)
+        parts.append(f"data:\n{data}")
+    return _truncate("\n".join(parts), _MAX_OBSERVATION_CHARS)
 
 
 class AgentRuntime:
-    def __init__(self, context: AgentContext):
+    def __init__(self, context: AgentContext, planner: Optional[Planner] = None):
         self.context = context
+        self.planner = planner or Planner()
 
     def call_tool(self, tool_name: str, approved: bool = False, autonomous: bool = False, **kwargs: Any) -> AgentRunResult:
-        """Dispatches a single tool call through the permission policy. This
-        is the safe, real path for invoking tools today - it is NOT the
-        full autonomous loop (see run_autonomous_task below)."""
+        """Dispatches a single tool call through the permission policy."""
         try:
             decision = self.context.permissions.decide(tool_name, approved=approved, autonomous=autonomous)
         except KeyError as e:
@@ -85,21 +108,144 @@ class AgentRuntime:
         if decision == PermissionDecision.REQUIRES_APPROVAL:
             return AgentRunResult(status="requires_approval", message=f"Tool '{tool_name}' requires explicit approval")
 
-        tool_def = get_tool(tool_name)  # raises KeyError for a truly unknown name
+        tool_def = get_tool(tool_name)
         method = getattr(self.context.tools, tool_name)
-
-        result: ToolResult = method(approved=approved, **kwargs) if tool_def.mutating else method(**kwargs)
+        try:
+            result: ToolResult = method(approved=approved, **kwargs) if tool_def.mutating else method(**kwargs)
+        except TypeError as e:
+            # Bad/missing arguments from the model: an error observation it
+            # can correct, not a crashed loop.
+            return AgentRunResult(status="error", message=f"Invalid arguments for tool '{tool_name}': {e}")
+        except Exception as e:  # tool bugs must not crash the loop either
+            return AgentRunResult(status="error", message=f"Tool '{tool_name}' failed: {e.__class__.__name__}: {e}")
         self.context.history.append({"tool": tool_name, "kwargs": kwargs, "status": result.status.value})
-        return AgentRunResult(status="ok" if result.status == ToolStatus.OK else result.status.value, message=result.message, tool_result=result)
+        return AgentRunResult(status="ok" if result.status == ToolStatus.OK else result.status.value,
+                              message=result.message, tool_result=result)
 
-    def run_autonomous_task(self, user_task: str) -> AgentRunResult:
-        """The full model -> planner -> tool -> observation -> continuation
-        loop. Not implemented - see module docstring."""
-        return AgentRunResult(
-            status=KODRA_AGENT_RUNTIME_STATUS,
-            message=(
-                "Kodra Agent has no autonomous runtime loop yet. Individual "
-                "tools can be invoked directly via call_tool(), but there is "
-                "no planner turning model output into tool calls."
-            ),
-        )
+    def _initial_context(self) -> str:
+        chunks = []
+        listing = self.call_tool("list_directory", relative_path=".")
+        if listing.tool_result is not None and listing.tool_result.data:
+            chunks.append("Workspace top-level entries:\n" + "\n".join(listing.tool_result.data))
+        status = self.call_tool("git_status")
+        if status.tool_result is not None and status.tool_result.data:
+            chunks.append("git status --porcelain:\n" + str(status.tool_result.data).strip())
+        return _truncate("\n\n".join(chunks), _MAX_CONTEXT_CHARS)
+
+    def run_task(
+        self,
+        user_task: str,
+        provider: ModelProvider,
+        approval_callback: Optional[Callable[[str, Dict[str, Any], str], bool]] = None,
+        max_steps: int = 12,
+        on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
+        read_only: bool = False,
+    ) -> AgentRunResult:
+        """Run the agent loop for one task.
+
+        approval_callback(tool_name, args, rationale) -> bool is asked
+        before every mutating tool call when provided; with no callback,
+        mutating tools that require approval are denied. read_only=True
+        denies all mutating tools outright (the CLI `ask` command).
+        on_event receives structured step dicts for display/logging.
+        """
+        if getattr(provider, "is_external", False):
+            # An external provider is driving: autonomous mutation may
+            # proceed to the approval gate (see permissions.py gate 3).
+            self.context.external_model_provider = True
+            self.context.permissions.external_model_provider = True
+
+        system_prompt = build_system_prompt(read_only=read_only)
+        context_text = self._initial_context()
+        first_message = f"Task: {user_task}"
+        if context_text:
+            first_message += f"\n\n{context_text}"
+        messages: List[Dict[str, str]] = [{"role": "user", "content": first_message}]
+        steps: List[Dict[str, Any]] = []
+
+        def emit(event: Dict[str, Any]) -> None:
+            steps.append(event)
+            if on_event is not None:
+                on_event(event)
+
+        def finish(status: str, message: str, final_answer: Optional[str] = None) -> AgentRunResult:
+            return AgentRunResult(status=status, message=message, steps=steps,
+                                  transcript=steps, final_answer=final_answer)
+
+        for step_number in range(1, max_steps + 1):
+            try:
+                model_output = provider.complete(system_prompt, messages)
+            except ProviderError as e:
+                emit({"type": "provider_error", "step": step_number, "message": str(e)})
+                return finish("provider_error", str(e))
+            messages.append({"role": "assistant", "content": model_output})
+
+            try:
+                parsed = self.planner.parse(model_output)
+            except PlannerError as e:
+                emit({"type": "planner_error", "step": step_number, "message": str(e)})
+                messages.append({"role": "user", "content":
+                                 f"Observation: invalid step. {e} Reply with one valid JSON object."})
+                continue
+
+            if parsed.is_final:
+                emit({"type": "final", "step": step_number, "final_answer": parsed.final_answer})
+                return finish("completed", parsed.final_answer or "", final_answer=parsed.final_answer)
+
+            request = parsed.tool_request
+            assert request is not None  # planner guarantees one of the two
+            tool_def = get_tool(request.tool_name)  # planner already validated
+            emit({"type": "tool_request", "step": step_number, "tool": request.tool_name,
+                  "args": request.arguments, "rationale": request.rationale,
+                  "mutating": tool_def.mutating})
+
+            approved = False
+            denial: Optional[str] = None
+            if tool_def.mutating:
+                if read_only:
+                    denial = "read-only mode: mutating tools are denied"
+                elif tool_def.requires_terminal and not self.context.permissions.enable_terminal_tools:
+                    denial = "run_terminal is disabled (KODRA_ENABLE_TERMINAL_TOOLS=false)"
+                elif approval_callback is not None:
+                    approved = bool(approval_callback(request.tool_name, request.arguments, request.rationale))
+                    if not approved:
+                        denial = "the user did not approve this tool call"
+                elif self.context.permissions.require_approval or tool_def.requires_terminal:
+                    denial = "approval required but no approval callback is available"
+
+            if denial is not None:
+                observation = (f"Observation: tool '{request.tool_name}' was NOT executed: {denial}. "
+                               "Adapt your plan or give a final answer explaining this.")
+                emit({"type": "observation", "step": step_number, "tool": request.tool_name,
+                      "status": "denied", "observation": observation})
+                messages.append({"role": "user", "content": observation})
+                continue
+
+            result = self.call_tool(request.tool_name, approved=approved,
+                                    autonomous=True, **request.arguments)
+            observation = _format_observation(request.tool_name, result)
+            emit({"type": "observation", "step": step_number, "tool": request.tool_name,
+                  "status": result.status, "observation": observation})
+            messages.append({"role": "user", "content":
+                             observation + "\nReply with the next JSON step object."})
+
+        emit({"type": "max_steps_reached", "step": max_steps})
+        return finish("max_steps_reached",
+                      f"Stopped after {max_steps} steps without a final answer. "
+                      "Increase --max-steps or narrow the task.")
+
+    def run_autonomous_task(self, user_task: str, provider: Optional[ModelProvider] = None, **kwargs: Any) -> AgentRunResult:
+        """The full loop. Without a provider there is nothing to drive it:
+        KodraGPT cannot emit tool calls yet (see module docstring)."""
+        if provider is None:
+            return AgentRunResult(
+                status="provider_required",
+                message=(
+                    "Kodra Agent's loop is implemented but needs a model "
+                    "provider: KodraGPT has no instruction tuning / "
+                    "tool-calling ability yet. Configure an external "
+                    "provider (GEMINI_API_KEY, see agent/providers.py) or "
+                    "pass provider=... explicitly."
+                ),
+            )
+        return self.run_task(user_task, provider, **kwargs)

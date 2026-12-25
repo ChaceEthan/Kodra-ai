@@ -237,9 +237,9 @@ def get_status():
 
 @app.get("/api/agent/status")
 def agent_status():
-    """Real, unembellished status of the Kodra Agent tool foundation. Do not
-    infer from tool_registry non-emptiness that an autonomous agent loop
-    exists - see runtime_loop_status below."""
+    """Real, unembellished status of the Kodra Agent. The loop is
+    implemented but driven by an external model provider - KodraGPT
+    cannot emit tool calls yet (see agent/providers.py)."""
     from agent.runtime import KODRA_AGENT_RUNTIME_STATUS
     from agent.tool_registry import TOOL_REGISTRY
 
@@ -248,13 +248,18 @@ def agent_status():
         "tools_implemented": sorted(TOOL_REGISTRY.keys()),
         "runtime_loop_status": KODRA_AGENT_RUNTIME_STATUS,
         "runtime_loop_note": (
-            "Individual tools are implemented and tested, but there is no "
-            "planner turning KodraGPT output into tool calls yet, so there "
-            "is no working autonomous agent loop."
+            "The agent loop (planner, approval-gated tools, CLI) is "
+            "implemented, but it is driven by an external model provider "
+            "(Gemini). KodraGPT itself has no instruction tuning / "
+            "tool-calling ability yet, so it cannot drive the loop alone."
         ),
+        "agent_loop_provider": "gemini (external)",
+        # Boolean only - never expose the key itself.
+        "provider_configured": bool(os.environ.get("GEMINI_API_KEY")),
         "require_tool_approval": RUNTIME.require_tool_approval,
         "enable_terminal_tools": RUNTIME.enable_terminal_tools,
         "autonomous_mutation_requires_trained_checkpoint": True,
+        "autonomous_mutation_requires_trained_checkpoint_or_external_provider": True,
         "repository_vector_index_status": "NOT_YET_IMPLEMENTED",
         "vector_db_provider": RUNTIME.vector_db_provider,
     }
