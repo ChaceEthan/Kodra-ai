@@ -70,8 +70,9 @@ and merge it yourself — Kodra never merges.
 
 The same flow is in the Kodra dashboard under the **GitHub Fix** tab:
 pick a repository from the dropdown (loaded with the server token;
-typing `owner/name` manually is still available), enter an issue
-number **or** a task, optionally tick
+typing `owner/name` manually is still available), describe a task
+**or** pick one of the repo's open issues from the issues dropdown
+(no issue number to type), optionally tick
 **Dry run**, and press the button. Kodra runs the job on the server,
 shows progress, and links the opened PR.
 
@@ -84,6 +85,9 @@ mode. The GitHub token never goes through the browser.
 API: `GET /api/github/repos` lists the repos the token can access
 (`full_name`, `private`, `default_branch`, `updated_at`; API key
 required, 503 if `GITHUB_TOKEN` is unset).
+`GET /api/github/issues?repo=owner/name` lists that repo's open
+issues (`number`, `title`, `updated_at`; pull requests excluded;
+same auth/503, 422 for a malformed repo).
 `POST /api/github/fix` `{repo, issue?, task?, dry_run}` (API key
 required, 202 + job id; 409 if a job is already running, 503 if
 `GITHUB_TOKEN` is unset), then poll `GET /api/github/fix/{job_id}`

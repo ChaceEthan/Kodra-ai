@@ -409,6 +409,24 @@ def github_repos():
         raise HTTPException(status_code=502, detail=str(e))
 
 
+@app.get("/api/github/issues", dependencies=[Depends(require_api_key)])
+def github_issues(repo: str):
+    """Open issues of ?repo=owner/name (dashboard dropdown, PRs
+    excluded). Requires KODRA_API_KEY; 503 if GITHUB_TOKEN unset,
+    422 for a malformed repo, 502 (redacted) on GitHub API failure."""
+    from agent.github_fix import GitHubFixError
+    from server.github_fix_api import GitHubTokenMissingError, list_issues
+
+    try:
+        return list_issues(repo)
+    except GitHubTokenMissingError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except GitHubFixError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @app.post("/api/github/fix", dependencies=[Depends(require_api_key)])
 def github_fix_start(req: GitHubFixReq):
     """Dashboard GitHub Fix: start a background issue/task -> PR job.

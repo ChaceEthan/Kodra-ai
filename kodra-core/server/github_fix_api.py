@@ -86,6 +86,44 @@ def list_repos(token: Optional[str] = None,
     return {"success": True, "repos": repos}
 
 
+def list_issues(repo: str, token: Optional[str] = None,
+                client_factory: Optional[Callable[[str], Any]] = None
+                ) -> Dict[str, Any]:
+    """Open issues of `repo` for the dashboard dropdown (pull requests
+    excluded). Raises ValueError (422) for a malformed repo,
+    GitHubTokenMissingError (503) if no token, GitHubFixError
+    (redacted, 502) if the GitHub API call fails."""
+    try:
+        owner, name = parse_repo((repo or "").strip())
+    except GitHubFixError as e:
+        raise ValueError(str(e)) from None
+    server_token = token if token is not None else os.environ.get("GITHUB_TOKEN", "")
+    if not server_token:
+        raise GitHubTokenMissingError(
+            "GITHUB_TOKEN is not set on the server. Add it in Render -> "
+            "Environment (see GITHUB_FIX.md), then redeploy.")
+    client = (client_factory or GitHubClient)(server_token)
+    try:
+        raw = client.list_issues(owner, name)
+    except Exception as e:
+        raise GitHubFixError(redact(str(e), server_token)[:1000]) from None
+    issues: List[Dict[str, Any]] = []
+    for item in raw or []:
+        if not isinstance(item, dict) or "pull_request" in item:
+            continue
+        number = item.get("number")
+        title = item.get("title")
+        if not isinstance(number, int) or isinstance(number, bool) \
+                or number < 1 or not isinstance(title, str):
+            continue
+        issues.append({
+            "number": number,
+            "title": title,
+            "updated_at": item.get("updated_at"),
+        })
+    return {"success": True, "repo": f"{owner}/{name}", "issues": issues}
+
+
 def _default_runner(repo: str, issue: Optional[int], task: Optional[str],
                     dry_run: bool, token: str,
                     out: Callable[[str], None]) -> Dict[str, Any]:
