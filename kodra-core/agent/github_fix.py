@@ -234,7 +234,7 @@ def _default_agent_runner(workspace: str, task: str, provider: ModelProvider,
         max_steps=max_steps, on_event=on_event)
 
 
-def run_fix(repo: str, issue: Optional[int] = None, task: Optional[str] = None,
+def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str] = None,
             base: Optional[str] = None, dry_run: bool = False,
             max_steps: int = 20, keep_workspace: bool = False,
             token: Optional[str] = None,
@@ -243,7 +243,11 @@ def run_fix(repo: str, issue: Optional[int] = None, task: Optional[str] = None,
             git_runner: Optional[GitRunner] = None,
             agent_runner: Optional[Callable[..., Any]] = None,
             out: Callable[[str], None] = print) -> str:
-    """Run the whole flow. Returns the PR URL (or a dry-run summary)."""
+    """Run the whole flow; return a JSON-ready result dict.
+
+    Keys: pr_url (None on dry-run), changed_files, branch, dry_run,
+    summary. The CLI wrapper run_fix() returns just the URL/summary.
+    """
     if (issue is None) == (task is None):
         raise GitHubFixError("Give exactly one of --issue N or --task \"...\"")
     owner, name = parse_repo(repo)
@@ -310,7 +314,9 @@ def run_fix(repo: str, issue: Optional[int] = None, task: Optional[str] = None,
 
         if dry_run:
             out("Dry run: stopping before commit/push/PR.")
-            return f"dry-run: {len(changed)} file(s) would be committed on {branch}"
+            return {"pr_url": None, "changed_files": changed, "branch": branch,
+                    "dry_run": True,
+                    "summary": f"dry-run: {len(changed)} file(s) would be committed on {branch}"}
 
         # Final guard right before pushing: never push base/default.
         current = git_runner(["rev-parse", "--abbrev-ref", "HEAD"],
@@ -342,12 +348,21 @@ def run_fix(repo: str, issue: Optional[int] = None, task: Optional[str] = None,
                                         "\n".join(pr_body_lines), branch, base)
         url = pr.get("html_url") or ""
         out(f"Pull request opened: {url}")
-        return url
+        return {"pr_url": url or None, "changed_files": changed,
+                "branch": branch, "dry_run": False,
+                "summary": f"Pull request opened: {url}"}
     finally:
         if keep_workspace:
             out(f"Workspace kept at {workspace}")
         else:
             shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+
+def run_fix(*args: Any, **kwargs: Any) -> str:
+    """CLI-compatible wrapper: PR URL, or the dry-run summary string."""
+    result = run_fix_detailed(*args, **kwargs)
+    return result["pr_url"] or result["summary"]
 
 
 def build_parser() -> argparse.ArgumentParser:

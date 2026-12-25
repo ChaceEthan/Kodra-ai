@@ -1,0 +1,173 @@
+"""
+Dashboard GitHub Fix jobs (torch-free, unit-testable).
+
+POST /api/github/fix starts one background job that runs the existing
+agent/github_fix.py flow (clone -> agent fix in clone -> branch -> PR);
+GET /api/github/fix/{job_id} polls it. The FastAPI routes in
+server/backend.py are thin wrappers around start_job()/get_job() here,
+mirroring server/agent_api.py.
+
+Safety:
+- GITHUB_TOKEN comes from the server environment only. It is never
+  accepted from the request body, never returned, and redacted from
+  job log lines and error messages (agent.github_fix.redact).
+- One job at a time per process; concurrent starts get
+  GitHubFixBusyError (HTTP 409). Jobs are in-memory: a server restart
+  loses them (the PR, if opened, is on GitHub either way).
+- The underlying flow never pushes the default/base branch and keeps
+  run_terminal disabled (see agent/github_fix.py).
+"""
+import os
+import threading
+import time
+import uuid
+from typing import Any, Callable, Dict, List, Optional
+
+from agent.github_fix import GitHubFixError, parse_repo, redact, run_fix_detailed
+
+# Runner: (repo, issue, task, dry_run, token, out) -> result dict with
+# pr_url / changed_files / branch / dry_run / summary.
+Runner = Callable[..., Dict[str, Any]]
+
+_lock = threading.Lock()
+_jobs: Dict[str, Dict[str, Any]] = {}
+_active_job_id: Optional[str] = None
+_MAX_LOG_LINES = 200
+
+
+class GitHubFixBusyError(RuntimeError):
+    """Another GitHub fix job is already queued/running (HTTP 409)."""
+
+
+class GitHubTokenMissingError(RuntimeError):
+    """GITHUB_TOKEN is not set on the server (HTTP 503)."""
+
+
+def _default_runner(repo: str, issue: Optional[int], task: Optional[str],
+                    dry_run: bool, token: str,
+                    out: Callable[[str], None]) -> Dict[str, Any]:
+    return run_fix_detailed(repo, issue=issue, task=task, dry_run=dry_run,
+                            token=token, out=out)
+
+
+def _public(job: Dict[str, Any]) -> Dict[str, Any]:
+    """JSON-ready copy; never includes the token (it is not stored)."""
+    return {
+        "success": job["status"] != "error",
+        "job_id": job["job_id"],
+        "status": job["status"],  # queued | running | done | error
+        "repo": job["repo"],
+        "issue": job["issue"],
+        "task": job["task"],
+        "dry_run": job["dry_run"],
+        "pr_url": job["pr_url"],
+        "changed_files": list(job["changed_files"]),
+        "branch": job["branch"],
+        "summary": job["summary"],
+        "error": job["error"],
+        "log": list(job["log"]),
+        "created_at": job["created_at"],
+        "finished_at": job["finished_at"],
+    }
+
+
+def validate_request(repo: str, issue: Optional[int],
+                     task: Optional[str]) -> Optional[str]:
+    """Normalize/validate inputs; returns the cleaned task or raises
+    ValueError (HTTP 422) with a user-facing message."""
+    parse_repo((repo or "").strip())  # raises GitHubFixError if malformed
+    cleaned_task = (task or "").strip() or None
+    if issue is not None and cleaned_task is not None:
+        raise ValueError("Give either an issue number or a task, not both.")
+    if issue is None and cleaned_task is None:
+        raise ValueError("Give an issue number or describe the task.")
+    if issue is not None and issue < 1:
+        raise ValueError("Issue number must be positive.")
+    return cleaned_task
+
+
+def start_job(repo: str, issue: Optional[int] = None,
+              task: Optional[str] = None, dry_run: bool = False,
+              runner: Optional[Runner] = None,
+              token: Optional[str] = None,
+              synchronous: bool = False) -> Dict[str, Any]:
+    """Queue a fix job and return its public status dict.
+
+    Raises GitHubTokenMissingError (503) if no server token,
+    GitHubFixBusyError (409) if a job is already active, ValueError /
+    GitHubFixError (422) for bad input. `synchronous` runs inline and
+    exists for tests.
+    """
+    global _active_job_id
+    cleaned_task = validate_request(repo, issue, task)
+    repo = repo.strip()
+    server_token = token if token is not None else os.environ.get("GITHUB_TOKEN", "")
+    if not server_token:
+        raise GitHubTokenMissingError(
+            "GITHUB_TOKEN is not set on the server. Add it in Render -> "
+            "Environment (see GITHUB_FIX.md), then redeploy.")
+    with _lock:
+        if _active_job_id is not None:
+            raise GitHubFixBusyError(
+                "A GitHub fix job is already running. Wait for it to "
+                "finish, then retry.")
+        job_id = uuid.uuid4().hex[:12]
+        job: Dict[str, Any] = {
+            "job_id": job_id, "status": "queued", "repo": repo,
+            "issue": issue, "task": cleaned_task, "dry_run": bool(dry_run),
+            "pr_url": None, "changed_files": [], "branch": None,
+            "summary": None, "error": None, "log": [],
+            "created_at": time.time(), "finished_at": None,
+        }
+        _jobs[job_id] = job
+        _active_job_id = job_id
+
+    def work() -> None:
+        global _active_job_id
+        with _lock:
+            job["status"] = "running"
+
+        def out(line: str) -> None:
+            with _lock:
+                job["log"].append(redact(str(line), server_token))
+                del job["log"][:-_MAX_LOG_LINES]
+
+        try:
+            result = (runner or _default_runner)(
+                repo, issue, cleaned_task, bool(dry_run), server_token, out)
+            with _lock:
+                job["status"] = "done"
+                job["pr_url"] = result.get("pr_url")
+                job["changed_files"] = list(result.get("changed_files") or [])
+                job["branch"] = result.get("branch")
+                job["summary"] = result.get("summary")
+        except Exception as e:  # GitHubFixError or unexpected; redact both
+            with _lock:
+                job["status"] = "error"
+                job["error"] = redact(str(e), server_token)[:1000]
+        finally:
+            with _lock:
+                job["finished_at"] = time.time()
+                if _active_job_id == job_id:
+                    _active_job_id = None
+
+    if synchronous:
+        work()
+    else:
+        threading.Thread(target=work, name=f"github-fix-{job_id}",
+                         daemon=True).start()
+    with _lock:
+        return _public(job)
+
+
+def get_job(job_id: str) -> Optional[Dict[str, Any]]:
+    with _lock:
+        job = _jobs.get(job_id)
+        return _public(job) if job is not None else None
+
+
+def reset_jobs_for_tests() -> None:
+    global _active_job_id
+    with _lock:
+        _jobs.clear()
+        _active_job_id = None

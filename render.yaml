@@ -1,6 +1,6 @@
 # Render Blueprint for Kodra AI.
 # Deploy: Render Dashboard -> New -> Blueprint -> select this repository.
-# Render will prompt for GEMINI_API_KEY (sync: false) during setup and
+# Render will prompt for GEMINI_API_KEY / GITHUB_TOKEN (sync: false) and
 # generate KODRA_API_KEY automatically. Never commit real keys here.
 services:
   - type: web
@@ -23,3 +23,8 @@ services:
         sync: false
       - key: KODRA_AGENT_MODEL
         value: gemini-3.5-flash-lite
+      # Fine-grained PAT for the dashboard GitHub Fix tab (Contents +
+      # Pull requests write, Issues read; see GITHUB_FIX.md). Entered
+      # in Render only; never commit a real token here.
+      - key: GITHUB_TOKEN
+        sync: false

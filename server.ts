@@ -294,6 +294,11 @@ async function startServer() {
   app.get("/api/train/metrics", proxyToPy);
   app.post("/api/tests/run", requireApiKey, proxyToPy);
   app.get("/api/agent/status", proxyToPy);
+  // GitHub Fix: can push branches/open PRs with the server-side
+  // GITHUB_TOKEN, so both starting and polling require the API key
+  // (backend enforces it too; proxy forwards the credentials).
+  app.post("/api/github/fix", requireApiKey, proxyToPy);
+  app.get("/api/github/fix/:jobId", requireApiKey, proxyToPy);
   app.post("/api/agent/run", agentRunGate, (req, res) =>
     proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS)
   );
