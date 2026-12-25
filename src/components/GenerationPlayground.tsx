@@ -138,7 +138,7 @@ export const GenerationPlayground: React.FC = () => {
             {error}
           </div>
         )}
-        <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 min-h-[160px] font-mono text-xs text-cyan-300 whitespace-pre">
+        <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 min-h-[160px] font-mono text-xs text-cyan-300 whitespace-pre-wrap break-words overflow-x-auto max-w-full">
           {generatedText || <span className="text-slate-600">Generated code output will appear here after inference...</span>}
         </div>
       </div>
