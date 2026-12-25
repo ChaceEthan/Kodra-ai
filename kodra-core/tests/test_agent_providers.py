@@ -57,6 +57,7 @@ class TestGeminiProvider(unittest.TestCase):
         self.assertEqual(captured["body"]["systemInstruction"]["parts"][0]["text"], "system prompt")
         self.assertEqual([c["role"] for c in captured["body"]["contents"]], ["user", "model"])
         self.assertEqual(captured["body"]["generationConfig"]["temperature"], 0.2)
+        self.assertEqual(captured["body"]["generationConfig"]["maxOutputTokens"], 8192)
         self.assertTrue(provider.is_external)
 
     def test_http_error_maps_without_key_or_body(self):
@@ -73,12 +74,93 @@ class TestGeminiProvider(unittest.TestCase):
         self.assertNotIn("test-key-not-real", message)
         self.assertNotIn("secret-ish", message)
 
-    def test_malformed_response_raises(self):
+    def test_malformed_response_raises_after_retries(self):
+        calls = []
+
+        def fake_urlopen(request, timeout=None):
+            calls.append(json.loads(request.data.decode("utf-8")))
+            return _FakeResponse({"nope": True})
+
+        provider = GeminiProvider(api_key="test-key-not-real")
+        with mock.patch("agent.providers.urllib.request.urlopen", fake_urlopen):
+            with self.assertRaises(ProviderError) as ctx:
+                provider.complete("s", [{"role": "user", "content": "hi"}])
+        self.assertEqual(len(calls), 3)  # initial + 2 retries
+        self.assertIn("Retried twice", str(ctx.exception))
+
+    def test_empty_max_tokens_then_success_retries_low_thinking(self):
+        bodies = []
+        responses = [
+            {"candidates": [{"finishReason": "MAX_TOKENS",
+                             "content": {"parts": [{"text": "", "thought": True}]}}],
+             "usageMetadata": {"thoughtsTokenCount": 8192, "candidatesTokenCount": 0}},
+            {"candidates": [{"finishReason": "STOP",
+                             "content": {"parts": [{"text": '{"final": "ok"}'}]}}]},
+        ]
+
+        def fake_urlopen(request, timeout=None):
+            bodies.append(json.loads(request.data.decode("utf-8")))
+            return _FakeResponse(responses.pop(0))
+
+        provider = GeminiProvider(api_key="test-key-not-real")  # gemini-3.5-flash-lite
+        with mock.patch("agent.providers.urllib.request.urlopen", fake_urlopen):
+            out = provider.complete("s", [{"role": "user", "content": "review everything"}])
+        self.assertEqual(out, '{"final": "ok"}')
+        self.assertEqual(len(bodies), 2)
+        self.assertNotIn("thinkingConfig", bodies[0]["generationConfig"])
+        self.assertEqual(bodies[1]["generationConfig"]["thinkingConfig"],
+                         {"thinkingLevel": "low"})
+        self.assertIn("previous reply was empty",
+                      bodies[1]["contents"][-1]["parts"][0]["text"])
+
+    def test_empty_response_surfaces_finish_reason_and_usage(self):
+        payload = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": []}}],
+                   "usageMetadata": {"thoughtsTokenCount": 8000}}
         provider = GeminiProvider(api_key="test-key-not-real")
         with mock.patch("agent.providers.urllib.request.urlopen",
-                        lambda request, timeout=None: _FakeResponse({"nope": True})):
-            with self.assertRaises(ProviderError):
+                        lambda request, timeout=None: _FakeResponse(payload)):
+            with self.assertRaises(ProviderError) as ctx:
                 provider.complete("s", [{"role": "user", "content": "hi"}])
+        message = str(ctx.exception)
+        self.assertIn("finishReason=MAX_TOKENS", message)
+        self.assertIn("thoughtsTokenCount=8000", message)
+
+    def test_safety_block_not_retried_and_reason_surfaced(self):
+        calls = []
+        payload = {"promptFeedback": {"blockReason": "SAFETY"}, "candidates": []}
+
+        def fake_urlopen(request, timeout=None):
+            calls.append(request)
+            return _FakeResponse(payload)
+
+        provider = GeminiProvider(api_key="test-key-not-real")
+        with mock.patch("agent.providers.urllib.request.urlopen", fake_urlopen):
+            with self.assertRaises(ProviderError) as ctx:
+                provider.complete("s", [{"role": "user", "content": "hi"}])
+        self.assertEqual(len(calls), 1)
+        self.assertIn("blockReason=SAFETY", str(ctx.exception))
+
+    def test_truncated_text_retried(self):
+        responses = [
+            {"candidates": [{"finishReason": "MAX_TOKENS",
+                             "content": {"parts": [{"text": '{"tool": "read_fi'}]}}]},
+            {"candidates": [{"finishReason": "STOP",
+                             "content": {"parts": [{"text": '{"final": "ok"}'}]}}]},
+        ]
+        provider = GeminiProvider(api_key="test-key-not-real")
+        with mock.patch("agent.providers.urllib.request.urlopen",
+                        lambda request, timeout=None: _FakeResponse(responses.pop(0))):
+            self.assertEqual(provider.complete("s", [{"role": "user", "content": "hi"}]),
+                             '{"final": "ok"}')
+
+    def test_context_trimmed_keeping_task_and_recent(self):
+        messages = [{"role": "user", "content": "TASK " + "x" * 5000}]
+        messages += [{"role": "user", "content": f"obs{i} " + "y" * 5000}
+                     for i in range(20)]
+        trimmed = GeminiProvider._trim_messages(messages, budget=15000)
+        self.assertLessEqual(sum(len(m["content"]) for m in trimmed), 15000)
+        self.assertTrue(trimmed[0]["content"].startswith("TASK"))
+        self.assertTrue(trimmed[-1]["content"].startswith("obs19"))
 
     def test_model_env_override(self):
         with mock.patch.dict(os.environ, {"KODRA_AGENT_MODEL": "gemini-custom"}):

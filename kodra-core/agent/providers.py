@@ -32,6 +32,14 @@ class ProviderError(RuntimeError):
     never contain API keys or full upstream response bodies."""
 
 
+class _EmptyGeminiResponse(ProviderError):
+    """HTTP 200 but no usable candidate text (retryable unless blocked)."""
+
+    def __init__(self, message: str, retryable: bool = True):
+        super().__init__(message)
+        self.retryable = retryable
+
+
 class ModelProvider(ABC):
     """Interface every agent-loop model provider implements."""
 
@@ -63,15 +71,70 @@ class GeminiProvider(ModelProvider):
                 ".env file (see .env.example), then retry."
             )
 
-    def _build_request(self, system_prompt: str, messages: List[Dict[str, str]]) -> urllib.request.Request:
-        contents = []
+    # Agent steps are one JSON object, but thinking tokens count against
+    # maxOutputTokens on Gemini 3 models. 8192 leaves room for both; a
+    # small cap is a known cause of HTTP 200 + empty text + MAX_TOKENS.
+    _MAX_OUTPUT_TOKENS = 8192
+    _MAX_CONTEXT_CHARS = 60000
+    _MAX_MESSAGE_CHARS = 12000
+
+    @classmethod
+    def _trim_messages(cls, messages: List[Dict[str, str]],
+                       budget: Optional[int] = None) -> List[Dict[str, str]]:
+        """Bound total context: keep the task (first message) and the most
+        recent observations, truncating long messages and dropping the
+        middle of long histories instead of sending an ever-growing prompt."""
+        budget = budget or cls._MAX_CONTEXT_CHARS
+        trimmed = []
         for msg in messages:
+            content = str(msg.get("content", ""))
+            if len(content) > cls._MAX_MESSAGE_CHARS:
+                keep = cls._MAX_MESSAGE_CHARS // 2
+                content = (content[:keep]
+                           + f"\n... [truncated {len(content) - cls._MAX_MESSAGE_CHARS} chars] ...\n"
+                           + content[-keep:])
+            trimmed.append({"role": msg.get("role", "user"), "content": content})
+        total = sum(len(m["content"]) for m in trimmed)
+        while total > budget and len(trimmed) > 2:
+            dropped = trimmed.pop(1)  # oldest after the task message
+            total -= len(dropped["content"])
+        if total > budget and trimmed:
+            # Still too big (e.g. one huge task): shrink the last message.
+            excess = total - budget
+            last = trimmed[-1]["content"]
+            trimmed[-1]["content"] = last[:max(0, len(last) - excess)]
+        return trimmed
+
+    def _thinking_config(self, low: bool) -> Optional[Dict[str, Any]]:
+        if not low:
+            return None
+        model = self.model.lower()
+        if model.startswith("gemini-3"):
+            # Gemini 3 uses thinkingLevel; numeric thinkingBudget is the
+            # 2.5-era field and can be rejected / misrouted on 3.x.
+            return {"thinkingLevel": "low"}
+        if model.startswith("gemini-2.5-flash"):
+            return {"thinkingBudget": 0}
+        return None
+
+    def _build_request(self, system_prompt: str, messages: List[Dict[str, str]],
+                       low_thinking: bool = False,
+                       context_budget: Optional[int] = None) -> urllib.request.Request:
+        contents = []
+        for msg in self._trim_messages(messages, context_budget):
             role = "model" if msg.get("role") == "assistant" else "user"
             contents.append({"role": role, "parts": [{"text": msg.get("content", "")}]})
+        generation_config: Dict[str, Any] = {
+            "temperature": 0.2,
+            "maxOutputTokens": self._MAX_OUTPUT_TOKENS,
+        }
+        thinking = self._thinking_config(low_thinking)
+        if thinking:
+            generation_config["thinkingConfig"] = thinking
         body = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": contents,
-            "generationConfig": {"temperature": 0.2},
+            "generationConfig": generation_config,
         }
         return urllib.request.Request(
             _GEMINI_ENDPOINT.format(model=self.model),
@@ -81,18 +144,70 @@ class GeminiProvider(ModelProvider):
         )
 
     @staticmethod
-    def _parse_response(payload: Dict[str, Any]) -> str:
-        try:
-            parts = payload["candidates"][0]["content"]["parts"]
-            text = "".join(part.get("text", "") for part in parts)
-        except (KeyError, IndexError, TypeError, AttributeError):
-            raise ProviderError("Gemini returned a malformed response (no candidate text).")
-        if not text.strip():
-            raise ProviderError("Gemini returned an empty response.")
-        return text
+    def _response_detail(payload: Dict[str, Any]) -> str:
+        """Safe diagnostic fields only: finish/block reasons + token counts,
+        never candidate text or the full body."""
+        bits = []
+        feedback = payload.get("promptFeedback") or {}
+        if isinstance(feedback, dict) and feedback.get("blockReason"):
+            bits.append(f"blockReason={feedback['blockReason']}")
+        candidates = payload.get("candidates") or []
+        if candidates and isinstance(candidates[0], dict):
+            candidate = candidates[0]
+            if candidate.get("finishReason"):
+                bits.append(f"finishReason={candidate['finishReason']}")
+            if candidate.get("finishMessage"):
+                bits.append(str(candidate["finishMessage"])[:200])
+            ratings = candidate.get("safetyRatings") or []
+            flagged = [f"{r.get('category')}={r.get('probability')}"
+                       for r in ratings if isinstance(r, dict)
+                       and str(r.get("probability", "")).upper() in ("MEDIUM", "HIGH")]
+            if flagged:
+                bits.append("safety: " + ", ".join(flagged[:4]))
+        usage = payload.get("usageMetadata") or {}
+        if isinstance(usage, dict):
+            for key in ("thoughtsTokenCount", "candidatesTokenCount", "promptTokenCount"):
+                if usage.get(key) is not None:
+                    bits.append(f"{key}={usage[key]}")
+        return "; ".join(bits)
 
-    def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
-        request = self._build_request(system_prompt, messages)
+    @classmethod
+    def _parse_response(cls, payload: Dict[str, Any]) -> str:
+        if not isinstance(payload, dict):
+            raise _EmptyGeminiResponse("Gemini returned a malformed response (not an object).")
+        detail = cls._response_detail(payload)
+        suffix = f" ({detail})" if detail else ""
+        feedback = payload.get("promptFeedback") or {}
+        block_reason = feedback.get("blockReason") if isinstance(feedback, dict) else None
+        candidates = payload.get("candidates") or []
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            parts = ((candidate.get("content") or {}).get("parts") or [])
+            # Skip thought-summary parts; only visible text drives the loop.
+            text = "".join(str(part.get("text", "")) for part in parts
+                           if isinstance(part, dict) and not part.get("thought"))
+            if not text.strip():
+                continue
+            if candidate.get("finishReason") == "MAX_TOKENS":
+                # Partial JSON would just fail planner parsing; retry concise.
+                raise _EmptyGeminiResponse(
+                    f"Gemini response was truncated before completing{suffix}.")
+            return text
+        finish = ""
+        if candidates and isinstance(candidates[0], dict):
+            finish = str(candidates[0].get("finishReason") or "")
+        blocked = bool(block_reason) or finish in (
+            "SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION")
+        raise _EmptyGeminiResponse(
+            f"Gemini returned an empty response{suffix}.", retryable=not blocked)
+
+    def _complete_once(self, system_prompt: str, messages: List[Dict[str, str]],
+                       low_thinking: bool = False,
+                       context_budget: Optional[int] = None) -> str:
+        request = self._build_request(system_prompt, messages,
+                                      low_thinking=low_thinking,
+                                      context_budget=context_budget)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read()
@@ -117,9 +232,39 @@ class GeminiProvider(ModelProvider):
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            raise ProviderError("Gemini returned a non-JSON response.")
+            raise _EmptyGeminiResponse("Gemini returned a non-JSON response.")
         return self._parse_response(payload)
 
+    def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
+        """Retry empty/truncated 200s (thinking ate the budget, transient
+        empty candidate) up to 2 times: first with low thinking and a
+        concise-step reminder, then with a much smaller context. Blocked
+        (safety) responses and HTTP errors surface immediately."""
+        attempts = [
+            (messages, False, None),
+            (messages + [{"role": "user", "content":
+                          "Your previous reply was empty. Reply now with exactly "
+                          "one short JSON step object and nothing else."}],
+             True, self._MAX_CONTEXT_CHARS // 2),
+            (messages + [{"role": "user", "content":
+                          "Reply with exactly one short JSON step object: "
+                          '{\"tool\": \"<name>\", \"args\": {...}} or '
+                          '{\"final\": \"<answer>\"}. No prose.'}],
+             True, self._MAX_CONTEXT_CHARS // 4),
+        ]
+        last_error: Optional[_EmptyGeminiResponse] = None
+        for attempt_messages, low_thinking, budget in attempts:
+            try:
+                return self._complete_once(system_prompt, attempt_messages,
+                                           low_thinking=low_thinking,
+                                           context_budget=budget)
+            except _EmptyGeminiResponse as e:
+                last_error = e
+                if not e.retryable:
+                    raise ProviderError(str(e)) from None
+        raise ProviderError(
+            f"{last_error} Retried twice with low thinking and reduced "
+            "context; try a narrower task.") from None
 
 class ScriptedProvider(ModelProvider):
     """Deterministic provider for tests and demos: returns queued canned
