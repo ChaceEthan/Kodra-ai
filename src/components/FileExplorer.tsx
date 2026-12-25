@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { apiFetch } from "../api";
 import { Folder, FileText, ChevronRight, ChevronDown, Code, CheckCircle, RefreshCw } from "lucide-react";
 
 interface FileNode {
@@ -22,7 +23,7 @@ export const FileExplorer: React.FC = () => {
   });
 
   const fetchTree = () => {
-    fetch("/api/files")
+    apiFetch("/api/files")
       .then((res) => res.json())
       .then((data) => {
         if (data.success && data.tree) {
@@ -35,7 +36,7 @@ export const FileExplorer: React.FC = () => {
   const fetchContent = (pathStr: string) => {
     setSelectedFile(pathStr);
     setLoadingContent(true);
-    fetch(`/api/file-content?path=${encodeURIComponent(pathStr)}`)
+    apiFetch(`/api/file-content?path=${encodeURIComponent(pathStr)}`)
       .then((res) => res.json())
       .then((data) => {
         if (data.success) {

@@ -7,9 +7,9 @@ import threading
 import subprocess
 import torch
 from typing import Optional, List, Dict, Any
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
 
 # Add parent directory to sys.path so modules can be imported
 SYS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -26,6 +26,8 @@ from model.gpt_model import KodraGPT
 from training.trainer import Trainer
 from inference.generator import CodeGenerator
 from training.utils import get_device, set_seed
+from server.auth import is_authorized
+from server.schemas import GenerateReq, TokenizeReq
 
 RUNTIME = load_runtime_config(kodra_core_dir=SYS_DIR)
 
@@ -98,11 +100,19 @@ class SystemState:
         )
         self.generator = CodeGenerator(self.model, self.tokenizer, self.device)
 
-        # Training loop management
+        # Training loop management. _state_lock guards every transition of
+        # training_running/current_epoch so concurrent start/stop/reset/
+        # generate requests cannot race each other.
+        self._state_lock = threading.Lock()
         self.training_running = False
         self.training_thread: Optional[threading.Thread] = None
         self.current_epoch = 0
         self.last_test_run: Optional[Dict[str, Any]] = None
+        # Cache for has_compatible_checkpoint(), keyed by (path, mtime, size)
+        # so status/generate/metrics don't reload the checkpoint every call.
+        self._ckpt_lock = threading.Lock()
+        self._ckpt_cache_key: Optional[tuple] = None
+        self._ckpt_cache_value: bool = False
 
         # Load a trained checkpoint eagerly if one already exists, so status
         # fields are accurate from the very first request.
@@ -115,11 +125,41 @@ class SystemState:
                 logger.warning("Found a checkpoint but failed to load it: %s", e)
 
     def has_compatible_checkpoint(self) -> bool:
-        if not os.path.exists(LATEST_CKPT_PATH):
-            return False
         try:
-            ckpt = torch.load(LATEST_CKPT_PATH, map_location="cpu")
-            return ckpt.get("tokenizer_type", "char") == self.tokenizer_type
+            stat = os.stat(LATEST_CKPT_PATH)
+        except OSError:
+            return False
+        cache_key = (LATEST_CKPT_PATH, stat.st_mtime, stat.st_size)
+        with self._ckpt_lock:
+            if self._ckpt_cache_key == cache_key:
+                return self._ckpt_cache_value
+        compatible = self._check_checkpoint_compatible()
+        with self._ckpt_lock:
+            self._ckpt_cache_key = cache_key
+            self._ckpt_cache_value = compatible
+        return compatible
+
+    def _check_checkpoint_compatible(self) -> bool:
+        try:
+            # weights_only=True: a checkpoint file must never be able to
+            # execute arbitrary code just by being inspected.
+            ckpt = torch.load(LATEST_CKPT_PATH, map_location="cpu", weights_only=True)
+            if ckpt.get("tokenizer_type", "char") != self.tokenizer_type:
+                return False
+            # Architecture must match too, not just the tokenizer: switching
+            # KODRA_MODEL_SIZE with an old checkpoint present is incompatible.
+            ckpt_config = ckpt.get("config") or {}
+            for field in (
+                "vocab_size",
+                "context_length",
+                "embedding_dim",
+                "transformer_layers",
+                "attention_heads",
+            ):
+                actual = ckpt_config.get(field, ckpt.get(field))
+                if actual is not None and actual != getattr(self.config.model, field):
+                    return False
+            return True
         except Exception:
             return False
 
@@ -127,16 +167,17 @@ class SystemState:
 state = SystemState()
 
 
-# --- Request Models ---
-class TokenizeReq(BaseModel):
-    text: str
-
-
-class GenerateReq(BaseModel):
-    prompt: str
-    max_new_tokens: int = 64
-    temperature: float = 0.7
-    top_k: int = 40
+# --- Auth ---
+# Request models live in server/schemas.py (validated, torch-free).
+def require_api_key(
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None),
+) -> None:
+    """FastAPI dependency for mutating endpoints. No-op when KODRA_API_KEY
+    is unset (local dev); otherwise requires Bearer/X-API-Key, mirroring
+    the Express gateway so direct backend access is protected too."""
+    if not is_authorized(authorization, x_api_key, RUNTIME.api_key):
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 # --- Routes ---
@@ -236,7 +277,7 @@ def get_model_info():
     }
 
 
-@app.post("/api/tokenize")
+@app.post("/api/tokenize", dependencies=[Depends(require_api_key)])
 def tokenize(req: TokenizeReq):
     tokens = state.tokenizer.encode(req.text)
     token_chars = [c for c in req.text]
@@ -249,8 +290,17 @@ def tokenize(req: TokenizeReq):
     }
 
 
-@app.post("/api/generate")
+@app.post("/api/generate", dependencies=[Depends(require_api_key)])
 def generate(req: GenerateReq):
+    with state._state_lock:
+        training = state.training_running
+    if training:
+        # Generating mid-training would read weights while the training
+        # thread mutates them; refuse instead of returning garbage.
+        return JSONResponse(
+            status_code=409,
+            content={"success": False, "error": "Training is running; generation is unavailable until it stops"},
+        )
     has_ckpt = state.has_compatible_checkpoint()
     if has_ckpt and not state.trained_checkpoint_loaded:
         state.trainer.load_checkpoint(LATEST_CKPT_PATH)
@@ -265,11 +315,21 @@ def generate(req: GenerateReq):
     )
     t1 = time.time()
 
+    # Slice by the *decoded* prompt, not the raw prompt: characters outside
+    # the tokenizer vocab are dropped on decode, so len(req.prompt) would
+    # cut into the generated text.
+    decoded_prompt = state.tokenizer.decode(state.tokenizer.encode(req.prompt))
+    generated_text = (
+        generated[len(decoded_prompt):]
+        if generated.startswith(decoded_prompt)
+        else generated
+    )
     return {
         "success": True,
         "prompt": req.prompt,
-        "generated_text": generated[len(req.prompt):],
+        "generated_text": generated_text,
         "full_output": generated,
+        # The generator runs exactly max_new_tokens sampling steps.
         "tokens_generated": req.max_new_tokens,
         "time_taken_sec": round(t1 - t0, 3),
         "used_trained_checkpoint": state.trained_checkpoint_loaded,
@@ -296,49 +356,79 @@ def train_metrics():
     }
 
 
-@app.post("/api/train/start")
+@app.post("/api/train/start", dependencies=[Depends(require_api_key)])
 def start_training():
-    if state.training_running:
-        return {"success": True, "message": "Training is already running"}
-
     def run_loop():
-        state.training_running = True
-        epoch = 1
-        max_epochs = state.config.training.max_epochs
-        total_steps = max_epochs * max(1, len(state.train_loader))
-        while state.training_running and epoch <= max_epochs:
-            state.current_epoch = epoch
-            state.trainer.train_epoch(epoch, total_steps=total_steps)
-            state.trainer.save_latest_and_best(CHECKPOINT_DIR)
-            state.trained_checkpoint_loaded = True
-            epoch += 1
-        state.training_running = False
+        try:
+            epoch = 1
+            max_epochs = state.config.training.max_epochs
+            total_steps = max_epochs * max(1, len(state.train_loader))
+            while epoch <= max_epochs:
+                with state._state_lock:
+                    if not state.training_running:
+                        break
+                    state.current_epoch = epoch
+                state.trainer.train_epoch(epoch, total_steps=total_steps)
+                state.trainer.save_latest_and_best(CHECKPOINT_DIR)
+                state.trained_checkpoint_loaded = True
+                epoch += 1
+        finally:
+            with state._state_lock:
+                state.training_running = False
 
-    state.training_thread = threading.Thread(target=run_loop, daemon=True)
-    state.training_thread.start()
+    # Atomically claim the running state before spawning the thread, so two
+    # concurrent start requests can never launch two training loops.
+    with state._state_lock:
+        if state.training_running:
+            return {"success": True, "message": "Training is already running"}
+        state.training_running = True
+        state.training_thread = threading.Thread(target=run_loop, daemon=True)
+        thread = state.training_thread
+    try:
+        thread.start()
+    except Exception:
+        with state._state_lock:
+            state.training_running = False
+        raise
     return {"success": True, "message": "Training started"}
 
 
-@app.post("/api/train/stop")
+@app.post("/api/train/stop", dependencies=[Depends(require_api_key)])
 def stop_training():
-    state.training_running = False
-    return {"success": True, "message": "Training stopped"}
+    with state._state_lock:
+        was_running = state.training_running
+        state.training_running = False
+    # Flag-based stop: the training thread checks between epochs, so the
+    # current epoch finishes before it exits.
+    message = (
+        "Training stop requested; the current epoch will finish before the training thread exits"
+        if was_running
+        else "Training is not running"
+    )
+    return {"success": True, "message": message}
 
 
-@app.post("/api/train/reset")
+@app.post("/api/train/reset", dependencies=[Depends(require_api_key)])
 def reset_training():
-    state.training_running = False
-    state.trainer.step_count = 0
-    state.trainer.tokens_processed = 0
-    state.trainer.history = []
-    state.current_epoch = 0
+    with state._state_lock:
+        if state.training_running:
+            # Resetting counters under a live training thread corrupts its
+            # state; the caller must stop training first.
+            return JSONResponse(
+                status_code=409,
+                content={"success": False, "error": "Training is running; stop it before resetting"},
+            )
+        state.trainer.step_count = 0
+        state.trainer.tokens_processed = 0
+        state.trainer.history = []
+        state.current_epoch = 0
     return {"success": True, "message": "Training state reset"}
 
 
 _PYTEST_LINE_RE = re.compile(r"^(\S+::\S+)\s+(PASSED|FAILED|ERROR|SKIPPED)")
 
 
-@app.post("/api/tests/run")
+@app.post("/api/tests/run", dependencies=[Depends(require_api_key)])
 def run_tests():
     """Executes the real pytest suite as a subprocess and parses its actual
     output. Never returns fabricated pass/fail results."""

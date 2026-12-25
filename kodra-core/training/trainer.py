@@ -182,7 +182,7 @@ class Trainer:
             self.save_checkpoint(os.path.join(checkpoint_dir, "kodra_gpt_best.pt"))
 
     def load_checkpoint(self, filepath: str, strict_tokenizer: bool = True) -> None:
-        checkpoint = torch.load(filepath, map_location=self.device)
+        checkpoint = torch.load(filepath, map_location=self.device, weights_only=True)
         ckpt_tokenizer_type = checkpoint.get("tokenizer_type", "char")
         if strict_tokenizer and ckpt_tokenizer_type != self.tokenizer_type:
             raise ValueError(

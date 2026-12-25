@@ -26,7 +26,7 @@ export const AttentionVisualizer: React.FC = () => {
             <Sparkles className="w-5 h-5 text-cyan-400" /> Causal Multi-Head Self-Attention
           </h3>
           <p className="text-xs text-slate-400 mt-1">
-            Visualizing lower-triangular causal mask and attention weights across heads
+            Illustrative synthetic visualization of the causal mask — not live attention weights from the model
           </p>
         </div>
         <div className="flex items-center space-x-2">
@@ -82,7 +82,7 @@ export const AttentionVisualizer: React.FC = () => {
       </div>
 
       <div className="bg-slate-950/80 border border-slate-800 p-4 rounded-xl text-xs text-slate-400 leading-relaxed font-mono">
-        <span className="text-cyan-400 font-bold">Causal Guarantee:</span> Upper triangular elements are strictly masked to <span className="text-red-400 font-bold">-inf</span> before Softmax, guaranteeing that token <span className="text-white">t</span> can only attend to past positions <span className="text-white font-bold">&le; t</span> during autoregressive code generation.
+        <span className="text-amber-400 font-bold">Note:</span> This heatmap is synthetic/illustrative, generated in the browser to show the causal-mask shape. It is not measured from Kodra GPT. <span className="text-cyan-400 font-bold">Causal Guarantee:</span> Upper triangular elements are strictly masked to <span className="text-red-400 font-bold">-inf</span> before Softmax, guaranteeing that token <span className="text-white">t</span> can only attend to past positions <span className="text-white font-bold">&le; t</span> during autoregressive code generation.
       </div>
     </div>
   );

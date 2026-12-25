@@ -1,4 +1,6 @@
 import path from "path";
+import fs from "fs";
+import crypto from "crypto";
 
 /**
  * Resolves `relativePath` against `root` and verifies the canonical result is
@@ -22,7 +24,73 @@ export function resolveWithinRoot(root: string, relativePath: string): string | 
   if (full !== resolvedRoot && !full.startsWith(resolvedRoot + path.sep)) {
     return null;
   }
+  // Symlink check: a link inside the root must not point outside it.
+  // Resolve the nearest existing ancestor of the target (the target itself
+  // when it exists) and require its real location to stay inside the real
+  // root. The lexical path is returned so callers/tests see stable paths.
+  try {
+    const realRoot = fs.realpathSync(resolvedRoot);
+    let existing = full;
+    while (!fs.existsSync(existing)) {
+      const parent = path.dirname(existing);
+      if (parent === existing) break;
+      existing = parent;
+    }
+    const realExisting = fs.realpathSync(existing);
+    const cmp = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+    if (cmp(realExisting) !== cmp(realRoot) && !cmp(realExisting).startsWith(cmp(realRoot) + path.sep)) {
+      return null;
+    }
+  } catch {
+    // Root does not exist (yet) - the lexical check above already passed;
+    // the caller will report the missing file/directory.
+  }
   return full;
+}
+
+/** True if any path segment is a dotfile/dot-directory (e.g. ".env",
+ * ".git/config"), which the file-content endpoint must never serve.
+ * A lone "." (current directory) is not a dotfile. */
+export function isDotPath(relativePath: string): boolean {
+  return relativePath
+    .split(/[\\/]+/)
+    .some((segment) => segment.length > 1 && segment.startsWith("."));
+}
+
+export const MAX_FILE_CONTENT_BYTES = 1024 * 1024; // 1 MiB
+
+/** True if a file of `sizeBytes` exceeds the file-content size limit. */
+export function exceedsFileSizeLimit(sizeBytes: number, limit: number = MAX_FILE_CONTENT_BYTES): boolean {
+  return sizeBytes > limit;
+}
+
+/** Constant-time API-key comparison (length-guarded for timingSafeEqual). */
+export function apiKeyMatches(provided: string | undefined | null, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Whether a request is authorized for a protected endpoint. When no API
+ * key is configured (empty `expected`) every request is allowed, matching
+ * the zero-config local-dev behavior. Otherwise the key must arrive as
+ * "Authorization: Bearer <key>" or "X-API-Key: <key>".
+ */
+export function isApiKeyAuthorized(
+  authorization: string | undefined | null,
+  xApiKey: string | undefined | null,
+  expected: string
+): boolean {
+  if (!expected) return true;
+  if (apiKeyMatches(xApiKey, expected)) return true;
+  if (authorization) {
+    const m = /^Bearer\s+(.+)$/i.exec(authorization.trim());
+    if (m && apiKeyMatches(m[1], expected)) return true;
+  }
+  return false;
 }
 
 /** Parses an integer port from an env var string, falling back to a safe

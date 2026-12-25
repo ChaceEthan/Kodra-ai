@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { apiFetch } from "../api";
 import { Code2, Play, Square, RotateCcw, TrendingDown, Cpu } from "lucide-react";
 import { TrainingMetric } from "../types";
 
@@ -9,7 +10,7 @@ export const TrainingDashboard: React.FC = () => {
   const pollRef = useRef<any>(null);
 
   const pollMetrics = () => {
-    fetch("/api/train/metrics")
+    apiFetch("/api/train/metrics")
       .then((res) => res.json())
       .then((data) => {
         if (!data.success) return;
@@ -38,19 +39,19 @@ export const TrainingDashboard: React.FC = () => {
   }, []);
 
   const handleStart = () => {
-    fetch("/api/train/start", { method: "POST" })
+    apiFetch("/api/train/start", { method: "POST" })
       .then(() => pollMetrics())
       .catch(() => {});
   };
 
   const handleStop = () => {
-    fetch("/api/train/stop", { method: "POST" })
+    apiFetch("/api/train/stop", { method: "POST" })
       .then(() => pollMetrics())
       .catch(() => {});
   };
 
   const handleReset = () => {
-    fetch("/api/train/reset", { method: "POST" })
+    apiFetch("/api/train/reset", { method: "POST" })
       .then(() => {
         setMetrics([]);
         pollMetrics();

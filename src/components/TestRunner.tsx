@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { apiFetch } from "../api";
 import { CheckCircle2, Play, AlertCircle, Clock } from "lucide-react";
 import { TestSuiteResponse } from "../types";
 
@@ -8,7 +9,7 @@ export const TestRunner: React.FC = () => {
 
   const handleRunTests = () => {
     setRunning(true);
-    fetch("/api/tests/run", { method: "POST" })
+    apiFetch("/api/tests/run", { method: "POST" })
       .then((res) => res.json())
       .then((data) => {
         if (data.results) {
