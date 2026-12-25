@@ -122,6 +122,8 @@ class Trainer:
 
             total_loss += loss.item()
             self.step_count += 1
+            if self.step_count % 50 == 0:
+                print(f"epoch {epoch} step {self.step_count}/{total_steps or '?'} loss {float(loss):.4f}", flush=True)
             self.tokens_processed += x.numel()
 
             elapsed = max(1e-6, time.time() - self.start_time)

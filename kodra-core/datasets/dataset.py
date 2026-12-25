@@ -14,7 +14,10 @@ class CodeDataset(Dataset):
         self.tokens = torch.tensor(tokenizer.encode(text), dtype=torch.long)
 
     def __len__(self) -> int:
-        return max(1, len(self.tokens) - self.context_length)
+        # Non-overlapping windows: stride = context_length. (Stride-1
+        # windows made one epoch ~7M samples / 229k batches on a 20MB
+        # corpus, i.e. hours on a T4 for a 5M-param model.)
+        return max(1, (len(self.tokens) - 1) // self.context_length)
 
     def __getitem__(self, idx: int) -> Tuple[torch.Tensor, torch.Tensor]:
         if len(self.tokens) <= self.context_length:
@@ -22,7 +25,8 @@ class CodeDataset(Dataset):
             padding = torch.zeros(self.context_length + 1 - len(self.tokens), dtype=torch.long)
             chunk = torch.cat([self.tokens, padding])
         else:
-            chunk = self.tokens[idx : idx + self.context_length + 1]
+            start = idx * self.context_length
+            chunk = self.tokens[start : start + self.context_length + 1]
 
         x = chunk[:-1]
         y = chunk[1:]
