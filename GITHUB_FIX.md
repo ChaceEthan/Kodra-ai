@@ -1,0 +1,67 @@
+# Kodra GitHub fix flow (issue → PR)
+
+Give Kodra a GitHub issue (or a free-text task); it clones the repo,
+runs the agent loop in that clone, and opens a pull request with the
+fix for you to review. Nothing is ever pushed to the default branch —
+the only branch pushed is `kodra/fix-issue-N` (or `kodra/fix-<slug>`
+for `--task`), and you merge the PR yourself.
+
+The agent loop is driven by Gemini (KodraGPT cannot emit tool calls
+yet), so both keys below are needed. Mutating agent tools are
+auto-approved **only inside the temporary clone**; `run_terminal`
+stays disabled. If the agent makes no changes, no PR is opened.
+
+## 1. Create the tokens
+
+**GitHub token** — a fine-grained personal access token scoped to the
+repository you want Kodra to fix:
+
+1. GitHub → Settings → Developer settings → Fine-grained tokens →
+   Generate new token.
+2. Repository access: **Only select repositories** → pick the repo.
+3. Repository permissions:
+   - **Contents: Read and write** (clone + push the fix branch)
+   - **Pull requests: Read and write** (open the PR)
+   - **Issues: Read-only** (fetch the issue)
+   - (Metadata: Read-only is added automatically.)
+4. Generate and copy the token. Treat it like a password: it lives
+   only in your environment, never in code, chat, or git history.
+   Kodra never prints it and redacts it from error messages.
+
+**Gemini key** — your existing Google AI Studio key (`GEMINI_API_KEY`),
+same as the Agent CLI / Agent Chat.
+
+## 2. Run it
+
+```bash
+cd kodra-core
+export GITHUB_TOKEN=<your fine-grained PAT>
+export GEMINI_API_KEY=<your Gemini key>
+
+# Fix an issue (branch kodra/fix-issue-42, PR body contains "Fixes #42")
+python -m agent.github_fix --repo owner/name --issue 42
+
+# Or a free-text task (branch kodra/fix-fix-the-login-bug)
+python -m agent.github_fix --repo owner/name --task "fix the login bug"
+
+# Preview only: run the agent, list changed files, push/open nothing
+python -m agent.github_fix --repo owner/name --issue 42 --dry-run
+```
+
+Options: `--base <branch>` (default: the repo's default branch,
+usually `main`), `--max-steps N` (default 20), `--model <name>`,
+`--keep-workspace` (keep the temporary clone to inspect it).
+
+On success it prints the pull request URL. Review the diff on GitHub
+and merge it yourself — Kodra never merges.
+
+## Safety notes
+
+- The token is passed to git through the child-process environment
+  (`http.extraheader`), never in the clone URL or command line.
+- Pushing to the base/default branch is refused in code, and the
+  current branch is re-checked immediately before pushing.
+- `--dry-run` stops before commit/push/PR, so you can see what the
+  agent would change first.
+- The clone is shallow and temporary (deleted afterwards unless
+  `--keep-workspace`).

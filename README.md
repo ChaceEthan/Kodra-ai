@@ -134,6 +134,16 @@ Mutating tools prompt for approval (`--yes` auto-approves except
 `run_terminal`, which always prompts and is disabled by default). See
 [kodra-core/agent/README.md](kodra-core/agent/README.md).
 
+To fix a GitHub issue and open a PR automatically:
+
+```bash
+cd kodra-core
+export GITHUB_TOKEN=<fine-grained PAT>  # see GITHUB_FIX.md
+python -m agent.github_fix --repo owner/name --issue 42
+```
+
+See [GITHUB_FIX.md](GITHUB_FIX.md) for token permissions and safety notes.
+
 The dashboard also has an **Agent Chat** tab (`POST /api/agent/run`,
 API-key protected) that runs the same loop server-side with the
 server's `GEMINI_API_KEY` — this is how the agent works on the Render
