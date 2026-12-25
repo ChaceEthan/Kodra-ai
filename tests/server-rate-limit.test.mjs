@@ -1,0 +1,34 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+// Run via `node --import tsx/esm --test ...` (see package.json test:server)
+const { createRateLimiter, agentRunRequiresApiKey } = await import("../server-utils.ts");
+
+test("agentRunRequiresApiKey: ask is public, everything else protected", () => {
+  assert.equal(agentRunRequiresApiKey("ask"), false);
+  assert.equal(agentRunRequiresApiKey("run"), true);
+  assert.equal(agentRunRequiresApiKey(undefined), true);
+  assert.equal(agentRunRequiresApiKey("ASK"), true);
+  assert.equal(agentRunRequiresApiKey(null), true);
+});
+
+test("rate limiter allows up to the limit then blocks", () => {
+  const limiter = createRateLimiter(3, 60_000);
+  const t0 = 1_000_000;
+  assert.equal(limiter.check("1.2.3.4", t0).allowed, true);
+  assert.equal(limiter.check("1.2.3.4", t0 + 1).remaining, 1);
+  assert.equal(limiter.check("1.2.3.4", t0 + 2).allowed, true);
+  const blocked = limiter.check("1.2.3.4", t0 + 3);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.remaining, 0);
+  assert.ok(blocked.retryAfterMs > 0);
+});
+
+test("rate limiter is per-key and window expires", () => {
+  const limiter = createRateLimiter(1, 60_000);
+  const t0 = 2_000_000;
+  assert.equal(limiter.check("a", t0).allowed, true);
+  assert.equal(limiter.check("b", t0).allowed, true);
+  assert.equal(limiter.check("a", t0 + 1000).allowed, false);
+  assert.equal(limiter.check("a", t0 + 60_001).allowed, true);
+});

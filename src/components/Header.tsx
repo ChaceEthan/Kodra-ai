@@ -67,11 +67,11 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, paramCo
                   <span>KODRA</span>
                   <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500">AI AGENT</span>
                 </h1>
-                <span className="bg-cyan-950 text-cyan-400 border border-cyan-800/60 text-xs font-semibold px-2 py-0.5 rounded-full">
+                <span className="hidden sm:inline-flex bg-cyan-950 text-cyan-400 border border-cyan-800/60 text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap">
                   Phase 1 PyTorch Core
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 truncate max-w-[220px] sm:max-w-none">
                 Scratch PyTorch Causal GPT Code Model • {paramCount} Parameters
               </p>
             </div>
@@ -103,7 +103,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, paramCo
           {statusItems.map((item) => (
             <div
               key={item.key}
-              className={`flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap transition-colors ${
+              className={`flex shrink-0 items-center space-x-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap transition-colors ${
                 item.active
                   ? "bg-emerald-950/80 text-emerald-400 border-emerald-800/60"
                   : "bg-slate-950/60 text-slate-500 border-slate-800/60"
@@ -124,7 +124,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, paramCo
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
+                className={`flex shrink-0 items-center space-x-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
                   isActive
                     ? "bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 shadow-sm"
                     : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"

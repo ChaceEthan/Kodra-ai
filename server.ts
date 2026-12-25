@@ -12,6 +12,8 @@ import {
   isDotPath,
   exceedsFileSizeLimit,
   isApiKeyAuthorized,
+  agentRunRequiresApiKey,
+  createRateLimiter,
 } from "./server-utils";
 
 // This file lives at the repository root, so resolve paths relative to it
@@ -53,6 +55,10 @@ const PROXY_TIMEOUT_MS = resolvePort(process.env.KODRA_PROXY_TIMEOUT_MS, 15000);
 // Agent runs take minutes (multiple model + tool steps), far beyond the
 // normal proxy timeout.
 const AGENT_PROXY_TIMEOUT_MS = resolvePort(process.env.KODRA_AGENT_PROXY_TIMEOUT_MS, 300000);
+// Public Ask mode abuse guard: per-IP hourly cap (read-only, but each
+// request spends Gemini quota). Run mode stays behind KODRA_API_KEY.
+const AGENT_ASK_RATE_LIMIT = resolvePort(process.env.KODRA_AGENT_ASK_RATE_LIMIT_PER_HOUR, 30);
+const ASK_MAX_STEPS = 8;
 
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.KODRA_ALLOWED_ORIGINS);
 
@@ -68,6 +74,8 @@ function logDebug(...args: any[]) {
 
 async function startServer() {
   const app = express();
+  // Behind Render's proxy, req.ip should be the real client for rate limits.
+  app.set("trust proxy", 1);
 
   app.use(express.json({ limit: "10mb" }));
 
@@ -145,6 +153,30 @@ async function startServer() {
       res.status(401).json({ success: false, error: "Unauthorized" });
       return;
     }
+    next();
+  }
+
+  // Agent Chat auth split: Ask (read-only) is public but rate-limited per
+  // IP and step-capped; Run (can change files) requires the API key.
+  const askRateLimiter = createRateLimiter(AGENT_ASK_RATE_LIMIT, 60 * 60 * 1000);
+  function agentRunGate(req: express.Request, res: express.Response, next: express.NextFunction) {
+    const mode = (req.body as any)?.mode;
+    if (agentRunRequiresApiKey(mode)) {
+      requireApiKey(req, res, next);
+      return;
+    }
+    const decision = askRateLimiter.check(req.ip || req.socket.remoteAddress || "unknown");
+    if (!decision.allowed) {
+      res.setHeader("Retry-After", String(Math.ceil(decision.retryAfterMs / 1000)));
+      res.status(429).json({
+        success: false,
+        error: "Too many Ask requests from your address. Please wait a while and try again.",
+      });
+      return;
+    }
+    const requested = Number((req.body as any)?.max_steps);
+    (req.body as any).max_steps =
+      Number.isFinite(requested) && requested > 0 ? Math.min(requested, ASK_MAX_STEPS) : ASK_MAX_STEPS;
     next();
   }
 
@@ -262,7 +294,7 @@ async function startServer() {
   app.get("/api/train/metrics", proxyToPy);
   app.post("/api/tests/run", requireApiKey, proxyToPy);
   app.get("/api/agent/status", proxyToPy);
-  app.post("/api/agent/run", requireApiKey, (req, res) =>
+  app.post("/api/agent/run", agentRunGate, (req, res) =>
     proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS)
   );
   // Gateway path differs from the backend's /api/health, so pass it
