@@ -100,7 +100,7 @@ def _cmd_status(workspace: str, out: Callable[[str], None]) -> int:
     out(f"Runtime loop status: {KODRA_AGENT_RUNTIME_STATUS}")
     out("  (loop implemented; driven by an external provider - KodraGPT "
         "cannot emit tool calls yet)")
-    out(f"Provider: gemini, model={os.environ.get('KODRA_AGENT_MODEL') or 'gemini-3.8-flash'}")
+    out(f"Provider: gemini, model={os.environ.get('KODRA_AGENT_MODEL') or 'gemini-3.5-flash-lite'}")
     out(f"GEMINI_API_KEY: {'set' if os.environ.get('GEMINI_API_KEY') else 'not set'}")
     out(f"Workspace: {os.path.abspath(workspace)}")
     out(f"Require tool approval: {runtime_cfg.require_tool_approval}")
@@ -152,7 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--workspace", default=".")
     run.add_argument("--max-steps", type=int, default=12)
     run.add_argument("--yes", action="store_true", help="auto-approve mutating tools (run_terminal still prompts)")
-    run.add_argument("--model", default=None, help="provider model override (default: KODRA_AGENT_MODEL or gemini-3.8-flash)")
+    run.add_argument("--model", default=None, help="provider model override (default: KODRA_AGENT_MODEL or gemini-3.5-flash-lite)")
 
     ask = sub.add_parser("ask", help="Ask a question; read-only, mutating tools are denied")
     ask.add_argument("question")
