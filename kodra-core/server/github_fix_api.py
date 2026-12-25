@@ -23,7 +23,13 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
-from agent.github_fix import GitHubFixError, parse_repo, redact, run_fix_detailed
+from agent.github_fix import (
+    GitHubClient,
+    GitHubFixError,
+    parse_repo,
+    redact,
+    run_fix_detailed,
+)
 
 # Runner: (repo, issue, task, dry_run, token, out) -> result dict with
 # pr_url / changed_files / branch / dry_run / summary.
@@ -41,6 +47,43 @@ class GitHubFixBusyError(RuntimeError):
 
 class GitHubTokenMissingError(RuntimeError):
     """GITHUB_TOKEN is not set on the server (HTTP 503)."""
+
+
+def list_repos(token: Optional[str] = None,
+               client_factory: Optional[Callable[[str], Any]] = None
+               ) -> Dict[str, Any]:
+    """Repos the server GITHUB_TOKEN can access, for the dashboard
+    dropdown. Raises GitHubTokenMissingError (503) if no token;
+    GitHubFixError (redacted) if the GitHub API call fails. Only
+    display fields are returned; the token never leaves the server."""
+    server_token = token if token is not None else os.environ.get("GITHUB_TOKEN", "")
+    if not server_token:
+        raise GitHubTokenMissingError(
+            "GITHUB_TOKEN is not set on the server. Add it in Render -> "
+            "Environment (see GITHUB_FIX.md), then redeploy.")
+    client = (client_factory or GitHubClient)(server_token)
+    try:
+        raw = client.list_repos()
+    except Exception as e:
+        raise GitHubFixError(redact(str(e), server_token)[:1000]) from None
+    repos: List[Dict[str, Any]] = []
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        full_name = item.get("full_name")
+        if not isinstance(full_name, str):
+            continue
+        try:
+            parse_repo(full_name)
+        except GitHubFixError:
+            continue
+        repos.append({
+            "full_name": full_name,
+            "private": bool(item.get("private")),
+            "default_branch": item.get("default_branch"),
+            "updated_at": item.get("updated_at"),
+        })
+    return {"success": True, "repos": repos}
 
 
 def _default_runner(repo: str, issue: Optional[int], task: Optional[str],

@@ -17,11 +17,22 @@ interface FixJob {
   log: string[];
 }
 
+interface RepoOption {
+  full_name: string;
+  private: boolean;
+  default_branch: string | null;
+  updated_at: string | null;
+}
+
 const inputClass =
   "w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500";
 
 export const GitHubFix: React.FC = () => {
   const [repo, setRepo] = useState("");
+  const [repos, setRepos] = useState<RepoOption[]>([]);
+  const [reposLoading, setReposLoading] = useState(true);
+  const [reposError, setReposError] = useState<string | null>(null);
+  const [manualRepo, setManualRepo] = useState(false);
   const [issue, setIssue] = useState("");
   const [task, setTask] = useState("");
   const [dryRun, setDryRun] = useState(true);
@@ -34,6 +45,32 @@ export const GitHubFix: React.FC = () => {
 
   useEffect(() => () => {
     if (pollRef.current) window.clearInterval(pollRef.current);
+  }, []);
+
+  const loadRepos = async () => {
+    setReposLoading(true);
+    setReposError(null);
+    try {
+      // apiFetch prompts for KODRA_API_KEY once on 401 and retries.
+      const res = await apiFetch("/api/github/repos");
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.detail || data?.error || `HTTP ${res.status}`);
+      }
+      const list: RepoOption[] = Array.isArray(data?.repos) ? data.repos : [];
+      setRepos(list);
+      if (list.length === 0) setManualRepo(true);
+    } catch (e: any) {
+      setReposError(e?.message || "Could not load your repositories.");
+      setManualRepo(true);
+    } finally {
+      setReposLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadRepos();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const poll = (jobId: string) => {
@@ -114,14 +151,64 @@ export const GitHubFix: React.FC = () => {
       <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
         <div>
           <label className="block text-xs font-semibold text-slate-300 mb-1">Repository</label>
-          <input
-            className={inputClass}
-            placeholder="owner/name"
-            value={repo}
-            onChange={(e) => setRepo(e.target.value)}
-            autoCapitalize="off"
-            autoCorrect="off"
-          />
+          {reposLoading ? (
+            <p className="flex items-center gap-2 text-sm text-slate-400 py-2">
+              <Loader2 className="w-4 h-4 animate-spin" /> Loading your repositories…
+            </p>
+          ) : !manualRepo && repos.length > 0 ? (
+            <>
+              <select
+                className={inputClass}
+                value={repo}
+                onChange={(e) => setRepo(e.target.value)}
+                aria-label="Repository"
+              >
+                <option value="">Select a repository…</option>
+                {repos.map((r) => (
+                  <option key={r.full_name} value={r.full_name}>
+                    {r.full_name}
+                    {r.private ? " (private)" : ""}
+                    {r.default_branch ? ` · ${r.default_branch}` : ""}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setManualRepo(true)}
+                className="mt-1 text-xs text-cyan-400 underline"
+              >
+                Type owner/name manually instead
+              </button>
+            </>
+          ) : (
+            <>
+              <input
+                className={inputClass}
+                placeholder="owner/name"
+                value={repo}
+                onChange={(e) => setRepo(e.target.value)}
+                autoCapitalize="off"
+                autoCorrect="off"
+              />
+              {repos.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setManualRepo(false)}
+                  className="mt-1 text-xs text-cyan-400 underline"
+                >
+                  Choose from your repositories instead
+                </button>
+              )}
+            </>
+          )}
+          {reposError && !reposLoading && (
+            <p className="mt-1 text-xs text-amber-400 break-words">
+              Could not load repositories: {reposError}{" "}
+              <button type="button" onClick={loadRepos} className="underline">
+                Retry
+              </button>
+            </p>
+          )}
         </div>
         <div>
           <label className="block text-xs font-semibold text-slate-300 mb-1">Issue number</label>

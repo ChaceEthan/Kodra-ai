@@ -110,7 +110,7 @@ class GitHubClient:
         self._opener = opener
 
     def request(self, method: str, path: str,
-                payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                payload: Optional[Dict[str, Any]] = None) -> Any:
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(
             f"{self.api_base}{path}", data=data, method=method,
@@ -137,6 +137,14 @@ class GitHubClient:
             raise GitHubFixError(redact(
                 f"GitHub API {method} {path} failed: {e.reason}", self._token)) from None
         return json.loads(body) if body else {}
+
+    def list_repos(self) -> List[Dict[str, Any]]:
+        """Repos the token can access, most recently updated first."""
+        result = self.request(
+            "GET", "/user/repos?per_page=100&sort=updated")
+        if not isinstance(result, list):
+            raise GitHubFixError("GitHub API returned an unexpected repo list")
+        return result
 
     def get_repo(self, owner: str, name: str) -> Dict[str, Any]:
         return self.request("GET", f"/repos/{owner}/{name}")

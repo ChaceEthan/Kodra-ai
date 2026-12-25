@@ -94,6 +94,50 @@ class GitHubFixApiTests(unittest.TestCase):
     def test_unknown_job(self):
         self.assertIsNone(api.get_job("missing"))
 
+    def test_list_repos_maps_fields_and_skips_malformed(self):
+        seen = {}
+
+        class FakeClient:
+            def __init__(self, token):
+                seen["token"] = token
+
+            def list_repos(self):
+                return [
+                    {"full_name": "o/r", "private": True,
+                     "default_branch": "main",
+                     "updated_at": "2026-12-25T00:00:00Z",
+                     "clone_url": "https://example.invalid/o/r.git"},
+                    {"full_name": "not-a-repo"},
+                    {"private": False},
+                    "junk",
+                ]
+
+        result = api.list_repos(token="secret-token",
+                                client_factory=FakeClient)
+        self.assertEqual(seen["token"], "secret-token")
+        self.assertEqual(result, {"success": True, "repos": [{
+            "full_name": "o/r", "private": True,
+            "default_branch": "main",
+            "updated_at": "2026-12-25T00:00:00Z"}]})
+        self.assertNotIn("secret-token", str(result))
+
+    def test_list_repos_missing_token(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(api.GitHubTokenMissingError):
+                api.list_repos()
+
+    def test_list_repos_error_is_redacted(self):
+        class BoomClient:
+            def __init__(self, token):
+                self.token = token
+
+            def list_repos(self):
+                raise RuntimeError(f"failed with {self.token}")
+
+        with self.assertRaises(Exception) as ctx:
+            api.list_repos(token="secret-token", client_factory=BoomClient)
+        self.assertNotIn("secret-token", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

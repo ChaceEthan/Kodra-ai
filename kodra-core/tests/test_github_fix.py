@@ -151,6 +151,31 @@ class TestGitHubClient(unittest.TestCase):
         self.assertIn("HTTP 403", str(ctx.exception))
         self.assertNotIn(TOKEN, str(ctx.exception))
 
+    def test_list_repos_path(self):
+        seen = {}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps([{"full_name": "o/r"}]).encode()
+
+        def opener(req, timeout=None):
+            seen["url"] = req.full_url
+            seen["method"] = req.get_method()
+            return Resp()
+
+        repos = GitHubClient(TOKEN, opener=opener).list_repos()
+        self.assertEqual(repos, [{"full_name": "o/r"}])
+        self.assertEqual(
+            seen["url"],
+            "https://api.github.com/user/repos?per_page=100&sort=updated")
+        self.assertEqual(seen["method"], "GET")
+
     def test_missing_token_refused(self):
         with self.assertRaises(GitHubFixError):
             GitHubClient("")

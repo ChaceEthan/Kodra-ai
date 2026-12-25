@@ -69,7 +69,9 @@ and merge it yourself — Kodra never merges.
 ## Dashboard (no terminal)
 
 The same flow is in the Kodra dashboard under the **GitHub Fix** tab:
-enter `owner/name`, an issue number **or** a task, optionally tick
+pick a repository from the dropdown (loaded with the server token;
+typing `owner/name` manually is still available), enter an issue
+number **or** a task, optionally tick
 **Dry run**, and press the button. Kodra runs the job on the server,
 shows progress, and links the opened PR.
 
@@ -79,7 +81,10 @@ add `GITHUB_TOKEN` with the fine-grained PAT from step 1 above
 redeploy. The dashboard asks for `KODRA_API_KEY` once, like Agent Run
 mode. The GitHub token never goes through the browser.
 
-API: `POST /api/github/fix` `{repo, issue?, task?, dry_run}` (API key
+API: `GET /api/github/repos` lists the repos the token can access
+(`full_name`, `private`, `default_branch`, `updated_at`; API key
+required, 503 if `GITHUB_TOKEN` is unset).
+`POST /api/github/fix` `{repo, issue?, task?, dry_run}` (API key
 required, 202 + job id; 409 if a job is already running, 503 if
 `GITHUB_TOKEN` is unset), then poll `GET /api/github/fix/{job_id}`
 for `queued|running|done|error`, the PR URL, and changed files. Jobs
