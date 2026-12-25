@@ -51,7 +51,7 @@ const KODRA_BACKEND_URL =
 
 const KODRA_CORE_DIR = path.resolve(REPO_ROOT, process.env.KODRA_CORE_DIR || "./kodra-core");
 
-const PROXY_TIMEOUT_MS = resolvePort(process.env.KODRA_PROXY_TIMEOUT_MS, 15000);
+const PROXY_TIMEOUT_MS = resolvePort(process.env.KODRA_PROXY_TIMEOUT_MS, 120000);
 // Agent runs take minutes (multiple model + tool steps), far beyond the
 // normal proxy timeout.
 const AGENT_PROXY_TIMEOUT_MS = resolvePort(process.env.KODRA_AGENT_PROXY_TIMEOUT_MS, 300000);
