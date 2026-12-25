@@ -107,11 +107,51 @@ Local serving works the same way: put the checkpoint in
 `kodra-core/checkpoints/` (or set `KODRA_CHECKPOINT_DIR`), optionally
 `KODRA_TOKENIZER_TYPE=bpe` / `KODRA_TOKENIZER_PATH=...`.
 
+## Instruction tuning (SFT) — after pretraining
+
+Pretraining teaches KodraGPT to *continue* code. Instruction tuning
+fine-tunes that checkpoint on instruction/response examples so it learns
+the shape of *answering a request*:
+
+```bash
+python scripts/make_instruction_dataset.py --output-dir data/instructions
+cd kodra-core
+python -m training.train \
+  --manifest ../data/instructions/manifest.json \
+  --tokenizer-type bpe --vocab-size 4096 \
+  --tokenizer ../checkpoints/kodra_tokenizer.json \
+  --resume ../checkpoints/kodra_gpt_best.pt \
+  --epochs 3 --batch-size 32 --learning-rate 0.0002 \
+  --checkpoint_dir ../checkpoints_sft --require-ready
+```
+
+- `scripts/make_instruction_dataset.py` generates deterministic,
+  template-based Python tasks (fibonacci/factorial/primes, strings, lists,
+  dicts, files, classes, error handling, short explanations) in a fixed
+  `### Instruction:` / `### Response:` format ending with `<|endoftext|>`.
+  Default 12,000 examples (~4.6M train chars) clears the readiness gate's
+  >=1M-token floor; output layout (`files/`, `manifest.json`, `train.txt`,
+  `val.txt`) matches the corpus downloader. Every response's code is
+  verified to compile before it is kept. No licensing issues: the data is
+  synthetic and original.
+- `--tokenizer` must point at the **pretraining** tokenizer: a fresh BPE
+  tokenizer would not match the checkpoint's embeddings.
+- Lower LR (2e-4 vs 6e-4) and a separate `--checkpoint_dir` keep the
+  pretrained checkpoint untouched; compare samples before publishing the
+  SFT checkpoint via `KODRA_CHECKPOINT_URL`.
+- Colab: notebook cells 8a-8c do exactly this from the Drive checkpoint.
+
+Honest limits: template SFT on a ~5M model teaches answer format and
+reinforces common patterns (e.g. a plausible `fibonacci`), and can
+overfit to the templates. It does not make KodraGPT a reliable coding
+assistant or able to drive the agent loop; that still needs a much bigger
+model and real instruction data. Agent Chat keeps using Gemini.
+
 ## Honest limits
 
 - ~5M parameters, 256-token context, ~5M training tokens: expect
   plausible-looking Python fragments, not correct programs.
 - Corpus is Python-only by default and license-filtered, not curated;
   quality varies.
-- Instruction tuning (so KodraGPT could drive the agent loop itself) is a
-  later phase and needs instruction data + a bigger model to be useful.
+- Instruction tuning is now available (above), but KodraGPT driving the
+  agent loop itself still needs a much bigger model to be useful.
