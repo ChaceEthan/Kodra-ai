@@ -134,3 +134,21 @@ cd kodra-core && python -m pytest tests/ -q   # Python core test suite
 ```
 
 See [kodra-core/README.md](kodra-core/README.md) for full details on the model core.
+
+### Deploy on Render
+
+The repo ships a `Dockerfile` (Node gateway + Python backend in one
+container; the gateway spawns FastAPI itself) and a `render.yaml`
+Blueprint:
+
+1. Render Dashboard → **New → Blueprint** → select this repository.
+2. When prompted, paste your Google AI Studio key as `GEMINI_API_KEY`.
+   It is stored only in Render, never in Git.
+3. `KODRA_API_KEY` is generated automatically; read it under
+   **Environment** in Render — the dashboard prompts for it once.
+4. Deploy. Render injects `PORT`; the gateway binds `0.0.0.0` via
+   `APP_HOST` from the Blueprint.
+
+Notes: the free plan sleeps when idle and has limited RAM — PyTorch may
+need a paid instance if the backend runs out of memory. Checkpoints and
+training data are not persisted on Render's ephemeral disk.
