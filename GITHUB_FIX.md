@@ -65,3 +65,23 @@ and merge it yourself — Kodra never merges.
   agent would change first.
 - The clone is shallow and temporary (deleted afterwards unless
   `--keep-workspace`).
+
+## Dashboard (no terminal)
+
+The same flow is in the Kodra dashboard under the **GitHub Fix** tab:
+enter `owner/name`, an issue number **or** a task, optionally tick
+**Dry run**, and press the button. Kodra runs the job on the server,
+shows progress, and links the opened PR.
+
+Server setup (once): in Render → your Kodra service → **Environment**,
+add `GITHUB_TOKEN` with the fine-grained PAT from step 1 above
+(`GEMINI_API_KEY` and `KODRA_API_KEY` are already there), then let it
+redeploy. The dashboard asks for `KODRA_API_KEY` once, like Agent Run
+mode. The GitHub token never goes through the browser.
+
+API: `POST /api/github/fix` `{repo, issue?, task?, dry_run}` (API key
+required, 202 + job id; 409 if a job is already running, 503 if
+`GITHUB_TOKEN` is unset), then poll `GET /api/github/fix/{job_id}`
+for `queued|running|done|error`, the PR URL, and changed files. Jobs
+are in-memory — a server restart forgets them, but an opened PR stays
+on GitHub.

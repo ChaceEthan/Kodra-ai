@@ -5,7 +5,7 @@ Constraints here are the first line of defense for the generate/tokenize
 endpoints: bounded input sizes and sane sampling parameters, rejected
 with HTTP 422 by FastAPI/pydantic before any model code runs.
 """
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -29,3 +29,13 @@ class AgentRunReq(BaseModel):
     mode: Literal["ask", "run"] = "ask"
     approve_mutations: bool = False
     max_steps: int = Field(default=12, ge=1, le=20)
+
+
+class GitHubFixReq(BaseModel):
+    """Dashboard GitHub Fix request. Exactly one of issue/task; the
+    GitHub token is server-side only (GITHUB_TOKEN env), never sent
+    by the client. Logic lives in server/github_fix_api.py."""
+    repo: str = Field(min_length=3, max_length=200)
+    issue: Optional[int] = Field(default=None, ge=1)
+    task: Optional[str] = Field(default=None, max_length=4000)
+    dry_run: bool = False

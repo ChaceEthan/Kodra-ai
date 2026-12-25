@@ -29,7 +29,7 @@ from training.trainer import Trainer
 from inference.generator import CodeGenerator
 from training.utils import get_device, set_seed
 from server.auth import is_authorized
-from server.schemas import AgentRunReq, GenerateReq, TokenizeReq
+from server.schemas import AgentRunReq, GenerateReq, GitHubFixReq, TokenizeReq
 
 RUNTIME = load_runtime_config(kodra_core_dir=SYS_DIR)
 
@@ -390,6 +390,45 @@ def agent_run(
     except AgentBusyError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
+
+
+@app.post("/api/github/fix", dependencies=[Depends(require_api_key)])
+def github_fix_start(req: GitHubFixReq):
+    """Dashboard GitHub Fix: start a background issue/task -> PR job.
+
+    Requires KODRA_API_KEY like Agent Run mode (checked here and at the
+    gateway). GITHUB_TOKEN is read from the server environment only.
+    Returns 202-style job status; poll GET /api/github/fix/{job_id}.
+    """
+    from agent.github_fix import GitHubFixError
+    from server.github_fix_api import (
+        GitHubFixBusyError,
+        GitHubTokenMissingError,
+        start_job,
+    )
+
+    try:
+        job = start_job(req.repo, issue=req.issue, task=req.task,
+                        dry_run=req.dry_run)
+    except GitHubTokenMissingError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except GitHubFixBusyError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except (ValueError, GitHubFixError) as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return JSONResponse(status_code=202, content=job)
+
+
+@app.get("/api/github/fix/{job_id}", dependencies=[Depends(require_api_key)])
+def github_fix_status(job_id: str):
+    """Poll a GitHub Fix job: queued/running/done/error, PR URL when
+    done, changed files, redacted log/error."""
+    from server.github_fix_api import get_job
+
+    job = get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Unknown job id")
+    return job
 
 @app.get("/api/model-info")
 def get_model_info():

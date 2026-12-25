@@ -1,0 +1,221 @@
+import React, { useEffect, useRef, useState } from "react";
+import { apiFetch } from "../api";
+import { GitPullRequest, Loader2 } from "lucide-react";
+
+interface FixJob {
+  job_id: string;
+  status: "queued" | "running" | "done" | "error";
+  repo: string;
+  issue: number | null;
+  task: string | null;
+  dry_run: boolean;
+  pr_url: string | null;
+  changed_files: string[];
+  branch: string | null;
+  summary: string | null;
+  error: string | null;
+  log: string[];
+}
+
+const inputClass =
+  "w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500";
+
+export const GitHubFix: React.FC = () => {
+  const [repo, setRepo] = useState("");
+  const [issue, setIssue] = useState("");
+  const [task, setTask] = useState("");
+  const [dryRun, setDryRun] = useState(true);
+  const [job, setJob] = useState<FixJob | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const pollRef = useRef<number | null>(null);
+
+  const busy = starting || job?.status === "queued" || job?.status === "running";
+
+  useEffect(() => () => {
+    if (pollRef.current) window.clearInterval(pollRef.current);
+  }, []);
+
+  const poll = (jobId: string) => {
+    if (pollRef.current) window.clearInterval(pollRef.current);
+    pollRef.current = window.setInterval(async () => {
+      try {
+        const res = await apiFetch(`/api/github/fix/${jobId}`);
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(data?.detail || data?.error || `HTTP ${res.status}`);
+        setJob(data);
+        if (data.status === "done" || data.status === "error") {
+          if (pollRef.current) window.clearInterval(pollRef.current);
+        }
+      } catch (e: any) {
+        if (pollRef.current) window.clearInterval(pollRef.current);
+        setError(e?.message || "Lost contact with the job. Check GitHub for the PR.");
+      }
+    }, 3000);
+  };
+
+  const start = async () => {
+    const trimmedRepo = repo.trim();
+    const issueNum = issue.trim() ? Number(issue.trim()) : null;
+    const trimmedTask = task.trim() || null;
+    if (!trimmedRepo.includes("/")) {
+      setError("Repo must look like owner/name, e.g. ChaceEthan/Kodra-ai");
+      return;
+    }
+    if ((issueNum === null) === (trimmedTask === null)) {
+      setError("Give either an issue number or describe the task (not both).");
+      return;
+    }
+    if (issueNum !== null && (!Number.isInteger(issueNum) || issueNum < 1)) {
+      setError("Issue number must be a positive whole number.");
+      return;
+    }
+    setError(null);
+    setJob(null);
+    setStarting(true);
+    try {
+      // apiFetch prompts for KODRA_API_KEY once on 401 and retries.
+      const res = await apiFetch("/api/github/fix", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repo: trimmedRepo,
+          issue: issueNum,
+          task: trimmedTask,
+          dry_run: dryRun,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.detail || data?.error || `Request failed (HTTP ${res.status})`);
+      }
+      setJob(data);
+      poll(data.job_id);
+    } catch (e: any) {
+      setError(e?.message || "Could not start the fix job.");
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <div>
+        <h2 className="text-lg font-bold text-white flex items-center gap-2">
+          <GitPullRequest className="w-5 h-5 text-cyan-400" /> GitHub Fix
+        </h2>
+        <p className="text-sm text-slate-400 mt-1">
+          Give Kodra a repo and an issue (or a task). It clones the repo,
+          fixes the code, and opens a pull request for you to review.
+          Nothing is pushed to the main branch.
+        </p>
+      </div>
+
+      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+        <div>
+          <label className="block text-xs font-semibold text-slate-300 mb-1">Repository</label>
+          <input
+            className={inputClass}
+            placeholder="owner/name"
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            autoCapitalize="off"
+            autoCorrect="off"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-300 mb-1">Issue number</label>
+          <input
+            className={inputClass}
+            placeholder="e.g. 42"
+            inputMode="numeric"
+            value={issue}
+            onChange={(e) => setIssue(e.target.value)}
+          />
+        </div>
+        <div className="text-center text-xs text-slate-500">— or —</div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-300 mb-1">Task</label>
+          <textarea
+            className={inputClass}
+            rows={3}
+            placeholder="Describe what to fix, e.g. Fix the login redirect bug"
+            value={task}
+            onChange={(e) => setTask(e.target.value)}
+          />
+        </div>
+        <label className="flex items-center justify-between gap-3 text-sm text-slate-300">
+          <span>
+            Dry run
+            <span className="block text-xs text-slate-500">
+              Preview changed files only — no branch, no PR.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            className="w-5 h-5 accent-cyan-500"
+            checked={dryRun}
+            onChange={(e) => setDryRun(e.target.checked)}
+          />
+        </label>
+        <button
+          onClick={start}
+          disabled={busy}
+          className="w-full rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-semibold py-2.5 text-sm flex items-center justify-center gap-2"
+        >
+          {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+          {busy ? "Kodra is working…" : dryRun ? "Preview fix" : "Fix and open PR"}
+        </button>
+        {error && (
+          <p className="text-sm text-red-400 bg-red-950/50 border border-red-800/60 rounded-lg px-3 py-2 break-words">
+            {error}
+          </p>
+        )}
+      </div>
+
+      {job && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-2 text-sm">
+          <p className="text-slate-300">
+            Status:{" "}
+            <span className="font-semibold text-white">
+              {job.status === "queued" && "Queued"}
+              {job.status === "running" && "Running — cloning, fixing, opening PR…"}
+              {job.status === "done" && (job.dry_run ? "Dry run complete" : "Done")}
+              {job.status === "error" && "Failed"}
+            </span>
+          </p>
+          {job.pr_url && (
+            <a
+              href={job.pr_url}
+              target="_blank"
+              rel="noreferrer"
+              className="block text-cyan-400 underline break-all"
+            >
+              {job.pr_url}
+            </a>
+          )}
+          {job.summary && <p className="text-slate-400 break-words">{job.summary}</p>}
+          {job.changed_files.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold text-slate-300">Changed files</p>
+              <ul className="font-mono text-xs text-slate-400 break-all">
+                {job.changed_files.map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {job.error && <p className="text-red-400 break-words">{job.error}</p>}
+          {job.log.length > 0 && (
+            <details>
+              <summary className="text-xs text-slate-500 cursor-pointer">Log</summary>
+              <pre className="mt-1 text-[11px] text-slate-400 whitespace-pre-wrap break-words max-h-48 overflow-y-auto">
+                {job.log.join("\n")}
+              </pre>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
