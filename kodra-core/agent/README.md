@@ -24,7 +24,7 @@ python -m agent.cli status
 except `run_terminal`, which always prompts and is disabled by default).
 `ask` denies all mutating tools. `--max-steps` bounds the loop (default 12),
 `--model` overrides the provider model (`KODRA_AGENT_MODEL`, default
-`gemini-2.5-flash`).
+`gemini-3.8-flash`).
 
 ## Dashboard Agent Chat
 

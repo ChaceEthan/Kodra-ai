@@ -23,7 +23,7 @@ import urllib.request
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 _GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 
@@ -97,9 +97,21 @@ class GeminiProvider(ModelProvider):
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read()
         except urllib.error.HTTPError as e:
-            # Status + reason only; never echo the body (it can contain
-            # request details) and never the key.
-            raise ProviderError(f"Gemini API request failed: HTTP {e.code} {e.reason}.")
+            # Include Google's error message (it names the fix, e.g. a
+            # retired model) but never the key or full body.
+            detail = ""
+            try:
+                payload = json.loads(e.read().decode("utf-8"))
+                detail = str(payload.get("error", {}).get("message", ""))[:300]
+            except Exception:
+                detail = ""
+            if self.api_key and self.api_key in detail:
+                detail = detail.replace(self.api_key, "[redacted]")
+            suffix = f" {detail}" if detail else ""
+            raise ProviderError(
+                f"Gemini API request failed: HTTP {e.code} {e.reason} "
+                f"(model={self.model}).{suffix}"
+            )
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise ProviderError(f"Gemini API request failed: {e.__class__.__name__}: {e}.")
         try:
