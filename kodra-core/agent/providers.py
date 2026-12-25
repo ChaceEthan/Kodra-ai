@@ -23,7 +23,7 @@ import urllib.request
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 
@@ -51,10 +51,10 @@ class GeminiProvider(ModelProvider):
     name = "gemini"
     is_external = True
 
-    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None, timeout: float = 60.0):
+    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None, timeout: Optional[float] = None):
         self.api_key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
         self.model = model or os.environ.get("KODRA_AGENT_MODEL") or DEFAULT_GEMINI_MODEL
-        self.timeout = timeout
+        self.timeout = timeout if timeout is not None else float(os.environ.get("KODRA_AGENT_TIMEOUT", "180"))
         if not self.api_key:
             raise ProviderError(
                 "GEMINI_API_KEY is not set. The Kodra Agent loop needs an "
