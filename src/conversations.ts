@@ -37,6 +37,60 @@ export function newConversation(): Conversation {
   };
 }
 
+/**
+ * The active conversation: once a draft's first message lands it is
+ * stored in history under the same id, so history must win over the
+ * (still empty) draft object — otherwise the chat snaps back to the
+ * empty state and the sent message never shows.
+ */
+export function resolveActiveConversation(
+  conversations: Conversation[],
+  draft: Conversation,
+  activeId: string | null,
+): Conversation {
+  return conversations.find((c) => c.id === activeId) ?? draft;
+}
+
+/**
+ * Apply an entries update to the active conversation. A draft that is
+ * not in history yet joins history on its first non-empty update;
+ * empty updates never create blank history entries.
+ */
+export function applyEntriesUpdate(
+  conversations: Conversation[],
+  draft: Conversation,
+  activeId: string,
+  update: ChatEntry[] | ((prev: ChatEntry[]) => ChatEntry[]),
+): Conversation[] {
+  if (!conversations.some((c) => c.id === activeId)) {
+    const entries = typeof update === "function" ? update([]) : update;
+    if (entries.length === 0) return conversations;
+    return [
+      {
+        ...draft,
+        id: activeId,
+        entries,
+        title: titleFromTask(entries[0].task),
+        updatedAt: Date.now(),
+      },
+      ...conversations,
+    ];
+  }
+  return conversations.map((c) => {
+    if (c.id !== activeId) return c;
+    const entries = typeof update === "function" ? update(c.entries) : update;
+    return {
+      ...c,
+      entries,
+      title:
+        c.entries.length === 0 && entries.length > 0
+          ? titleFromTask(entries[0].task)
+          : c.title,
+      updatedAt: Date.now(),
+    };
+  });
+}
+
 export function titleFromTask(task: string): string {
   const clean = task.replace(/\s+/g, " ").trim();
   return clean.length > 42 ? `${clean.slice(0, 42)}…` : clean || "New chat";
