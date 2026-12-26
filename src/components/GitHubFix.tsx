@@ -11,6 +11,7 @@ import {
 import { apiFetch } from "../api";
 import { friendlyError, hasInternals } from "../friendlyError";
 import { CompactSelect } from "./CompactSelect";
+import { TypingText } from "./TypingText";
 
 /**
  * GitHub Fix lives inside the chat (no separate page):
@@ -232,9 +233,17 @@ export const RepoAttachBar: React.FC<RepoAttachBarProps> = ({
 interface GitHubFixMessageProps {
   fix: GitHubFixState;
   developerMode: boolean;
+  /** Type the summary out when it arrives during this session. */
+  animateSummary?: boolean;
+  onReveal?: () => void;
 }
 
-export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({ fix, developerMode }) => {
+export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({
+  fix,
+  developerMode,
+  animateSummary = false,
+  onReveal,
+}) => {
   const active = isFixActive(fix);
   const summary = fix.summary?.trim();
   // Show the agent's summary as-is, unless it leaks provider internals.
@@ -269,9 +278,12 @@ export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({ fix, develop
       </p>
 
       {showSummary && (
-        <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-slate-300">
-          {summary}
-        </p>
+        <TypingText
+          text={summary}
+          animate={animateSummary}
+          onReveal={onReveal}
+          className="text-[15px] leading-relaxed text-slate-300"
+        />
       )}
 
       {fix.changedFiles && fix.changedFiles.length > 0 && (

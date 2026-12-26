@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
 import { ArrowUp, Check, GitPullRequest, Plus, ShieldAlert } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
+import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
 import { friendlyError, hasInternals } from "../friendlyError";
 import {
@@ -95,13 +96,46 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pollersRef = useRef(new Map<string, number>());
+  // Entries present at mount are restored history: they show instantly.
+  // Only answers that arrive during this session get the typing reveal.
+  const [initialEntryCount] = useState(() => entries.length);
+  const [initialSummaryIndexes] = useState(
+    () =>
+      new Set(
+        entries.flatMap((e, i) => (e.githubFix?.summary?.trim() ? [i] : [])),
+      ),
+  );
+  const [typedDone, setTypedDone] = useState<ReadonlySet<number>>(new Set());
+  // Auto-scroll follows the typing reveal only while the user is
+  // already near the bottom; scrolling up to read pauses the follow.
+  const stickToBottomRef = useRef(true);
 
   const fixRunning = entries.some((e) => isFixActive(e.githubFix));
 
-  useEffect(() => {
+  const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [entries, loading]);
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [entries, loading, scrollToBottom]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+  };
+
+  const markTypedDone = useCallback((index: number) => {
+    setTypedDone((prev) => {
+      if (prev.has(index)) return prev;
+      const next = new Set(prev);
+      next.add(index);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -197,6 +231,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       return;
     }
     const dryRun = fixDryRun;
+    stickToBottomRef.current = true;
     const index = entries.length;
     const starting: GitHubFixState = { repo, dryRun, status: "starting" };
     append({ task: trimmed, mode, githubFix: starting });
@@ -241,6 +276,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       return;
     }
     const entryMode = mode;
+    stickToBottomRef.current = true;
     setLoading(true);
     setTask("");
     setToolsOpen(false);
@@ -280,7 +316,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Messages */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
           {empty ? (
             <div className="flex min-h-[55vh] flex-col items-center justify-center py-10 text-center">
@@ -336,19 +372,30 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                     <KodraLogo className="mt-0.5 h-7 w-7" />
                     <div className="min-w-0 flex-1 pt-0.5">
                       {entry.githubFix ? (
-                        <GitHubFixMessage fix={entry.githubFix} developerMode={developerMode} />
+                        <GitHubFixMessage
+                          fix={entry.githubFix}
+                          developerMode={developerMode}
+                          animateSummary={!initialSummaryIndexes.has(i)}
+                          onReveal={scrollToBottom}
+                        />
                       ) : entry.error ? (
                         <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-red-300">
                           {developerMode ? entry.error : friendlyError(entry.error)}
                         </p>
                       ) : (
                         <>
-                          <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-slate-100">
-                            {(() => { const text = entry.result?.final_answer || entry.result?.message || "";
+                          <TypingText
+                            text={(() => { const text = entry.result?.final_answer || entry.result?.message || "";
                             return !developerMode && (entry.result?.success === false || hasInternals(text))
                               ? friendlyError(text) : text; })()}
-                          </p>
-                          {entry.result && toolsUsed(entry.result.steps).length > 0 && (
+                            animate={i >= initialEntryCount}
+                            onReveal={scrollToBottom}
+                            onDone={() => markTypedDone(i)}
+                            className="text-[15px] leading-relaxed text-slate-100"
+                          />
+                          {entry.result &&
+                            toolsUsed(entry.result.steps).length > 0 &&
+                            (i < initialEntryCount || typedDone.has(i)) && (
                             <details className="mt-3">
                               <summary className="cursor-pointer select-none text-xs text-slate-500 hover:text-slate-300">
                                 Tools used: {toolsUsed(entry.result.steps).join(", ")}
