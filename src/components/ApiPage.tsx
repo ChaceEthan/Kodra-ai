@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { friendlyError } from "../friendlyError";
 import { apiFetch } from "../api";
+import { planLabel, sessionHeaders, type KodraUser } from "../account";
 import { Check, Copy, KeyRound, Loader2 } from "lucide-react";
 
 interface ApiKeyRecord {
@@ -49,10 +50,18 @@ function loadPaddleJs(): Promise<void> {
   return paddleScriptPromise;
 }
 
-const PLANS = [
-  { id: "free", label: "Free", price: "$0", quota: "100 requests/mo", rate: "5/min" },
-  { id: "pro", label: "Pro", price: "$19/mo", quota: "5,000 requests/mo", rate: "30/min" },
-  { id: "team", label: "Team", price: "$49/mo", quota: "25,000 requests/mo", rate: "120/min" },
+// Kodra subscription: using Kodra itself. Does NOT include an API key.
+const APP_PLANS = [
+  { id: "free", label: "Free", price: "$0", lines: ["Ask chat (read-only)", "Try Kodra"] },
+  { id: "pro", label: "Pro", price: "$19/mo", lines: ["Ask + Run mode", "GitHub Fix — get a PR in chat"] },
+  { id: "team", label: "Team", price: "$49/mo", lines: ["Ask + Run mode", "GitHub Fix, for your team"] },
+];
+
+// Kodra API: developer API key + quota only. Does NOT unlock Run/GitHub Fix.
+const API_PLANS = [
+  { id: "free", label: "Free", price: "$0", lines: ["100 requests/mo", "5/min rate limit"] },
+  { id: "pro", label: "Pro", price: "$19/mo", lines: ["5,000 requests/mo", "30/min rate limit"] },
+  { id: "team", label: "Team", price: "$49/mo", lines: ["25,000 requests/mo", "120/min rate limit"] },
 ];
 
 const EXAMPLES: Record<string, string> = {
@@ -97,7 +106,19 @@ res = requests.post(
 print(res.json()["choices"][0]["message"]["content"])`,
 };
 
-export const ApiPage: React.FC = () => {
+interface ApiPageProps {
+  user: KodraUser | null;
+  developerMode: boolean;
+  onOpenAccount: () => void;
+  onRefreshUser: () => Promise<void> | void;
+}
+
+export const ApiPage: React.FC<ApiPageProps> = ({
+  user,
+  developerMode,
+  onOpenAccount,
+  onRefreshUser,
+}) => {
   const [example, setExample] = useState<keyof typeof EXAMPLES>("curl");
   const [name, setName] = useState("");
   const [keys, setKeys] = useState<ApiKeyRecord[]>([]);
@@ -108,12 +129,15 @@ export const ApiPage: React.FC = () => {
   const [usageKey, setUsageKey] = useState("");
   const [usage, setUsage] = useState<any>(null);
   const [billing, setBilling] = useState<any>(null);
-  const [billingEmail, setBillingEmail] = useState("");
   const [subscribing, setSubscribing] = useState<string | null>(null);
   const [billingNote, setBillingNote] = useState<string | null>(null);
   const [purchasedKey, setPurchasedKey] = useState<string | null>(null);
 
   const loadKeys = async () => {
+    if (!developerMode) {
+      setKeys(Array.isArray(user?.api_keys) ? user.api_keys : []);
+      return;
+    }
     try {
       const res = await apiFetch("/v1/admin/keys");
       const data = await res.json().catch(() => null);
@@ -131,7 +155,7 @@ export const ApiPage: React.FC = () => {
       .catch(() => setBilling({ enabled: false }));
     loadKeys();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [developerMode, user?.id, user?.api_plan]);
 
   const createKey = async () => {
     if (!name.trim()) {
@@ -163,9 +187,15 @@ export const ApiPage: React.FC = () => {
   const revokeKey = async (id: string) => {
     if (!window.confirm("Revoke this key? Apps using it will stop working.")) return;
     try {
-      const res = await apiFetch(`/v1/admin/keys/${id}`, { method: "DELETE" });
+      const res = developerMode
+        ? await apiFetch(`/v1/admin/keys/${id}`, { method: "DELETE" })
+        : await fetch(`/api/auth/keys/${id}`, {
+            method: "DELETE",
+            headers: { ...sessionHeaders() },
+          });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(friendlyError(data?.error?.message || `HTTP ${res.status}`));
+      await onRefreshUser();
       await loadKeys();
     } catch (e: any) {
       setError(e?.message || "Could not revoke the key.");
@@ -183,18 +213,35 @@ export const ApiPage: React.FC = () => {
     }
   };
 
-  const pollClaim = async (claimId: string) => {
-    setBillingNote("Payment received — preparing your API key…");
+  const pollClaim = async (claimId: string, purpose: string) => {
+    setBillingNote(
+      purpose === "app"
+        ? "Payment received — activating your Kodra subscription…"
+        : "Payment received — preparing your API key…",
+    );
     for (let attempt = 0; attempt < 45; attempt++) {
       const res = await fetch(`/api/billing/claim/${encodeURIComponent(claimId)}`);
       const data = await res.json().catch(() => null);
+      if (data?.status === "ready" && purpose === "app") {
+        await onRefreshUser();
+        setBillingNote(
+          `Your Kodra ${planLabel(data.app_plan || data.plan)} subscription is active. Run mode and GitHub Fix are unlocked.`,
+        );
+        return;
+      }
       if (data?.status === "ready" && data.api_key) {
         setPurchasedKey(data.api_key);
         setBillingNote(null);
+        await onRefreshUser();
         return;
       }
       if (data?.status === "claimed") {
-        setBillingNote("Your key was already shown. Contact support if you lost it.");
+        await onRefreshUser();
+        setBillingNote(
+          purpose === "app"
+            ? "Your Kodra subscription is active."
+            : "Your key was already shown. Contact support if you lost it.",
+        );
         return;
       }
       if (!res.ok && res.status !== 404) {
@@ -207,23 +254,25 @@ export const ApiPage: React.FC = () => {
     );
   };
 
-  const subscribe = async (planId: string) => {
+  const subscribe = async (purpose: "app" | "api", planId: string) => {
     setError(null);
     setPurchasedKey(null);
-    if (!billing?.enabled) {
-      setBillingNote("Billing is not set up yet.");
+    if (!user) {
+      setBillingNote("Log in first — your subscription is attached to your account.");
+      onOpenAccount();
       return;
     }
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(billingEmail.trim())) {
-      setError("Enter your email first — your API key is issued to it.");
+    const available = billing?.products?.[purpose]?.plans?.[planId]?.available;
+    if (!billing?.enabled || available === false) {
+      setBillingNote("That subscription is not set up yet.");
       return;
     }
-    setSubscribing(planId);
+    setSubscribing(`${purpose}:${planId}`);
     try {
       const res = await fetch("/api/billing/checkout-session", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: billingEmail.trim(), plan: planId }),
+        headers: { "Content-Type": "application/json", ...sessionHeaders() },
+        body: JSON.stringify({ purpose, plan: planId }),
       });
       const session = await res.json().catch(() => null);
       if (!res.ok) {
@@ -237,12 +286,18 @@ export const ApiPage: React.FC = () => {
       window.Paddle.Checkout.open({
         items: [{ priceId: session.price_id, quantity: 1 }],
         customer: { email: session.email },
-        customData: { claim_id: session.claim_id, plan: planId, email: session.email },
+        customData: session.custom_data || {
+          claim_id: session.claim_id,
+          purpose,
+          plan: planId,
+          user_id: session.user_id,
+          email: session.email,
+        },
         settings: { displayMode: "overlay" },
         eventCallback: (event: any) => {
           if (event?.name === "checkout.completed") {
-            pollClaim(session.claim_id).catch((e: any) =>
-              setError(e?.message || "Could not fetch your key.")
+            pollClaim(session.claim_id, purpose).catch((e: any) =>
+              setError(e?.message || "Could not confirm your subscription."),
             );
           }
         },
@@ -253,6 +308,65 @@ export const ApiPage: React.FC = () => {
       setSubscribing(null);
     }
   };
+
+  const renderPlans = (
+    purpose: "app" | "api",
+    plans: typeof APP_PLANS,
+    currentPlan: string,
+  ) => (
+    <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-3 sm:gap-3">
+      {plans.map((p) => {
+        const isCurrent = currentPlan === p.id;
+        const busyKey = `${purpose}:${p.id}`;
+        return (
+          <div
+            key={p.id}
+            className={`relative flex min-w-0 flex-col rounded-2xl border p-5 text-left sm:p-4 sm:text-center ${
+              p.id === "pro"
+                ? "border-cyan-500/40 bg-cyan-500/[0.06] shadow-lg shadow-cyan-950/20"
+                : "border-slate-800 bg-slate-950/45"
+            }`}
+          >
+            {p.id === "pro" && (
+              <span className="absolute -top-2.5 right-4 whitespace-nowrap rounded-full bg-cyan-500 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-950 shadow-lg shadow-cyan-950/30 sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
+                Popular
+              </span>
+            )}
+            <p className="text-base font-bold text-white sm:mt-1 sm:text-sm">{p.label}</p>
+            <p className="mt-1 text-2xl font-bold tracking-tight text-cyan-300 sm:text-lg">{p.price}</p>
+            {p.lines.map((line, i) => (
+              <p
+                key={line}
+                className={`text-sm leading-6 sm:text-[11px] sm:leading-4 ${
+                  i === 0 ? "mt-3 text-slate-300 sm:mt-2 sm:text-slate-400" : "text-slate-400 sm:mb-3 sm:text-slate-500"
+                }`}
+              >
+                {line}
+              </p>
+            ))}
+            {isCurrent ? (
+              <p className="mt-4 rounded-xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3 text-center text-sm font-semibold text-emerald-300 sm:mt-auto sm:rounded-lg sm:px-2 sm:py-2 sm:text-xs">
+                Current plan
+              </p>
+            ) : p.id !== "free" ? (
+              <button
+                onClick={() => subscribe(purpose, p.id)}
+                disabled={subscribing !== null}
+                className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-cyan-500 focus:outline-none focus:ring-4 focus:ring-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50 sm:mt-auto sm:rounded-lg sm:px-2 sm:py-2 sm:text-xs"
+              >
+                {subscribing === busyKey && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {user ? "Subscribe" : "Log in to subscribe"}
+              </button>
+            ) : (
+              <p className="mt-4 rounded-xl border border-slate-800 px-4 py-3 text-center text-sm font-semibold text-slate-400 sm:mt-auto sm:rounded-lg sm:px-2 sm:py-2 sm:text-xs">
+                Included
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 
   const checkUsage = async () => {
     setError(null);
@@ -278,11 +392,25 @@ export const ApiPage: React.FC = () => {
           <KeyRound className="h-5 w-5 text-cyan-400" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-xl font-bold tracking-tight text-white">Kodra API</h2>
+          <h2 className="text-xl font-bold tracking-tight text-white">Plans &amp; API</h2>
           <p className="mt-1 max-w-xl text-sm leading-6 text-slate-400">
-            Build with model <code className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[13px] text-cyan-300">kodra-1</code>{" "}
-            using your own secure API key, monthly quota, and rate limit.
+            Two separate subscriptions: <strong className="text-slate-200">Kodra</strong> for
+            using Kodra itself, and <strong className="text-slate-200">Kodra API</strong> for
+            developers building with model{" "}
+            <code className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[13px] text-cyan-300">kodra-1</code>.
+            Buying one does not include the other.
           </p>
+          {user && (
+            <p className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+              <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-300">
+                Kodra {planLabel(user.app_plan)}
+              </span>
+              <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 font-semibold text-slate-300">
+                API {planLabel(user.api_plan)}
+              </span>
+              <span className="px-1 py-0.5 text-slate-500">{user.email}</span>
+            </p>
+          )}
         </div>
       </header>
 
@@ -292,53 +420,35 @@ export const ApiPage: React.FC = () => {
         </p>
       )}
 
-      <section className={cardClass} aria-labelledby="kodra-api-plans">
+      <section className={cardClass} aria-labelledby="kodra-app-plans">
         <div>
-          <h3 id="kodra-api-plans" className="text-base font-bold tracking-tight text-white">Plans</h3>
+          <h3 id="kodra-app-plans" className="text-base font-bold tracking-tight text-white">
+            Kodra subscription
+          </h3>
           <p className="mt-1 text-sm leading-6 text-slate-400">
-            Choose a plan for your app. Paid subscriptions are issued to your billing email.
+            Monthly access to use Kodra itself — chat, Run mode, and GitHub Fix.
+            This does <strong className="text-slate-200">not</strong> include an API key.
           </p>
         </div>
+        {renderPlans("app", APP_PLANS, user?.app_plan || "free")}
+        {billing && billing.products?.app?.plans?.pro?.available === false && (
+          <p className="rounded-xl border border-slate-800 bg-slate-950/45 px-3.5 py-2.5 text-xs leading-5 text-slate-400">
+            Kodra subscriptions are not open yet.
+          </p>
+        )}
+      </section>
 
-        <div className="space-y-2">
-          <label className={labelClass} htmlFor="kodra-billing-email">Billing email</label>
-          <input id="kodra-billing-email" className={inputClass} placeholder="you@example.com" type="email"
-            value={billingEmail} onChange={(e) => setBillingEmail(e.target.value)}
-            autoCapitalize="off" autoComplete="email" />
+      <section className={cardClass} aria-labelledby="kodra-api-plans">
+        <div>
+          <h3 id="kodra-api-plans" className="text-base font-bold tracking-tight text-white">
+            Kodra API
+          </h3>
+          <p className="mt-1 text-sm leading-6 text-slate-400">
+            For developers: an API key with monthly quota and rate limit.
+            This does <strong className="text-slate-200">not</strong> unlock Run mode or GitHub Fix.
+          </p>
         </div>
-
-        <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-3 sm:gap-3">
-          {PLANS.map((p) => (
-            <div key={p.id}
-              className={`relative flex min-w-0 flex-col rounded-2xl border p-5 text-left sm:p-4 sm:text-center ${
-                p.id === "pro"
-                  ? "border-cyan-500/40 bg-cyan-500/[0.06] shadow-lg shadow-cyan-950/20"
-                  : "border-slate-800 bg-slate-950/45"
-              }`}>
-              {p.id === "pro" && (
-                <span className="absolute -top-2.5 right-4 whitespace-nowrap rounded-full bg-cyan-500 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-950 shadow-lg shadow-cyan-950/30 sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
-                  Popular
-                </span>
-              )}
-              <p className="text-base font-bold text-white sm:mt-1 sm:text-sm">{p.label}</p>
-              <p className="mt-1 text-2xl font-bold tracking-tight text-cyan-300 sm:text-lg">{p.price}</p>
-              <p className="mt-3 text-sm leading-6 text-slate-300 sm:mt-2 sm:text-[11px] sm:leading-4 sm:text-slate-400">{p.quota}</p>
-              <p className="text-sm leading-6 text-slate-400 sm:text-[11px] sm:leading-4 sm:mb-3 sm:text-slate-500">{p.rate} rate limit</p>
-              {p.id !== "free" ? (
-                <button onClick={() => subscribe(p.id)} disabled={subscribing !== null}
-                  className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-cyan-500 focus:outline-none focus:ring-4 focus:ring-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50 sm:mt-auto sm:rounded-lg sm:px-2 sm:py-2 sm:text-xs">
-                  {subscribing === p.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Subscribe
-                </button>
-              ) : (
-                <p className="mt-4 rounded-xl border border-slate-800 px-4 py-3 text-center text-sm font-semibold text-slate-400 sm:mt-auto sm:rounded-lg sm:px-2 sm:py-2 sm:text-xs">
-                  Included
-                </p>
-              )}
-            </div>
-          ))}
-        </div>
-
+        {renderPlans("api", API_PLANS, user?.api_plan || "free")}
         {billing && !billing.enabled && (
           <p className="rounded-xl border border-slate-800 bg-slate-950/45 px-3.5 py-2.5 text-xs leading-5 text-slate-400">
             Subscriptions are not open yet. You can still create a free API key below.
@@ -348,7 +458,7 @@ export const ApiPage: React.FC = () => {
         {purchasedKey && (
           <div className="rounded-2xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3.5">
             <p className="text-sm font-semibold text-emerald-300">
-              Subscription active — copy your API key now. It is shown once.
+              API subscription active — copy your API key now. It is shown once.
             </p>
             <p className="mt-2 break-all rounded-xl bg-slate-950/70 px-3 py-2.5 font-mono text-xs leading-5 text-emerald-200">{purchasedKey}</p>
             <button
@@ -398,11 +508,19 @@ export const ApiPage: React.FC = () => {
 
       <section className={cardClass} aria-labelledby="kodra-create-api-key">
         <div>
-          <h3 id="kodra-create-api-key" className="text-base font-bold tracking-tight text-white">Create an API key</h3>
+          <h3 id="kodra-create-api-key" className="text-base font-bold tracking-tight text-white">
+            {developerMode ? "Create an API key" : "Your API keys"}
+          </h3>
           <p className="mt-1 text-sm leading-6 text-slate-400">
-            Give the key a name you will recognize. New keys start on the Free plan.
+            {developerMode
+              ? "Give the key a name you will recognize. New keys start on the Free plan."
+              : user
+                ? "Keys linked to your account. A Kodra API subscription issues its key here."
+                : "Log in to see the API keys linked to your account."}
           </p>
         </div>
+        {developerMode && (
+          <>
 
         <div className="space-y-2">
           <label className={labelClass} htmlFor="kodra-key-name">Key name</label>
@@ -431,6 +549,21 @@ export const ApiPage: React.FC = () => {
               {copiedKey === newKey ? "Copied" : "Copy key"}
             </button>
           </div>
+        )}
+
+          </>
+        )}
+
+        {!developerMode && user && keys.length === 0 && (
+          <p className="rounded-xl border border-slate-800 bg-slate-950/45 px-3.5 py-2.5 text-xs leading-5 text-slate-400">
+            No API key yet. Subscribe to Kodra API above to get one — it is
+            separate from the Kodra subscription.
+          </p>
+        )}
+        {!user && !developerMode && (
+          <button onClick={onOpenAccount} className={primaryButtonClass}>
+            Log in / Create account
+          </button>
         )}
 
         {keys.length > 0 && (

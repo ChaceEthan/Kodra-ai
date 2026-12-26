@@ -1,10 +1,26 @@
 """
-Paddle billing / subscriptions for the Kodra public API (torch-free).
+Paddle billing / subscriptions for Kodra (torch-free).
+
+TWO separate products, never conflated:
+- purpose="app": the Kodra subscription — monthly access to use
+  Kodra itself (chat, Run mode, GitHub Fix). Prices from
+  PADDLE_PRICE_APP_PRO / PADDLE_PRICE_APP_TEAM. Grants app_plan on
+  the logged-in account; issues NO API key.
+- purpose="api": the Kodra API subscription for developers — an
+  API key + quota only. Prices from PADDLE_PRICE_PRO /
+  PADDLE_PRICE_TEAM. Does NOT unlock Run mode / GitHub Fix.
+
+Checkout requires a logged-in account; the account email is used
+(no billing-email field). Webhook custom_data carries
+{claim_id, purpose, plan, user_id, email}; the price id is
+authoritative for purpose, so old API checkouts (no purpose in
+custom_data) keep working as API purchases.
 
 Paddle is the merchant of record: it runs checkout, charges the card,
 and handles VAT/sales tax. Kodra never sees card details. Flow:
 
-1. Dashboard asks POST /api/billing/checkout-session {email, plan}.
+1. Dashboard asks POST /api/billing/checkout-session {purpose, plan}
+   with the user's session token.
    We create a short-lived *claim* record and return the Paddle price id
    + publishable client token + a random claim_id.
 2. Browser opens Paddle.js checkout with customData {claim_id, plan,
@@ -33,7 +49,10 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from server.accounts import APP_PLANS
 from server.public_api import PLANS, ApiKeyStore, PublicApiError
+
+PURPOSES = ("app", "api")
 
 PAID_PLANS = ("pro", "team")
 CLAIM_TTL_SECONDS = 2 * 60 * 60
@@ -53,9 +72,15 @@ def billing_config(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     environment = (env.get("PADDLE_ENVIRONMENT") or "sandbox").strip().lower()
     if environment not in ("sandbox", "production"):
         environment = "sandbox"
+    # API product prices (existing env names, unchanged).
     prices = {
         "pro": (env.get("PADDLE_PRICE_PRO") or "").strip(),
         "team": (env.get("PADDLE_PRICE_TEAM") or "").strip(),
+    }
+    # Kodra app subscription product prices (separate Paddle product).
+    app_prices = {
+        "pro": (env.get("PADDLE_PRICE_APP_PRO") or "").strip(),
+        "team": (env.get("PADDLE_PRICE_APP_TEAM") or "").strip(),
     }
     client_token = (env.get("PADDLE_CLIENT_TOKEN") or "").strip()
     webhook_secret = (env.get("PADDLE_WEBHOOK_SECRET") or "").strip()
@@ -64,28 +89,46 @@ def billing_config(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         "client_token": client_token,
         "webhook_secret": webhook_secret,
         "prices": prices,
+        "app_prices": app_prices,
         "enabled": bool(client_token and webhook_secret
-                        and any(prices.values())),
+                        and (any(prices.values())
+                             or any(app_prices.values()))),
     }
 
 
 def config_body(config: Dict[str, Any], storage: str = "file") -> Dict[str, Any]:
     """Public config: no secrets. The client token is publishable by
-    Paddle's design, but it is only handed out by checkout-session."""
+    Paddle's design, but it is only handed out by checkout-session.
+    ``plans`` is the legacy API-plans shape; ``products`` separates
+    the Kodra app subscription from the Kodra API subscription."""
+    def api_plan(plan):
+        return {
+            "price_usd_month": PLANS[plan]["price_usd_month"],
+            "monthly_quota": PLANS[plan]["monthly_quota"],
+            "rate_limit_per_minute": PLANS[plan]["rate_limit_per_minute"],
+            "available": bool(config["enabled"]
+                              and config["prices"].get(plan)),
+        }
+
+    def app_plan(plan):
+        return {
+            "price_usd_month": APP_PLANS[plan]["price_usd_month"],
+            "features": APP_PLANS[plan]["features"],
+            "available": bool(config["enabled"]
+                              and config.get("app_prices", {}).get(plan)),
+        }
+
     return {
         "enabled": config["enabled"],
         # "postgres" (persistent) or "file" (ephemeral JSON fallback).
         "storage": storage,
         "environment": config["environment"],
-        "plans": {
-            plan: {
-                "price_usd_month": PLANS[plan]["price_usd_month"],
-                "monthly_quota": PLANS[plan]["monthly_quota"],
-                "rate_limit_per_minute": PLANS[plan]["rate_limit_per_minute"],
-                "available": bool(config["enabled"]
-                                  and config["prices"].get(plan)),
-            }
-            for plan in PAID_PLANS
+        "plans": {plan: api_plan(plan) for plan in PAID_PLANS},
+        "products": {
+            "app": {"label": "Kodra subscription",
+                    "plans": {plan: app_plan(plan) for plan in PAID_PLANS}},
+            "api": {"label": "Kodra API",
+                    "plans": {plan: api_plan(plan) for plan in PAID_PLANS}},
         },
     }
 
@@ -125,7 +168,8 @@ class ClaimStore:
                 "Try again in a minute.") from None
 
     def create(self, email: str, plan: str,
-               now: Optional[float] = None) -> str:
+               now: Optional[float] = None, purpose: str = "api",
+               user_id: Optional[str] = None) -> str:
         now = time.time() if now is None else now
         claim_id = secrets.token_urlsafe(32)
         self._call(self.backend.claim_prune, now)
@@ -133,6 +177,8 @@ class ClaimStore:
             "claim_hash": _hash_claim(claim_id),
             "email": email,
             "plan": plan,
+            "purpose": purpose,
+            "user_id": user_id,
             "status": "pending",
             "api_key": None,
             "key_id": None,
@@ -179,12 +225,19 @@ class ClaimStore:
                     410, "claim_expired",
                     "This checkout link has expired. If you paid, "
                     "contact support and we will issue your key.")
+            if claim.get("status") == "paid" and \
+                    claim.get("purpose") == "app":
+                plan = claim.get("plan")
+                claim["status"] = "claimed"
+                return {"status": "ready", "purpose": "app",
+                        "plan": plan, "app_plan": plan}, True, None
             if claim.get("status") == "paid" and claim.get("api_key"):
                 api_key = claim["api_key"]
                 plan = claim.get("plan")
                 claim["api_key"] = None
                 claim["status"] = "claimed"
-                return {"status": "ready", "api_key": api_key,
+                return {"status": "ready", "purpose": "api",
+                        "api_key": api_key,
                         "plan": plan,
                         "warning": "Copy this key now - it is shown "
                                    "once and stored only as a hash."}, True, None
@@ -220,33 +273,58 @@ class CheckoutRateLimiter:
 
 def create_checkout_session(config: Dict[str, Any], claims: ClaimStore,
                             limiter: CheckoutRateLimiter, ip: str,
-                            payload: Any) -> Dict[str, Any]:
+                            payload: Any,
+                            user: Optional[Dict[str, Any]] = None,
+                            ) -> Dict[str, Any]:
+    """Start a Paddle checkout for a logged-in account.
+
+    purpose="app" buys Kodra app access; purpose="api" buys an API
+    key/quota. They are separate Paddle products with separate price
+    env vars. The account email is used — there is no billing-email
+    field anymore."""
     if not config["enabled"]:
         raise _disabled()
+    if not user:
+        raise PublicApiError(
+            401, "login_required",
+            "Log in to Kodra first, then subscribe.")
     if not isinstance(payload, dict):
         raise PublicApiError(400, "invalid_body",
                              "Request body must be a JSON object.")
-    email = str(payload.get("email") or "").strip().lower()
+    purpose = str(payload.get("purpose") or "api").strip().lower()
+    if purpose not in PURPOSES:
+        raise PublicApiError(
+            422, "invalid_purpose",
+            "Purpose must be 'app' (Kodra subscription) or "
+            "'api' (Kodra API).")
     plan = str(payload.get("plan") or "").strip().lower()
-    if not _EMAIL_RE.match(email) or len(email) > 254:
-        raise PublicApiError(422, "invalid_email",
-                             "A valid email address is required.")
     if plan not in PAID_PLANS:
         raise PublicApiError(
             422, "invalid_plan",
             f"Plan must be one of: {', '.join(PAID_PLANS)}.")
-    price_id = config["prices"].get(plan) or ""
+    price_map = config["app_prices"] if purpose == "app" else config["prices"]
+    price_id = price_map.get(plan) or ""
     if not price_id:
-        raise _disabled()
+        raise PublicApiError(
+            503, "billing_not_configured",
+            "That subscription is not set up yet. "
+            "Please try again later.")
+    email = str(user.get("email") or "").strip().lower()
     limiter.check(ip or "unknown")
-    claim_id = claims.create(email, plan)
+    claim_id = claims.create(email, plan, purpose=purpose,
+                             user_id=user.get("id"))
     return {
         "claim_id": claim_id,
         "price_id": price_id,
         "client_token": config["client_token"],
         "environment": config["environment"],
+        "purpose": purpose,
         "plan": plan,
         "email": email,
+        "user_id": user.get("id"),
+        "custom_data": {"claim_id": claim_id, "purpose": purpose,
+                        "plan": plan, "user_id": user.get("id"),
+                        "email": email},
     }
 
 
@@ -279,13 +357,23 @@ def verify_paddle_signature(secret: str, header: Optional[str],
     return hmac.compare_digest(expected, signature.lower())
 
 
+def _purpose_plan_for_price(config: Dict[str, Any],
+                            price_id: Optional[str]):
+    """(purpose, plan) for a price id, or (None, None). The price id
+    is authoritative: an app price can never issue an API key and an
+    API price can never grant app access, whatever custom_data says."""
+    for purpose, price_map in (("app", config.get("app_prices", {})),
+                               ("api", config["prices"])):
+        for plan, configured in price_map.items():
+            if configured and price_id and hmac.compare_digest(
+                    configured, str(price_id)):
+                return purpose, plan
+    return None, None
+
+
 def _plan_for_price(config: Dict[str, Any],
                     price_id: Optional[str]) -> Optional[str]:
-    for plan, configured in config["prices"].items():
-        if configured and price_id and hmac.compare_digest(
-                configured, str(price_id)):
-            return plan
-    return None
+    return _purpose_plan_for_price(config, price_id)[1]
 
 
 def _event_fields(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -315,19 +403,44 @@ def _event_fields(event: Dict[str, Any]) -> Dict[str, Any]:
         "claim_id": custom.get("claim_id"),
         "email": (str(custom.get("email") or "").strip().lower() or None),
         "plan_hint": (str(custom.get("plan") or "").strip().lower() or None),
+        "purpose_hint": (str(custom.get("purpose") or "").strip().lower()
+                         or None),
+        "user_id": custom.get("user_id"),
         "current_period_end": period.get("ends_at") if isinstance(
             period, dict) else None,
     }
 
 
+def _resolve_user(accounts, fields, claim):
+    """Account for a webhook: by app subscription id, then the
+    user_id in custom_data/claim, then the checkout email."""
+    if accounts is None:
+        return None
+    user = accounts.find_by_app_subscription(fields["subscription_id"])
+    if user:
+        return user
+    user_id = fields.get("user_id") or (claim or {}).get("user_id")
+    if user_id:
+        user = accounts.get_by_id(user_id)
+        if user:
+            return user
+    email = fields.get("email") or (claim or {}).get("email")
+    return accounts.get_by_email(email) if email else None
+
+
 def handle_webhook(config: Dict[str, Any], keys: ApiKeyStore,
                    claims: ClaimStore, raw_body: bytes,
                    signature_header: Optional[str],
-                   now: Optional[float] = None) -> Dict[str, Any]:
+                   now: Optional[float] = None,
+                   accounts: Any = None) -> Dict[str, Any]:
     """Verify + apply one Paddle webhook. Raises PublicApiError(401) on a
     bad/stale signature. Unknown prices/events are acknowledged (200) so
-    Paddle does not retry forever, but change nothing. Idempotent: a
-    subscription that already has a key never gets a second one."""
+    Paddle does not retry forever, but change nothing. Idempotent.
+
+    purpose="app" (Kodra subscription price): grants/updates app_plan
+    on the account, issues NO API key. purpose="api" (Kodra API
+    price): issues/updates the API key + api_plan, grants NO app
+    access. The price id decides the purpose."""
     if not config["webhook_secret"]:
         raise _disabled()
     if not verify_paddle_signature(config["webhook_secret"],
@@ -350,7 +463,7 @@ def handle_webhook(config: Dict[str, Any], keys: ApiKeyStore,
     if not handled or not fields["subscription_id"]:
         return {"received": True, "ignored": event_type or "unknown"}
 
-    plan = _plan_for_price(config, fields["price_id"])
+    purpose, plan = _purpose_plan_for_price(config, fields["price_id"])
     if plan is None:
         # Not one of our configured prices (or prices not set yet):
         # acknowledge so Paddle stops retrying, change nothing.
@@ -359,58 +472,111 @@ def handle_webhook(config: Dict[str, Any], keys: ApiKeyStore,
     status = fields["status"]
     if event_type == "transaction.completed":
         status = status or "active"
+    claim = claims.find(fields["claim_id"]) if fields["claim_id"] else None
+    user = _resolve_user(accounts, fields, claim)
+    downgrade = status in _DOWNGRADE_STATUSES or event_type in (
+        "subscription.canceled", "subscription.paused")
+    grace = status in _GRACE_STATUSES or event_type == "subscription.past_due"
+    activate = status in _ACTIVE_STATUSES or event_type in (
+        "subscription.created", "subscription.activated",
+        "transaction.completed")
+
+    # ---- Kodra app subscription: account access, no API key ----
+    if purpose == "app":
+        if user is None:
+            return {"received": True, "ignored": "app_user_not_found"}
+        if downgrade:
+            # Immediate downgrade in v1 (documented in BILLING.md).
+            accounts.update_user(
+                user["id"], app_plan="free",
+                app_subscription_status=status or "canceled",
+                app_current_period_end=fields["current_period_end"],
+                app_paddle_subscription_id=fields["subscription_id"])
+            return {"received": True, "action": "app_downgraded"}
+        if grace:
+            accounts.update_user(
+                user["id"], app_subscription_status="past_due",
+                app_current_period_end=fields["current_period_end"],
+                app_paddle_subscription_id=fields["subscription_id"])
+            return {"received": True, "action": "app_past_due_grace"}
+        if activate:
+            accounts.update_user(
+                user["id"], app_plan=plan,
+                app_subscription_status="active",
+                app_current_period_end=fields["current_period_end"],
+                app_paddle_customer_id=fields["customer_id"],
+                app_paddle_subscription_id=fields["subscription_id"])
+            if claim and claim.get("status") != "claimed":
+                claims.update(claim["claim_hash"], status="paid",
+                              plan=plan, purpose="app",
+                              user_id=user["id"])
+            return {"received": True, "action": "app_activated"}
+        accounts.update_user(
+            user["id"],
+            app_subscription_status=status or user.get(
+                "app_subscription_status"),
+            app_current_period_end=fields["current_period_end"],
+            app_paddle_subscription_id=fields["subscription_id"])
+        return {"received": True, "action": "app_recorded"}
+
+    # ---- Kodra API subscription: API key/quota, no app access ----
     existing = keys.find_by_subscription(fields["subscription_id"])
 
-    if status in _DOWNGRADE_STATUSES or \
-            event_type in ("subscription.canceled", "subscription.paused"):
-        # Cancellation takes effect immediately in v1 (key drops to the
-        # free quota but keeps working). Honoring "until period end"
-        # needs a scheduler; documented in BILLING.md.
+    if downgrade:
         if existing:
             keys.update_key(
                 existing["id"], plan="free",
                 subscription_status=status or "canceled",
                 current_period_end=fields["current_period_end"])
+        if user is not None:
+            accounts.link_existing_keys(user)
         return {"received": True, "action": "downgraded"}
 
-    if status in _GRACE_STATUSES or event_type == "subscription.past_due":
+    if grace:
         if existing:
             keys.update_key(existing["id"], subscription_status="past_due",
                             current_period_end=fields["current_period_end"])
+        if user is not None:
+            accounts.update_user(user["id"],
+                                 api_subscription_status="past_due")
         return {"received": True, "action": "past_due_grace"}
 
-    if status in _ACTIVE_STATUSES or event_type in (
-            "subscription.created", "subscription.activated",
-            "transaction.completed"):
+    if activate:
         if existing:
             keys.update_key(
                 existing["id"], plan=plan, subscription_status="active",
                 paddle_customer_id=fields["customer_id"],
-                current_period_end=fields["current_period_end"])
+                current_period_end=fields["current_period_end"],
+                user_id=(user or {}).get("id"))
+            if user is not None:
+                accounts.link_existing_keys(user)
             return {"received": True, "action": "updated"}
-        # First activation: create the customer's key exactly once.
-        claim = claims.find(fields["claim_id"]) if fields["claim_id"] else None
         if claim and claim.get("key_id"):
             return {"received": True, "action": "already_issued"}
-        email = fields["email"] or (claim or {}).get("email") or ""
+        email = fields["email"] or (claim or {}).get("email") or \
+            (user or {}).get("email") or ""
         record, plaintext = keys.create_key(
             name=f"{email or 'Paddle customer'} ({plan})",
             owner=email, plan=plan, owner_email=email,
+            user_id=(user or {}).get("id"),
             paddle_customer_id=fields["customer_id"],
             paddle_subscription_id=fields["subscription_id"],
             subscription_status="active",
             current_period_end=fields["current_period_end"])
+        if user is not None:
+            accounts.link_existing_keys(user)
         if claim:
             claims.update(claim["claim_hash"], status="paid",
                           api_key=plaintext, key_id=record["id"],
-                          plan=plan)
+                          plan=plan, purpose="api",
+                          user_id=(user or {}).get("id"))
             return {"received": True, "action": "key_created"}
-        # Paid without a claim (e.g. checkout from a Paddle payment link):
-        # key exists but nobody can claim the plaintext; admin can see it
-        # in the key list and reissue. Logged by caller via action name.
+        # Paid without a claim (e.g. checkout from a Paddle payment
+        # link): key exists but nobody can claim the plaintext; it is
+        # linked to the account by email if one exists, else an admin
+        # can see it in the key list and reissue.
         return {"received": True, "action": "key_created_no_claim"}
 
-    # subscription.updated with some other status: record it, keep plan.
     if existing:
         keys.update_key(existing["id"],
                         subscription_status=status or existing.get(

@@ -400,6 +400,7 @@ def agent_status():
 
 @app.post("/api/agent/run")
 def agent_run(
+    request: Request,
     req: AgentRunReq,
     authorization: Optional[str] = Header(default=None),
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
@@ -424,10 +425,11 @@ def agent_run(
         run_agent_task,
     )
 
-    if requires_api_key(req.mode) and not is_authorized(
-        authorization, x_api_key, RUNTIME.api_key
-    ):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    if requires_api_key(req.mode):
+        denied = _require_paid_app_or_admin(request, authorization,
+                                            x_api_key)
+        if denied is not None:
+            return denied
 
     # Trivial greetings answer instantly without spending provider quota.
     if req.mode == "ask":
@@ -466,8 +468,13 @@ def agent_run(
 
 
 
-@app.get("/api/github/repos", dependencies=[Depends(require_api_key)])
-def github_repos():
+@app.get("/api/github/repos")
+def github_repos(request: Request,
+                 authorization: Optional[str] = Header(default=None),
+                 x_api_key: Optional[str] = Header(default=None)):
+    denied = _require_paid_app_or_admin(request, authorization, x_api_key)
+    if denied is not None:
+        return denied
     """Repos the server GITHUB_TOKEN can access (dashboard dropdown).
 
     Requires KODRA_API_KEY like GitHub Fix itself; the GitHub token
@@ -485,8 +492,13 @@ def github_repos():
         raise HTTPException(status_code=502, detail=log_and_friendly(str(e)))
 
 
-@app.get("/api/github/issues", dependencies=[Depends(require_api_key)])
-def github_issues(repo: str):
+@app.get("/api/github/issues")
+def github_issues(repo: str, request: Request,
+                  authorization: Optional[str] = Header(default=None),
+                  x_api_key: Optional[str] = Header(default=None)):
+    denied = _require_paid_app_or_admin(request, authorization, x_api_key)
+    if denied is not None:
+        return denied
     """Open issues of ?repo=owner/name (dashboard dropdown, PRs
     excluded). Requires KODRA_API_KEY; 503 if GITHUB_TOKEN unset,
     422 for a malformed repo, 502 (redacted) on GitHub API failure."""
@@ -505,8 +517,13 @@ def github_issues(repo: str):
         raise HTTPException(status_code=502, detail=log_and_friendly(str(e)))
 
 
-@app.post("/api/github/fix", dependencies=[Depends(require_api_key)])
-def github_fix_start(req: GitHubFixReq):
+@app.post("/api/github/fix")
+def github_fix_start(req: GitHubFixReq, request: Request,
+                     authorization: Optional[str] = Header(default=None),
+                     x_api_key: Optional[str] = Header(default=None)):
+    denied = _require_paid_app_or_admin(request, authorization, x_api_key)
+    if denied is not None:
+        return denied
     """Dashboard GitHub Fix: start a background issue/task -> PR job.
 
     Requires KODRA_API_KEY like Agent Run mode (checked here and at the
@@ -534,8 +551,13 @@ def github_fix_start(req: GitHubFixReq):
     return JSONResponse(status_code=202, content=job)
 
 
-@app.get("/api/github/fix/{job_id}", dependencies=[Depends(require_api_key)])
-def github_fix_status(job_id: str):
+@app.get("/api/github/fix/{job_id}")
+def github_fix_status(job_id: str, request: Request,
+                      authorization: Optional[str] = Header(default=None),
+                      x_api_key: Optional[str] = Header(default=None)):
+    denied = _require_paid_app_or_admin(request, authorization, x_api_key)
+    if denied is not None:
+        return denied
     """Poll a GitHub Fix job: queued/running/done/error, PR URL when
     done, changed files, redacted log/error."""
     from server.github_fix_api import get_job
@@ -568,7 +590,9 @@ def _get_storage():
             keys_path=os.environ.get("KODRA_API_KEYS_FILE") or os.path.join(
                 SYS_DIR, "api_keys.json"),
             claims_path=os.environ.get("KODRA_BILLING_FILE") or os.path.join(
-                SYS_DIR, "billing_claims.json"))
+                SYS_DIR, "billing_claims.json"),
+            users_path=os.environ.get("KODRA_USERS_FILE") or os.path.join(
+                SYS_DIR, "users.json"))
     return _storage
 
 
@@ -579,6 +603,55 @@ def _get_api_key_store():
 
         _api_key_store = ApiKeyStore(backend=_get_storage())
     return _api_key_store
+
+
+_account_store = None
+
+
+def _get_accounts():
+    global _account_store
+    if _account_store is None:
+        from server.accounts import AccountStore
+
+        _account_store = AccountStore(backend=_get_storage(),
+                                      keys=_get_api_key_store())
+    return _account_store
+
+
+def _session_token(request: Request) -> Optional[str]:
+    token = request.headers.get("x-session-token")
+    if token:
+        return token
+    authorization = request.headers.get("authorization") or ""
+    if authorization.lower().startswith("bearer kodra_sess_"):
+        return authorization.split(None, 1)[1]
+    return None
+
+
+def _session_user(request: Request):
+    try:
+        return _get_accounts().authenticate(_session_token(request))
+    except Exception:
+        return None
+
+
+def _require_paid_app_or_admin(request: Request, authorization, x_api_key):
+    """Run/GitHub Fix gate: Isaac's admin KODRA_API_KEY always works;
+    otherwise a logged-in account with a paid Kodra app subscription
+    (app_plan pro/team). An API-plan purchase does not pass."""
+    if RUNTIME.api_key and is_authorized(authorization, x_api_key,
+                                         RUNTIME.api_key):
+        return None
+    if not RUNTIME.api_key:
+        return None  # local dev, auth disabled (existing behavior)
+    from server.accounts import require_paid_app
+    from server.public_api import PublicApiError
+
+    try:
+        require_paid_app(_session_user(request))
+    except PublicApiError as e:
+        return _public_error(e)
+    return None
 
 
 def _public_error(e) -> JSONResponse:
@@ -784,6 +857,67 @@ def v1_admin_revoke_key(
         return _public_error(e)
 
 
+
+# --- User accounts (see server/accounts.py) ---
+# app_plan = Kodra subscription (use Kodra); api_plan = Kodra API
+# key/quota. Separate Paddle products, separate entitlements.
+@app.post("/api/auth/signup")
+def auth_signup(request: Request, payload: Dict[str, Any] = Body(default={})):
+    from server.public_api import PublicApiError
+
+    try:
+        return _get_accounts().signup(payload.get("email"),
+                                      payload.get("password"),
+                                      ip=_client_ip(request))
+    except PublicApiError as e:
+        return _public_error(e)
+
+
+@app.post("/api/auth/login")
+def auth_login(request: Request, payload: Dict[str, Any] = Body(default={})):
+    from server.public_api import PublicApiError
+
+    try:
+        return _get_accounts().login(payload.get("email"),
+                                     payload.get("password"),
+                                     ip=_client_ip(request))
+    except PublicApiError as e:
+        return _public_error(e)
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    _get_accounts().logout(_session_token(request))
+    return {"success": True}
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    from server.public_api import PublicApiError
+
+    user = _session_user(request)
+    if user is None:
+        return _public_error(PublicApiError(
+            401, "login_required", "Log in to Kodra first."))
+    accounts = _get_accounts()
+    user = accounts.link_existing_keys(user)
+    return {"user": accounts.public_user(user, include_keys=True)}
+
+
+@app.delete("/api/auth/keys/{key_id}")
+def auth_revoke_own_key(key_id: str, request: Request):
+    from server.public_api import PublicApiError
+
+    user = _session_user(request)
+    if user is None:
+        return _public_error(PublicApiError(
+            401, "login_required", "Log in to Kodra first."))
+    try:
+        return _get_api_key_store().revoke_own_key(
+            key_id, user["id"], user["email"])
+    except PublicApiError as e:
+        return _public_error(e)
+
 # --- Paddle billing (see BILLING.md) ---
 # Checkout/claim are public by design: the claim_id is a random secret
 # and the webhook is authenticated by Paddle's HMAC signature over the
@@ -827,7 +961,8 @@ def billing_checkout_session(request: Request,
     config, claims, limiter = _get_billing()
     try:
         return create_checkout_session(config, claims, limiter,
-                                       _client_ip(request), payload)
+                                       _client_ip(request), payload,
+                                       user=_session_user(request))
     except PublicApiError as e:
         return _public_error(e)
 
@@ -853,7 +988,8 @@ async def billing_paddle_webhook(request: Request):
     try:
         result = handle_webhook(
             config, _get_api_key_store(), claims, raw_body,
-            request.headers.get("paddle-signature"))
+            request.headers.get("paddle-signature"),
+            accounts=_get_accounts())
     except PublicApiError as e:
         return _public_error(e)
     logger.info("paddle webhook: %s", result)

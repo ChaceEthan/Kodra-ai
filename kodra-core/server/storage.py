@@ -1,5 +1,5 @@
 """
-Storage backends for API keys + billing claims (torch-free).
+Storage backends for API keys, billing claims, users + sessions (torch-free).
 
 Two backends, identical record-level interface:
 
@@ -114,11 +114,18 @@ class JsonStorage:
     kind = "file"
 
     def __init__(self, keys_path: Optional[str] = None,
-                 claims_path: Optional[str] = None):
+                 claims_path: Optional[str] = None,
+                 users_path: Optional[str] = None,
+                 sessions_path: Optional[str] = None):
         self.keys_path = keys_path
         self.claims_path = claims_path
+        self.users_path = users_path
+        self.sessions_path = sessions_path or (
+            users_path + ".sessions.json" if users_path else None)
         self._keys_lock = threading.Lock()
         self._claims_lock = threading.Lock()
+        self._users_lock = threading.Lock()
+        self._sessions_lock = threading.Lock()
 
     # -- keys ----------------------------------------------------------
     def key_all(self) -> List[Dict[str, Any]]:
@@ -189,6 +196,71 @@ class JsonStorage:
             return result, error
 
 
+    # -- users + sessions ----------------------------------------------
+    def user_insert(self, record: Dict[str, Any]) -> bool:
+        with self._users_lock:
+            records = _load_json_records(self.users_path, "users")
+            if any(r.get("email") == record.get("email")
+                   or r.get("id") == record.get("id") for r in records):
+                return False
+            records.append(record)
+            _save_json_records(self.users_path, "users", records)
+            return True
+
+    def _user_get(self, field: str, value: Any) -> Optional[Dict[str, Any]]:
+        with self._users_lock:
+            for record in _load_json_records(self.users_path, "users"):
+                if value and record.get(field) == value:
+                    return dict(record)
+        return None
+
+    def user_get_by_email(self, email: str):
+        return self._user_get("email", email)
+
+    def user_get_by_id(self, user_id: str):
+        return self._user_get("id", user_id)
+
+    def user_get_by_app_subscription(self, subscription_id: str):
+        return self._user_get("app_paddle_subscription_id", subscription_id)
+
+    def mutate_user(self, user_id: str, transition: Transition,
+                    ) -> Tuple[Any, Optional[BaseException]]:
+        with self._users_lock:
+            records = _load_json_records(self.users_path, "users")
+            record = next((r for r in records if r.get("id") == user_id), None)
+            result, changed, error = transition(record)
+            if changed and record is not None:
+                _save_json_records(self.users_path, "users", records)
+            return result, error
+
+    def session_insert(self, record: Dict[str, Any]) -> None:
+        with self._sessions_lock:
+            records = _load_json_records(self.sessions_path, "sessions")
+            records.append(record)
+            _save_json_records(self.sessions_path, "sessions", records)
+
+    def session_get_by_hash(self, token_hash: str):
+        with self._sessions_lock:
+            for record in _load_json_records(self.sessions_path, "sessions"):
+                if record.get("token_hash") == token_hash:
+                    return dict(record)
+        return None
+
+    def session_delete(self, token_hash: str) -> None:
+        with self._sessions_lock:
+            records = _load_json_records(self.sessions_path, "sessions")
+            kept = [r for r in records if r.get("token_hash") != token_hash]
+            if len(kept) != len(records):
+                _save_json_records(self.sessions_path, "sessions", kept)
+
+    def session_prune(self, now: float) -> None:
+        with self._sessions_lock:
+            records = _load_json_records(self.sessions_path, "sessions")
+            kept = [r for r in records
+                    if float(r.get("expires_at") or 0) > now]
+            if len(kept) != len(records):
+                _save_json_records(self.sessions_path, "sessions", kept)
+
 _SCHEMA = [
     """
     CREATE TABLE IF NOT EXISTS kodra_api_keys (
@@ -205,6 +277,27 @@ _SCHEMA = [
     """,
     "CREATE INDEX IF NOT EXISTS kodra_api_keys_owner_email_idx "
     "ON kodra_api_keys (owner_email)",
+    """
+    CREATE TABLE IF NOT EXISTS kodra_users (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        app_paddle_subscription_id TEXT UNIQUE,
+        record JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS kodra_sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at TIMESTAMPTZ,
+        record JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS kodra_sessions_user_idx "
+    "ON kodra_sessions (user_id)",
     """
     CREATE TABLE IF NOT EXISTS kodra_billing_claims (
         claim_hash TEXT PRIMARY KEY,
@@ -239,6 +332,19 @@ def _claim_columns(record: Dict[str, Any]) -> Tuple[Any, ...]:
     )
 
 
+def _user_columns(record: Dict[str, Any]) -> Tuple[Any, ...]:
+    return (record.get("id"), record.get("email") or "",
+            record.get("app_paddle_subscription_id") or None,
+            json.dumps(record))
+
+
+def _session_columns(record: Dict[str, Any]) -> Tuple[Any, ...]:
+    expires = record.get("expires_at")
+    return (record.get("token_hash"), record.get("user_id") or "",
+            float(expires) if expires is not None else None,
+            json.dumps(record))
+
+
 def _as_record(value: Any) -> Optional[Dict[str, Any]]:
     if value is None:
         return None
@@ -263,11 +369,16 @@ class PostgresStorage:
     def __init__(self, database_url: str,
                  connect_factory: Optional[Callable[[str], Any]] = None,
                  json_keys_path: Optional[str] = None,
-                 json_claims_path: Optional[str] = None):
+                 json_claims_path: Optional[str] = None,
+                 json_users_path: Optional[str] = None,
+                 json_sessions_path: Optional[str] = None):
         self._url = normalize_database_url(database_url)
         self._connect_factory = connect_factory
         self._json_keys_path = json_keys_path
         self._json_claims_path = json_claims_path
+        self._json_users_path = json_users_path
+        self._json_sessions_path = json_sessions_path or (
+            json_users_path + ".sessions.json" if json_users_path else None)
         self._init_lock = threading.Lock()
         self._initialized = False
 
@@ -338,6 +449,8 @@ class PostgresStorage:
                         cursor.execute(statement)
                     imported_keys = self._import_keys(cursor)
                     imported_claims = self._import_claims(cursor)
+                    imported_keys += self._import_users(cursor)
+                    imported_claims += self._import_sessions(cursor)
                 finally:
                     cursor.close()
                 conn.commit()
@@ -395,6 +508,39 @@ class PostgresStorage:
                 "expires_at, record) VALUES (%s, %s, to_timestamp(%s), "
                 "%s::jsonb) ON CONFLICT DO NOTHING",
                 _claim_columns(record))
+            count += cursor.rowcount or 0
+        return count
+
+
+    def _import_users(self, cursor) -> int:
+        cursor.execute("SELECT COUNT(*) FROM kodra_users")
+        if (cursor.fetchone() or [0])[0]:
+            return 0
+        count = 0
+        for record in _load_json_records(self._json_users_path, "users"):
+            if not record.get("id") or not record.get("email"):
+                continue
+            cursor.execute(
+                "INSERT INTO kodra_users (id, email, "
+                "app_paddle_subscription_id, record) "
+                "VALUES (%s, %s, %s, %s::jsonb) ON CONFLICT DO NOTHING",
+                _user_columns(record))
+            count += cursor.rowcount or 0
+        return count
+
+    def _import_sessions(self, cursor) -> int:
+        cursor.execute("SELECT COUNT(*) FROM kodra_sessions")
+        if (cursor.fetchone() or [0])[0]:
+            return 0
+        count = 0
+        for record in _load_json_records(self._json_sessions_path, "sessions"):
+            if not record.get("token_hash"):
+                continue
+            cursor.execute(
+                "INSERT INTO kodra_sessions (token_hash, user_id, "
+                "expires_at, record) VALUES (%s, %s, to_timestamp(%s), "
+                "%s::jsonb) ON CONFLICT DO NOTHING",
+                _session_columns(record))
             count += cursor.rowcount or 0
         return count
 
@@ -498,8 +644,90 @@ class PostgresStorage:
         return self._run(work)
 
 
+    # -- users + sessions ----------------------------------------------
+    def user_insert(self, record: Dict[str, Any]) -> bool:
+        def work(cursor):
+            cursor.execute(
+                "INSERT INTO kodra_users (id, email, "
+                "app_paddle_subscription_id, record) "
+                "VALUES (%s, %s, %s, %s::jsonb) ON CONFLICT DO NOTHING",
+                _user_columns(record))
+            return bool(cursor.rowcount)
+        return self._run(work)
+
+    def _user_get(self, column: str, value: str):
+        def work(cursor):
+            cursor.execute(
+                f"SELECT record FROM kodra_users WHERE {column} = %s",
+                (value,))
+            row = cursor.fetchone()
+            return _as_record(row[0]) if row else None
+        return self._run(work) if value else None
+
+    def user_get_by_email(self, email: str):
+        return self._user_get("email", email)
+
+    def user_get_by_id(self, user_id: str):
+        return self._user_get("id", user_id)
+
+    def user_get_by_app_subscription(self, subscription_id: str):
+        return self._user_get("app_paddle_subscription_id", subscription_id)
+
+    def mutate_user(self, user_id: str, transition: Transition,
+                    ) -> Tuple[Any, Optional[BaseException]]:
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_users WHERE id = %s FOR UPDATE",
+                (user_id,))
+            row = cursor.fetchone()
+            record = _as_record(row[0]) if row else None
+            result, changed, error = transition(record)
+            if changed and record is not None:
+                cols = _user_columns(record)
+                cursor.execute(
+                    "UPDATE kodra_users SET email = %s, "
+                    "app_paddle_subscription_id = %s, record = %s::jsonb, "
+                    "updated_at = now() WHERE id = %s",
+                    cols[1:] + (user_id,))
+            return result, error
+        return self._run(work)
+
+    def session_insert(self, record: Dict[str, Any]) -> None:
+        def work(cursor):
+            cursor.execute(
+                "INSERT INTO kodra_sessions (token_hash, user_id, "
+                "expires_at, record) VALUES (%s, %s, to_timestamp(%s), "
+                "%s::jsonb)", _session_columns(record))
+        self._run(work)
+
+    def session_get_by_hash(self, token_hash: str):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_sessions WHERE token_hash = %s",
+                (token_hash,))
+            row = cursor.fetchone()
+            return _as_record(row[0]) if row else None
+        return self._run(work)
+
+    def session_delete(self, token_hash: str) -> None:
+        def work(cursor):
+            cursor.execute(
+                "DELETE FROM kodra_sessions WHERE token_hash = %s",
+                (token_hash,))
+        self._run(work)
+
+    def session_prune(self, now: float) -> None:
+        def work(cursor):
+            cursor.execute(
+                "DELETE FROM kodra_sessions "
+                "WHERE expires_at <= to_timestamp(%s)", (now,))
+        self._run(work)
+
+
 def make_storage(keys_path: Optional[str] = None,
                  claims_path: Optional[str] = None,
+                 users_path: Optional[str] = None,
+                 sessions_path: Optional[str] = None,
                  env: Optional[Dict[str, str]] = None,
                  connect_factory: Optional[Callable[[str], Any]] = None):
     """Postgres when DATABASE_URL is set, else JSON files. The JSON
@@ -510,5 +738,8 @@ def make_storage(keys_path: Optional[str] = None,
         return PostgresStorage(database_url,
                                connect_factory=connect_factory,
                                json_keys_path=keys_path,
-                               json_claims_path=claims_path)
-    return JsonStorage(keys_path=keys_path, claims_path=claims_path)
+                               json_claims_path=claims_path,
+                               json_users_path=users_path,
+                               json_sessions_path=sessions_path)
+    return JsonStorage(keys_path=keys_path, claims_path=claims_path,
+                       users_path=users_path, sessions_path=sessions_path)

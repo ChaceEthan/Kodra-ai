@@ -7,6 +7,8 @@
  * and the request is retried once. With no key configured on the server,
  * behavior is identical to a plain fetch.
  */
+import { sessionHeaders } from "./account";
+
 const API_KEY_STORAGE_KEY = "kodra_api_key";
 
 export function storedApiKey(): string | null {
@@ -50,6 +52,11 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   const withKey = (key: string | null): RequestInit => {
     const headers = new Headers(init.headers);
     if (key) headers.set("X-API-Key", key);
+    // Logged-in account session (paid app plan unlocks Run/GitHub Fix
+    // without the admin key).
+    for (const [name, value] of Object.entries(sessionHeaders())) {
+      headers.set(name, value);
+    }
     return { ...init, headers };
   };
 

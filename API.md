@@ -169,9 +169,13 @@ the plan defaults).
 | Pro | $19/mo | 5,000 requests | 30/min |
 | Team | $49/mo | 25,000 requests | 120/min |
 
-Subscribe via Paddle checkout on the dashboard API page (email in, key
-shown once after payment; see [BILLING.md](BILLING.md)). The admin can
-still create keys manually and assign plans by hand.
+Subscribe via Paddle checkout on the dashboard Plans & API page
+(log in first; key shown once after payment; see
+[BILLING.md](BILLING.md)). This is the **Kodra API** subscription
+only — it does not unlock Run mode/GitHub Fix in the app. The
+**Kodra subscription** (app access, no API key) is a separate
+Paddle product; see BILLING.md. The admin can still create keys
+manually and assign plans by hand.
 
 ## Errors
 
@@ -215,8 +219,9 @@ Before charging anyone:
 
 1. Set `DATABASE_URL` (Supabase/Neon) and run the persistence test in
    DATABASE.md.
-2. Billing is wired (Paddle checkout + webhooks, BILLING.md); add
-   self-serve signup/accounts so customers can recover lost keys.
+2. Billing + accounts are wired (Paddle checkout + webhooks,
+   signup/login; BILLING.md). Still add email verification and
+   password reset before public launch.
 3. Run on a paid instance (the free plan sleeps and allows one agent run
    at a time), and consider per-key concurrency + real tokenizer-based
    usage before token-based pricing.

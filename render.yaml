@@ -67,3 +67,8 @@ services:
         sync: false
       - key: PADDLE_PRICE_TEAM
         sync: false
+      # Kodra subscription product (app access, separate from API):
+      - key: PADDLE_PRICE_APP_PRO
+        sync: false
+      - key: PADDLE_PRICE_APP_TEAM
+        sync: false

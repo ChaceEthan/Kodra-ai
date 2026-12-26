@@ -1,12 +1,14 @@
-# Kodra database (Postgres) — persistent API keys & billing
+# Kodra database (Postgres) — persistent accounts, API keys & billing
 
-Customer API keys, usage counters, and pending Paddle billing claims
-live in **Postgres when `DATABASE_URL` is set**. Without it, Kodra
+User accounts, login sessions, customer API keys, usage counters,
+and pending Paddle billing claims live in **Postgres when
+`DATABASE_URL` is set**. Without it, Kodra
 falls back to JSON files — fine for local dev, but on Render's free
 plan that disk is ephemeral and a restart **wipes customer keys**.
 Set `DATABASE_URL` before charging anyone.
 
-Tables (`kodra_api_keys`, `kodra_billing_claims`) are created
+Tables (`kodra_users`, `kodra_sessions`, `kodra_api_keys`,
+`kodra_billing_claims`) are created
 automatically on first use. If the tables are empty and legacy JSON
 files exist, their records are imported once (idempotent; restarts
 never duplicate). Records are stored whole as JSONB plus indexed
