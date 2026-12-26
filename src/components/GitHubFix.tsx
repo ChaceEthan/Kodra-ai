@@ -130,7 +130,7 @@ export const RepoAttachBar: React.FC<RepoAttachBarProps> = ({
     <div className="mb-2 rounded-[24px] border border-cyan-500/30 bg-[#2a2a2a] p-3 shadow-lg">
       <div className="flex items-center gap-2">
         <GitPullRequest className="h-4 w-4 shrink-0 text-cyan-400" />
-        <span className="text-sm font-medium text-white">Fix a GitHub repo</span>
+        <span className="min-w-0 truncate text-sm font-medium text-white">{repo.trim() ? `Fix target: ${repo.trim()}` : "Fix a GitHub repo — pick one"}</span>
         <button
           type="button"
           onClick={onRemove}
