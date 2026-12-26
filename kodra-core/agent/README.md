@@ -13,7 +13,7 @@ In `gemini` and `hybrid` modes the external chain is
 moves to the next brain). Free keys: console.groq.com
 (`GROQ_API_KEY`/`GROQ_MODEL`, default `llama-3.3-70b-versatile`),
 openrouter.ai (`OPENROUTER_API_KEY`/`OPENROUTER_MODEL`, default
-`meta-llama/llama-3.3-70b-instruct:free`). Responses and
+`openrouter/free`). Responses and
 `GET /api/agent/status` report `provider_mode` and which brain answered
 last (`last_brain` / `last_brain_used`). See `TOOL_TRAINING.md` for the
 eval gates before trusting local mode.

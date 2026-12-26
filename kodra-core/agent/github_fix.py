@@ -327,6 +327,11 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
 
         changed = parse_changed_files(
             git_runner(["status", "--porcelain"], workspace, {}))
+        if changed and status == "max_steps_reached":
+            # Step budget ran out after a real edit: keep the work and
+            # still commit/push/open the PR below.
+            out("Agent hit the step limit but changed files; "
+                "opening the PR with those changes.")
         if not changed:
             raise GitHubFixError(
                 f"Agent made no changes (status={status}); no PR opened. "

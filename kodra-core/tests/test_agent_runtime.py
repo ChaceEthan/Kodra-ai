@@ -222,6 +222,50 @@ class TestAgentLoop(unittest.TestCase):
         provider = ScriptedProvider(['{"tool": "git_status", "args": {}}'] * 5)
         result = self._runtime().run_task("loop forever", provider, max_steps=3)
         self.assertEqual(result.status, "max_steps_reached")
+        self.assertEqual(result.files_changed, [])
+
+    def test_repeated_identical_call_corrected_and_not_reexecuted(self):
+        read = '{"tool": "read_file", "args": {"relative_path": "a.txt"}}'
+        provider = ScriptedProvider([read, read, read, '{"final": "done"}'])
+        result = self._runtime().run_task("fix it", provider, max_steps=10)
+        self.assertEqual(result.status, "completed")
+        self.assertTrue(any(s.get("status") == "loop_detected"
+                            for s in result.steps))
+        seen = "\n".join(m["content"] for c in provider.calls
+                         for m in c["messages"])
+        self.assertIn("same 'read_file' call", seen)      # 2nd repeat
+        self.assertIn("LOOP DETECTED", seen)              # 3rd repeat
+
+    def test_exploration_budget_reminder_then_edit(self):
+        reads = ['{"tool": "search_code", "args": {"pattern": "p%d"}}' % i
+                 for i in range(8)]
+        provider = ScriptedProvider(reads + [
+            '{"tool": "edit_file", "args": {"relative_path": "a.txt", '
+            '"new_content": "fixed\\n"}}',
+            '{"final": "edited"}',
+        ])
+        result = self._runtime().run_task(
+            "fix it", provider, max_steps=20,
+            approval_callback=lambda *a: True)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.files_changed, ["a.txt"])
+        seen = "\n".join(m["content"] for c in provider.calls
+                         for m in c["messages"])
+        self.assertIn("Exploration budget reached", seen)
+
+    def test_max_steps_after_edit_reports_files_changed(self):
+        provider = ScriptedProvider([
+            '{"tool": "edit_file", "args": {"relative_path": "a.txt", '
+            '"new_content": "fixed\\n"}}',
+            '{"tool": "search_code", "args": {"pattern": "x"}}',
+            '{"tool": "search_code", "args": {"pattern": "y"}}',
+        ])
+        result = self._runtime().run_task(
+            "fix it", provider, max_steps=3,
+            approval_callback=lambda *a: True)
+        self.assertEqual(result.status, "max_steps_reached")
+        self.assertEqual(result.files_changed, ["a.txt"])
+        self.assertIn("changed", result.message)
 
     def test_provider_error_status(self):
         provider = ScriptedProvider([])  # exhausted immediately

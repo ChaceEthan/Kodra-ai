@@ -260,6 +260,18 @@ class TestRunFix(unittest.TestCase):
         self.assertNotIn("create_pull_request", [c[0] for c in client.calls])
         self.assertIn("src/login.py", "\n".join(self.lines))
 
+    def test_max_steps_with_changes_still_opens_pr(self):
+        def tired_agent(workspace, task):
+            return SimpleNamespace(
+                status="max_steps_reached", final_answer=None,
+                message="Stopped after 20 steps, but 1 file(s) were changed")
+        client, git = FakeClient(), FakeGit()
+        url = self.run_flow(client=client, git=git, agent=tired_agent,
+                            task="Fix the login bug")
+        self.assertEqual(url, "https://github.com/owner/repo/pull/7")
+        self.assertIn("push", git.commands())
+        self.assertIn("create_pull_request", [c[0] for c in client.calls])
+
     def test_no_changes_refused(self):
         client, git = FakeClient(), FakeGit(porcelain="")
         with self.assertRaises(GitHubFixError) as ctx:

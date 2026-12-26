@@ -36,6 +36,13 @@ KODRA_AGENT_RUNTIME_STATUS = "IMPLEMENTED_PLUGGABLE_PROVIDER"
 _MAX_OBSERVATION_CHARS = 4000
 _MAX_CONTEXT_CHARS = 2000
 
+# Anti-loop guardrails (live issue: agent read/searched for all 20 steps
+# and never edited). Read-only steps before the first edit trigger an
+# escalating "edit now" reminder; identical repeated calls are corrected
+# and, from the third repeat, not re-executed.
+_EXPLORATION_BUDGET = 8
+_EDIT_TOOLS = {"create_file", "edit_file", "apply_patch"}
+
 # Re-exported for backwards compatibility (previously defined here).
 __all__ = [
     "KODRA_AGENT_RUNTIME_STATUS", "AgentRuntime", "AgentRunResult",
@@ -69,6 +76,10 @@ class AgentRunResult:
     final_answer: Optional[str] = None
     provider_mode: Optional[str] = None
     last_brain: Optional[str] = None
+    # Files successfully edited during the loop (relative paths when the
+    # tool names one). Lets callers (GitHub Fix) still open a PR when the
+    # step budget runs out after a real change was made.
+    files_changed: List[str] = field(default_factory=list)
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -176,7 +187,12 @@ class AgentRuntime:
             return AgentRunResult(status=status, message=message, steps=steps,
                                   transcript=steps, final_answer=final_answer,
                                   provider_mode=provider.provider_mode,
-                                  last_brain=provider.last_brain)
+                                  last_brain=provider.last_brain,
+                                  files_changed=list(files_changed))
+
+        call_counts: Dict[str, int] = {}
+        read_only_steps = 0
+        files_changed: List[str] = []
 
         for step_number in range(1, max_steps + 1):
             try:
@@ -208,6 +224,27 @@ class AgentRuntime:
                   "args": request.arguments, "rationale": request.rationale,
                   "mutating": tool_def.mutating, "brain": provider.last_brain})
 
+            signature = request.tool_name + ":" + json.dumps(
+                request.arguments, sort_keys=True, default=str)
+            call_counts[signature] = call_counts.get(signature, 0) + 1
+            repeats = call_counts[signature]
+            if repeats >= 3 and not tool_def.mutating:
+                # Third identical read: the result cannot have changed
+                # (counts reset after an edit). Don't burn the step
+                # re-executing it; correct course instead.
+                observation = (
+                    f"Observation: LOOP DETECTED. You have called "
+                    f"'{request.tool_name}' with the same arguments "
+                    f"{repeats} times; it was NOT executed again and the "
+                    "result would be identical. Stop exploring: make the "
+                    "edit now with apply_patch/edit_file, or reply "
+                    '{"final": "..."} if you cannot.')
+                emit({"type": "observation", "step": step_number,
+                      "tool": request.tool_name, "status": "loop_detected",
+                      "observation": observation})
+                messages.append({"role": "user", "content": observation})
+                continue
+
             approved = False
             denial: Optional[str] = None
             if tool_def.mutating:
@@ -235,10 +272,57 @@ class AgentRuntime:
             observation = _format_observation(request.tool_name, result)
             emit({"type": "observation", "step": step_number, "tool": request.tool_name,
                   "status": result.status, "observation": observation})
-            messages.append({"role": "user", "content":
-                             observation + "\nReply with the next JSON step object."})
 
-        emit({"type": "max_steps_reached", "step": max_steps})
+            reminders = []
+            if request.tool_name in _EDIT_TOOLS and result.status == "ok":
+                path = request.arguments.get("relative_path") or "(patched files)"
+                if path not in files_changed:
+                    files_changed.append(str(path))
+                call_counts.clear()  # state changed; re-reads are legit now
+            elif not tool_def.mutating:
+                read_only_steps += 1
+            if repeats == 2:
+                reminders.append(
+                    f"SYSTEM REMINDER: that was the same '{request.tool_name}' "
+                    "call with the same arguments as before. Do not repeat "
+                    "calls - use what you already learned.")
+            if not read_only and not files_changed and read_only_steps >= _EXPLORATION_BUDGET:
+                remaining = max_steps - step_number
+                if remaining <= 4:
+                    reminders.append(
+                        f"SYSTEM REMINDER: URGENT - {read_only_steps} "
+                        f"exploration steps, no edit yet, only {remaining} "
+                        "steps left. Your NEXT step must be an edit "
+                        "(apply_patch/edit_file) making the smallest safe "
+                        'change, or {"final": "..."} explaining why not. '
+                        "No more reading/searching.")
+                elif read_only_steps >= _EXPLORATION_BUDGET + 4:
+                    reminders.append(
+                        f"SYSTEM REMINDER: {read_only_steps} exploration "
+                        "steps and still no edit. Stop exploring and make "
+                        "the smallest safe edit now with "
+                        "apply_patch/edit_file, then finish.")
+                else:
+                    reminders.append(
+                        f"SYSTEM REMINDER: you have used {read_only_steps} "
+                        "read-only steps without editing. Exploration "
+                        "budget reached: make the edit now with "
+                        "apply_patch/edit_file (smallest safe change), or "
+                        'reply {"final": "..."} if no change is needed.')
+            suffix = ("\n" + "\n".join(reminders)) if reminders else ""
+            messages.append({"role": "user", "content":
+                             observation + suffix +
+                             "\nReply with the next JSON step object."})
+
+        emit({"type": "max_steps_reached", "step": max_steps,
+              "files_changed": list(files_changed)})
+        if files_changed:
+            # A real change exists: callers (GitHub Fix) should still
+            # commit/PR it instead of discarding the work.
+            return finish("max_steps_reached",
+                          f"Stopped after {max_steps} steps without a final "
+                          f"answer, but {len(files_changed)} file(s) were "
+                          f"changed: {', '.join(files_changed)}.")
         return finish("max_steps_reached",
                       f"Stopped after {max_steps} steps without a final answer. "
                       "Increase --max-steps or narrow the task.")

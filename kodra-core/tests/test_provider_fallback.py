@@ -83,7 +83,7 @@ class TestOpenAICompatible(unittest.TestCase):
                          "https://openrouter.ai/api/v1/chat/completions")
         default = OpenRouterProvider(api_key="or-test-key")
         self.assertEqual(default.model,
-                         "meta-llama/llama-3.3-70b-instruct:free")
+                         "openrouter/free")
 
     def test_missing_key_names_env_and_signup(self):
         with mock.patch.dict(os.environ, {}, clear=True):

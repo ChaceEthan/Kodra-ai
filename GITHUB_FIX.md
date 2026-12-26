@@ -41,7 +41,7 @@ Gemini free quota runs out. Get a free key at
 [console.groq.com](https://console.groq.com) (`GROQ_API_KEY`, default
 model `llama-3.3-70b-versatile`, override with `GROQ_MODEL`) and/or
 [openrouter.ai](https://openrouter.ai) (`OPENROUTER_API_KEY`, default
-model `meta-llama/llama-3.3-70b-instruct:free`, override with
+model `openrouter/free`, override with
 `OPENROUTER_MODEL`). Add whichever you create to Render →
 **Environment** (same place as `GEMINI_API_KEY`); never commit them.
 

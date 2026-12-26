@@ -42,7 +42,7 @@ _GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{mod
 # openrouter.ai. Only providers whose key is set join the chain.
 DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 _GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
-DEFAULT_OPENROUTER_MODEL = "meta-llama/llama-3.3-70b-instruct:free"
+DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 _OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
 
