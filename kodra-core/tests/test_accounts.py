@@ -164,7 +164,7 @@ class AccountsTest(unittest.TestCase):
         record, plaintext = self.accounts.create_own_api_key(user, "app")
         self.assertTrue(plaintext.startswith("kodra_live_"))
         self.assertEqual(record["plan"], "free")
-        self.assertEqual(record["monthly_quota"], 100)
+        self.assertEqual(record["monthly_quota"], 50)
         self.assertEqual(record["user_id"], uid)
         self.assertEqual(record["owner_email"], "a@b.co")
         # Paid api_plan -> new keys follow it (client cannot pick plan).
@@ -173,7 +173,7 @@ class AccountsTest(unittest.TestCase):
         record2, _ = self.accounts.create_own_api_key(
             self.accounts.get_by_id(uid), "team app")
         self.assertEqual(record2["plan"], "team")
-        self.assertEqual(record2["monthly_quota"], 25000)
+        self.assertEqual(record2["monthly_quota"], 4000)
         # Cap active keys; revoked keys free a slot.
         for i in range(MAX_ACTIVE_API_KEYS_PER_ACCOUNT - 2):
             self.accounts.create_own_api_key(

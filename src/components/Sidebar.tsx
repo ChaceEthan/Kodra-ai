@@ -223,6 +223,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 API {planLabel(user.api_plan)}
               </button>
             </p>
+            {user.credits && (
+              <p className="mt-2 text-[11px] text-slate-400">
+                <span className="font-semibold text-cyan-300">
+                  {user.credits.credits_remaining.toLocaleString()}
+                </span>{" "}
+                / {user.credits.credits_total.toLocaleString()} credits
+                left this month
+              </p>
+            )}
             <button
               onClick={onLogout}
               className="mt-2 flex items-center gap-2 rounded-lg px-1 py-1 text-[13px] text-slate-400 transition-colors hover:text-white"

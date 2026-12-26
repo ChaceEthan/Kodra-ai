@@ -140,7 +140,7 @@ class PublicApiTest(unittest.TestCase):
 
     def test_plan_defaults_and_bad_plan(self):
         record, _ = self.make_key(plan="pro")
-        self.assertEqual(record["monthly_quota"], 5000)
+        self.assertEqual(record["monthly_quota"], 1000)
         with self.assertRaises(PublicApiError):
             self.make_key(plan="enterprise")
 

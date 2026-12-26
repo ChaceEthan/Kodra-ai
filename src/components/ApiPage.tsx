@@ -60,16 +60,16 @@ function loadPaddleJs(): Promise<void> {
 
 // Kodra subscription: using Kodra itself. Does NOT include an API key.
 const APP_PLANS = [
-  { id: "free", label: "Free", price: "$0", lines: ["Ask chat (read-only)", "Try Kodra"] },
-  { id: "pro", label: "Pro", price: "$19/mo", lines: ["Ask + Run mode", "GitHub Fix — get a PR in chat"] },
-  { id: "team", label: "Team", price: "$49/mo", lines: ["Ask + Run mode", "GitHub Fix, for your team"] },
+  { id: "free", label: "Free", price: "$0", lines: ["Ask chat (read-only)", "50 credits/mo"] },
+  { id: "pro", label: "Pro", price: "$19/mo", lines: ["Ask + Run mode + GitHub Fix", "400 credits/mo"] },
+  { id: "team", label: "Team", price: "$49/mo", lines: ["Ask + Run mode + GitHub Fix", "1,200 credits/mo"] },
 ];
 
 // Kodra API: developer API key + quota only. Does NOT unlock Run/GitHub Fix.
 const API_PLANS = [
-  { id: "free", label: "Free", price: "$0", lines: ["100 requests/mo", "5/min rate limit"] },
-  { id: "pro", label: "Pro", price: "$19/mo", lines: ["5,000 requests/mo", "30/min rate limit"] },
-  { id: "team", label: "Team", price: "$49/mo", lines: ["25,000 requests/mo", "120/min rate limit"] },
+  { id: "free", label: "Free", price: "$0", lines: ["50 requests/mo", "100k tokens/mo", "5/min rate limit"] },
+  { id: "pro", label: "Pro", price: "$19/mo", lines: ["1,000 requests/mo", "3M tokens/mo", "30/min rate limit"] },
+  { id: "team", label: "Team", price: "$49/mo", lines: ["4,000 requests/mo", "10M tokens/mo", "120/min rate limit"] },
 ];
 
 const EXAMPLES: Record<string, string> = {
@@ -631,6 +631,16 @@ export const ApiPage: React.FC<ApiPageProps> = ({
             Monthly access to use Kodra itself — chat, Run mode, and GitHub Fix.
             This does <strong className="text-slate-200">not</strong> include an API key.
           </p>
+          {user?.credits && (
+            <p className="mt-2 text-sm text-slate-300">
+              <span className="font-semibold text-cyan-300">
+                {user.credits.credits_remaining.toLocaleString()}
+              </span>{" "}
+              / {user.credits.credits_total.toLocaleString()} credits left
+              this month · Ask 1 · Run 5 · GitHub Fix 10 · resets on the
+              1st (UTC)
+            </p>
+          )}
         </div>
         {renderPlans("app", APP_PLANS, user?.app_plan || "free")}
         {billing && billing.products?.app?.plans?.pro?.available === false && (

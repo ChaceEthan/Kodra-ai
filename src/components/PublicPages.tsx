@@ -111,15 +111,15 @@ function Shell(props: PublicPageProps & { children: React.ReactNode }) {
 }
 
 const appPlans = [
-  { name: "Free", price: "$0", note: "Try Kodra", features: ["Ask chat (read-only)", "Explore code and ask questions", "No Run mode or GitHub Fix"] },
-  { name: "Pro", price: "$19/mo", note: "For individual developers", features: ["Ask + Run mode", "GitHub Fix — get a PR in chat", "One Kodra account"] },
-  { name: "Team", price: "$49/mo", note: "For teams", features: ["Ask + Run mode", "GitHub Fix for your team", "Higher-capacity team use"] },
+  { name: "Free", price: "$0", note: "50 credits/mo", features: ["Ask chat (read-only)", "Explore code and ask questions", "No Run mode or GitHub Fix"] },
+  { name: "Pro", price: "$19/mo", note: "400 credits/mo", features: ["Ask + Run mode", "GitHub Fix — get a PR in chat", "Ask 1 credit · Run 5 · GitHub Fix 10"] },
+  { name: "Team", price: "$49/mo", note: "1,200 credits/mo", features: ["Ask + Run mode", "GitHub Fix for your team", "Ask 1 credit · Run 5 · GitHub Fix 10"] },
 ];
 
 const apiPlans = [
-  { name: "Free", price: "$0", note: "100 requests/mo · 5/min", features: ["Model kodra-1", "Chat completions API", "Usage endpoint"] },
-  { name: "Pro", price: "$19/mo", note: "5,000 requests/mo · 30/min", features: ["Model kodra-1", "Higher monthly quota", "Per-user API keys"] },
-  { name: "Team", price: "$49/mo", note: "25,000 requests/mo · 120/min", features: ["Model kodra-1", "Team-scale quota", "Per-user API keys"] },
+  { name: "Free", price: "$0", note: "50 requests or 100k tokens/mo · 5/min", features: ["Model kodra-1", "Chat completions API", "Usage endpoint"] },
+  { name: "Pro", price: "$19/mo", note: "1,000 requests or 3M tokens/mo · 30/min", features: ["Model kodra-1", "Higher monthly quota", "Per-user API keys"] },
+  { name: "Team", price: "$49/mo", note: "4,000 requests or 10M tokens/mo · 120/min", features: ["Model kodra-1", "Team-scale quota", "Per-user API keys"] },
 ];
 
 function PlanCards({
@@ -314,7 +314,7 @@ export function PricingPage(props: PublicPageProps) {
           <ul className="mt-3 list-disc space-y-1 pl-5">
             <li>Paid subscriptions renew monthly until cancelled.</li>
             <li>Checkout and payment processing are handled by Paddle.</li>
-            <li>API quotas reset monthly; rate limits apply per minute.</li>
+            <li>App credits and API quotas reset monthly (UTC); API plans stop at the request or token cap, whichever comes first. Rate limits apply per minute.</li>
             <li>See our <a {...linkProps(props, "/refund")} className="text-cyan-300 hover:text-cyan-200">refund and cancellation policy</a>.</li>
           </ul>
         </div>

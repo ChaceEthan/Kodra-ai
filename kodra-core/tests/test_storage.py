@@ -217,7 +217,7 @@ class PostgresStoreTest(unittest.TestCase):
         # Billing update: downgrade resets quota.
         updated = self.keys.update_key(
             record["id"], plan="free", subscription_status="canceled")
-        self.assertEqual(updated["monthly_quota"], 100)
+        self.assertEqual(updated["monthly_quota"], 50)
         # Revoke, then auth fails as revoked.
         self.keys.revoke_key(record["id"])
         with self.assertRaises(PublicApiError) as ctx:

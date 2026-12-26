@@ -37,13 +37,14 @@ from typing import Any, Dict, List, Optional
 
 from server.public_api import PLANS, PublicApiError, public_record
 
+# Credits/spend caps: server/usage_meter.py (pricing safety).
 APP_PLANS: Dict[str, Dict[str, Any]] = {
-    "free": {"price_usd_month": 0,
-             "features": "Ask chat (read-only)"},
-    "pro": {"price_usd_month": 19,
-            "features": "Ask + Run mode + GitHub Fix"},
-    "team": {"price_usd_month": 49,
-             "features": "Ask + Run mode + GitHub Fix, team use"},
+    "free": {"price_usd_month": 0, "credits_per_month": 50,
+             "features": "Ask chat (read-only), 50 credits/mo"},
+    "pro": {"price_usd_month": 19, "credits_per_month": 400,
+            "features": "Ask + Run mode + GitHub Fix, 400 credits/mo"},
+    "team": {"price_usd_month": 49, "credits_per_month": 1200,
+             "features": "Ask + Run mode + GitHub Fix, 1,200 credits/mo"},
 }
 PAID_APP_PLANS = ("pro", "team")
 PLAN_RANK = {"free": 0, "pro": 1, "team": 2}
@@ -374,6 +375,34 @@ class AccountStore:
         result, _ = self._call(self.backend.mutate_user, user_id, transition)
         return result
 
+    # -- app credits + spend cap (server/usage_meter.py) ----------------
+    def reserve_app_action(self, user: Dict[str, Any], action: str):
+        """Check credits + hard spend cap and deduct/reserve BEFORE
+        paid work starts. Raises PublicApiError(429) when exhausted.
+        Returns the public credits summary."""
+        from server.usage_meter import reserve_transition
+        result, error = self._call(
+            self.backend.mutate_user, user["id"],
+            reserve_transition(action))
+        if error is not None:
+            raise error
+        return result
+
+    def settle_app_action(self, user_id: str, action: str,
+                          actual_cost_usd: float,
+                          refund_credits: bool = False):
+        """Settle a reservation to the metered estimate. Best-effort:
+        metering must never break a completed answer."""
+        from server.usage_meter import settle_transition
+        try:
+            result, _ = self._call(
+                self.backend.mutate_user, user_id,
+                settle_transition(action, actual_cost_usd,
+                                  refund_credits=refund_credits))
+            return result
+        except Exception:
+            return None
+
     def public_user(self, user: Dict[str, Any],
                     include_keys: bool = False) -> Dict[str, Any]:
         body = {
@@ -386,10 +415,16 @@ class AccountStore:
             "api_subscription_status": user.get("api_subscription_status"),
             "has_paid_app": has_paid_app(user),
             "created_at": user.get("created_at"),
+            "credits": _credits_summary(user),
         }
         if include_keys:
             body["api_keys"] = self.api_keys_for(user)
         return body
+
+
+def _credits_summary(user: Dict[str, Any]) -> Dict[str, Any]:
+    from server.usage_meter import usage_summary
+    return usage_summary(user)
 
 
 def default_users_path() -> str:

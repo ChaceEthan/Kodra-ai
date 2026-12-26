@@ -38,12 +38,21 @@ MODEL_ID = "kodra-1"
 KEY_PREFIX = "kodra_live_"
 VALID_SCOPES = ("chat", "models", "usage")
 
-# Plans sold via Paddle (BILLING.md); free is admin/demo only.
-# monthly_quota = chat requests per calendar month (UTC).
+# Plans sold via Paddle (BILLING.md). Pricing safety (2026-12-26):
+# a key stops at monthly_quota requests OR monthly_token_cap metered
+# tokens per UTC month, whichever comes first. Worst case (all output
+# tokens at $2.50/1M): Pro 3M tokens = $7.50 vs $17.55 net of Paddle;
+# Team 10M = $25.00 vs $46.05 net. The old 5,000/25,000 request-only
+# quotas could lose money and are gone; existing keys are clamped to
+# these caps in effective_quota()/effective_token_cap().
 PLANS: Dict[str, Dict[str, Any]] = {
-    "free": {"price_usd_month": 0, "monthly_quota": 100, "rate_limit_per_minute": 5},
-    "pro": {"price_usd_month": 19, "monthly_quota": 5000, "rate_limit_per_minute": 30},
-    "team": {"price_usd_month": 49, "monthly_quota": 25000, "rate_limit_per_minute": 120},
+    "free": {"price_usd_month": 0, "monthly_quota": 50,
+             "monthly_token_cap": 100_000, "rate_limit_per_minute": 5},
+    "pro": {"price_usd_month": 19, "monthly_quota": 1000,
+            "monthly_token_cap": 3_000_000, "rate_limit_per_minute": 30},
+    "team": {"price_usd_month": 49, "monthly_quota": 4000,
+             "monthly_token_cap": 10_000_000,
+             "rate_limit_per_minute": 120},
 }
 DEFAULT_PLAN = "free"
 
@@ -186,6 +195,7 @@ class ApiKeyStore:
             "scopes": scopes,
             "plan": plan,
             "monthly_quota": quota,
+            "monthly_token_cap": PLANS[plan]["monthly_token_cap"],
             "rate_limit_per_minute": rate,
             "owner_email": (owner_email or "").strip().lower(),
             "user_id": user_id,
@@ -256,6 +266,8 @@ class ApiKeyStore:
             plan = record.get("plan")
             if "plan" in fields and plan in PLANS:
                 record["monthly_quota"] = PLANS[plan]["monthly_quota"]
+                record["monthly_token_cap"] = \
+                    PLANS[plan]["monthly_token_cap"]
                 record["rate_limit_per_minute"] = \
                     PLANS[plan]["rate_limit_per_minute"]
             return public_record(record), True, None
@@ -315,14 +327,43 @@ class ApiKeyStore:
             "total_tokens": int(usage.get("total_tokens", 0)),
         }
 
-    def check_quota(self, record: Dict[str, Any]) -> None:
-        quota = int(record.get("monthly_quota") or 0)
-        used = self.month_usage(record)["requests"]
-        if used >= quota:
+    def effective_quota(self, record: Dict[str, Any]) -> int:
+        """Request cap: a smaller admin override is honored, but a
+        stored quota above the plan cap (keys issued under the old
+        5,000/25,000 quotas) is clamped to the plan."""
+        plan = PLANS.get(record.get("plan") or DEFAULT_PLAN,
+                         PLANS[DEFAULT_PLAN])
+        stored = int(record.get("monthly_quota") or 0)
+        return min(stored, plan["monthly_quota"]) if stored else \
+            plan["monthly_quota"]
+
+    def effective_token_cap(self, record: Dict[str, Any]) -> int:
+        plan = PLANS.get(record.get("plan") or DEFAULT_PLAN,
+                         PLANS[DEFAULT_PLAN])
+        stored = int(record.get("monthly_token_cap") or 0)
+        return min(stored, plan["monthly_token_cap"]) if stored else \
+            plan["monthly_token_cap"]
+
+    def check_quota(self, record: Dict[str, Any],
+                    estimated_tokens: int = 0) -> None:
+        """Requests OR metered tokens, whichever cap comes first.
+        estimated_tokens is this request's prompt + max completion,
+        checked before work starts so one request cannot blow past
+        the token cap by much."""
+        quota = self.effective_quota(record)
+        used = self.month_usage(record)
+        if used["requests"] >= quota:
             raise PublicApiError(
                 429, "quota_exceeded",
-                f"Monthly quota exceeded ({used}/{quota} requests on plan "
-                f"'{record.get('plan')}'). Quota resets on the 1st (UTC); "
+                "Monthly quota exceeded. It resets on the 1st (UTC); "
+                "upgrade the plan for more.")
+        cap = self.effective_token_cap(record)
+        if used["total_tokens"] >= cap or (
+                estimated_tokens
+                and used["total_tokens"] + estimated_tokens > cap):
+            raise PublicApiError(
+                429, "quota_exceeded",
+                "Monthly quota exceeded. It resets on the 1st (UTC); "
                 "upgrade the plan for more.")
 
     def record_usage(self, key_id: str, prompt_tokens: int,
@@ -357,6 +398,7 @@ def public_record(record: Dict[str, Any]) -> Dict[str, Any]:
         "scopes": list(record.get("scopes") or []),
         "plan": record.get("plan"),
         "monthly_quota": record.get("monthly_quota"),
+        "monthly_token_cap": record.get("monthly_token_cap"),
         "rate_limit_per_minute": record.get("rate_limit_per_minute"),
         "created_at": record.get("created_at"),
         "revoked_at": record.get("revoked_at"),
@@ -388,7 +430,8 @@ def models_body() -> Dict[str, Any]:
 
 def usage_body(store: ApiKeyStore, record: Dict[str, Any]) -> Dict[str, Any]:
     used = store.month_usage(record)
-    quota = int(record.get("monthly_quota") or 0)
+    quota = store.effective_quota(record)
+    token_cap = store.effective_token_cap(record)
     return {
         "object": "usage",
         "key": public_record(record),
@@ -400,6 +443,8 @@ def usage_body(store: ApiKeyStore, record: Dict[str, Any]) -> Dict[str, Any]:
         "prompt_tokens": used["prompt_tokens"],
         "completion_tokens": used["completion_tokens"],
         "total_tokens": used["total_tokens"],
+        "monthly_token_cap": token_cap,
+        "tokens_remaining": max(0, token_cap - used["total_tokens"]),
         "rate_limit_per_minute": record.get("rate_limit_per_minute"),
         "note": "Token counts are estimates (~4 chars/token).",
     }
@@ -473,7 +518,11 @@ def chat_completion(store: ApiKeyStore, plaintext_key: Optional[str],
     store.require_scope(record, "chat")
     messages, max_tokens, temperature = validate_chat_payload(payload)
     store.check_rate_limit(record)
-    store.check_quota(record)
+    prompt_estimate = sum(estimate_tokens(m["content"]) for m in messages)
+    # +8k: internal agent steps (system prompt, observations) also
+    # meter against the token cap, so reserve headroom for them.
+    store.check_quota(
+        record, estimated_tokens=prompt_estimate + max_tokens + 8000)
 
     result = completer(messages, max_tokens, temperature)
     if isinstance(result, dict):
@@ -487,8 +536,19 @@ def chat_completion(store: ApiKeyStore, plaintext_key: Optional[str],
                              "Kodra couldn't complete that. Try a smaller, "
                              "more specific request.")
 
-    prompt_tokens = sum(estimate_tokens(m["content"]) for m in messages)
-    completion_tokens = min(max_tokens, estimate_tokens(content))
+    # Metered tokens (every internal agent step, estimated by the
+    # completer) count against the token cap when provided; the
+    # visible prompt/completion estimate is the fallback.
+    metered_in = result.get("metered_input_tokens") \
+        if isinstance(result, dict) else None
+    metered_out = result.get("metered_output_tokens") \
+        if isinstance(result, dict) else None
+    if isinstance(metered_in, int) and isinstance(metered_out, int) \
+            and metered_in + metered_out > 0:
+        prompt_tokens, completion_tokens = metered_in, metered_out
+    else:
+        prompt_tokens = prompt_estimate
+        completion_tokens = min(max_tokens, estimate_tokens(content))
     store.record_usage(record["id"], prompt_tokens, completion_tokens)
     return {
         "id": "chatcmpl-" + secrets.token_hex(12),

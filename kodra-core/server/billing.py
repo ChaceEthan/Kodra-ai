@@ -154,6 +154,7 @@ def config_body(config: Dict[str, Any], storage: str = "file") -> Dict[str, Any]
         return {
             "price_usd_month": PLANS[plan]["price_usd_month"],
             "monthly_quota": PLANS[plan]["monthly_quota"],
+            "monthly_token_cap": PLANS[plan]["monthly_token_cap"],
             "rate_limit_per_minute": PLANS[plan]["rate_limit_per_minute"],
             "available": bool(config["enabled"]
                               and config["prices"].get(plan)
@@ -165,6 +166,7 @@ def config_body(config: Dict[str, Any], storage: str = "file") -> Dict[str, Any]
         return {
             "price_usd_month": APP_PLANS[plan]["price_usd_month"],
             "features": APP_PLANS[plan]["features"],
+            "credits_per_month": APP_PLANS[plan]["credits_per_month"],
             "available": bool(config["enabled"]
                               and config.get("app_prices", {}).get(plan)
                               and ("app", plan) not in conflicts),

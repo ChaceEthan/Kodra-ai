@@ -163,11 +163,17 @@ the plan defaults).
 
 ## Plans
 
-| Plan | Price | Monthly quota | Rate limit |
+| Plan | Price | Monthly quota (whichever first) | Rate limit |
 |---|---|---|---|
-| Free | $0 | 100 requests | 5/min |
-| Pro | $19/mo | 5,000 requests | 30/min |
-| Team | $49/mo | 25,000 requests | 120/min |
+| Free | $0 | 50 requests or 100k tokens | 5/min |
+| Pro | $19/mo | 1,000 requests or 3M tokens | 30/min |
+| Team | $49/mo | 4,000 requests or 10M tokens | 120/min |
+
+Token counts are metered estimates (~4 chars/token) across every
+internal agent step of a request, not just the visible prompt/reply,
+and are checked before a request starts. Quotas reset on the 1st
+(UTC). Keys issued under older, larger quotas are clamped to the
+current plan caps.
 
 Subscribe via Paddle checkout on the dashboard Plans & API page
 (log in first; key shown once after payment; see

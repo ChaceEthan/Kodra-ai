@@ -19,6 +19,13 @@ export interface KodraUser {
   api_plan: "free" | "pro" | "team" | string;
   api_subscription_status: string | null;
   has_paid_app: boolean;
+  credits?: {
+    month: string;
+    credits_total: number;
+    credits_used: number;
+    credits_remaining: number;
+    action_credits: Record<string, number>;
+  };
   api_keys?: any[];
 }
 
