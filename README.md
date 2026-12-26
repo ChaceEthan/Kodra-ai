@@ -73,8 +73,17 @@ notably: the gateway/backend host+port, `KODRA_MODEL_SIZE`, `KODRA_DEVICE`,
 (`KODRA_REQUIRE_TOOL_APPROVAL`, `KODRA_ENABLE_TERMINAL_TOOLS`).
 `KODRA_AGENT_PROVIDER` selects the agent brain: `gemini` (default),
 `kodra` (experimental local checkpoint), or `hybrid` (KodraGPT first,
-Gemini fallback). `GEMINI_API_KEY` drives gemini mode / hybrid fallback;
-it is not needed to train, evaluate, or generate with KodraGPT itself. `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
+external fallback). In `gemini` and `hybrid` modes the external brains
+form a fallback chain — **Gemini → Groq → OpenRouter** (only providers
+whose key is set) — so a Gemini free-tier quota failure (HTTP 429)
+moves on to Groq/OpenRouter instead of failing the task. Free keys:
+[console.groq.com](https://console.groq.com) (`GROQ_API_KEY`, default
+model `llama-3.3-70b-versatile`, override `GROQ_MODEL`) and
+[openrouter.ai](https://openrouter.ai) (`OPENROUTER_API_KEY`, default
+model `meta-llama/llama-3.3-70b-instruct:free`, override
+`OPENROUTER_MODEL`). On Render, add them under **Environment** (never
+in git). `GEMINI_API_KEY` is not needed to train, evaluate, or
+generate with KodraGPT itself. `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
 remain reserved for optional future use.
 
 ## Security
@@ -121,8 +130,9 @@ notebook, and serving the trained checkpoint on Render via
 
 The agent loop (planner + approval-gated tools) is implemented; the brain
 is `KODRA_AGENT_PROVIDER=gemini` (default), `kodra` (experimental local
-checkpoint, 256-token context), or `hybrid` (KodraGPT first, Gemini
-fallback on invalid JSON / no checkpoint / context overflow):
+checkpoint, 256-token context), or `hybrid` (KodraGPT first, then the
+Gemini → Groq → OpenRouter fallback chain on invalid JSON / no
+checkpoint / context overflow / quota):
 
 ```bash
 cd kodra-core

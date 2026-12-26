@@ -6,13 +6,20 @@ KODRA_AGENT_PROVIDER=gemini|kodra|hybrid (default gemini, for safety):
 
   - GeminiProvider: external brain via Google's Gemini REST API
     (stdlib urllib only - no new dependencies).
+  - GroqProvider / OpenRouterProvider: OpenAI-compatible chat APIs
+    (stdlib urllib), used as free-tier fallbacks when Gemini's quota
+    is exhausted (HTTP 429) or it otherwise fails.
+  - FallbackChainProvider: tries each configured provider in order
+    (KodraGPT -> Gemini -> Groq -> OpenRouter) until one answers.
   - KodraLocalProvider: the loaded KodraGPT checkpoint itself, prompted
     in the exact tool-trajectory format it was fine-tuned on
     (datasets/tool_dataset.py). EXPERIMENTAL: context is 256 tokens and
     the model is ~5.85M params, so it can only handle tiny tasks; strict
     JSON validation rejects anything that is not one planner step.
-  - HybridProvider: try KodraGPT first, fall back to Gemini on any
-    local failure (invalid JSON, no checkpoint, context overflow).
+  - HybridProvider: try KodraGPT first, then the external chain
+    (Gemini -> Groq -> OpenRouter, configured ones only) on any local
+    failure (invalid JSON, no checkpoint, context overflow).
+    gemini mode is the same external chain without the local step.
   - ScriptedProvider: canned responses for tests/demos, no network.
 
 A provider only turns (system prompt + conversation) into raw model text.
@@ -26,10 +33,29 @@ import urllib.error
 import urllib.request
 import threading
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+# Free-tier OpenAI-compatible fallbacks. Keys: console.groq.com /
+# openrouter.ai. Only providers whose key is set join the chain.
+DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+_GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
+DEFAULT_OPENROUTER_MODEL = "meta-llama/llama-3.3-70b-instruct:free"
+_OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+
+
+def configured_fallback_providers() -> List[str]:
+    """External fallback brains with a key set, in chain order."""
+    names = []
+    if os.environ.get("GEMINI_API_KEY"):
+        names.append("gemini")
+    if os.environ.get("GROQ_API_KEY"):
+        names.append("groq")
+    if os.environ.get("OPENROUTER_API_KEY"):
+        names.append("openrouter")
+    return names
 
 
 class ProviderError(RuntimeError):
@@ -356,6 +382,192 @@ class GeminiProvider(ModelProvider):
             f"{last_error} Retried twice with low thinking and reduced "
             "context; try a narrower task.") from None
 
+class _EmptyChatResponse(ProviderError):
+    """HTTP 200 but no usable message text (retryable)."""
+
+
+class OpenAICompatibleProvider(ModelProvider):
+    """Chat-completions provider speaking the OpenAI wire format
+    (Groq, OpenRouter). Same planner protocol as Gemini: system prompt
+    + conversation in, one raw JSON step text out."""
+
+    is_external = True
+    endpoint = ""
+    api_key_env = ""
+    model_env = ""
+    default_model = ""
+    signup_hint = ""
+    extra_headers: Dict[str, str] = {}
+    _MAX_OUTPUT_TOKENS = 4096
+    _MAX_CONTEXT_CHARS = 60000
+
+    def __init__(self, api_key: Optional[str] = None,
+                 model: Optional[str] = None,
+                 timeout: Optional[float] = None):
+        self.api_key = (api_key if api_key is not None
+                        else os.environ.get(self.api_key_env, ""))
+        self.model = (model or os.environ.get(self.model_env)
+                      or self.default_model)
+        self.timeout = (timeout if timeout is not None else float(
+            os.environ.get("KODRA_AGENT_TIMEOUT", "180")))
+        if not self.api_key:
+            raise ProviderError(
+                f"{self.api_key_env} is not set. Get a free key at "
+                f"{self.signup_hint} and set {self.api_key_env} in your "
+                "environment (Render -> Environment) to enable the "
+                f"{self.name} fallback.")
+
+    def _build_request(self, system_prompt: str,
+                       messages: List[Dict[str, str]],
+                       context_budget: Optional[int] = None
+                       ) -> urllib.request.Request:
+        chat = [{"role": "system", "content": system_prompt}]
+        for msg in GeminiProvider._trim_messages(messages, context_budget):
+            role = "assistant" if msg.get("role") == "assistant" else "user"
+            chat.append({"role": role, "content": msg.get("content", "")})
+        body = {
+            "model": self.model,
+            "messages": chat,
+            "temperature": 0.2,
+            "max_tokens": self._MAX_OUTPUT_TOKENS,
+        }
+        headers = {"Content-Type": "application/json",
+                   "Authorization": f"Bearer {self.api_key}"}
+        headers.update(self.extra_headers)
+        return urllib.request.Request(
+            self.endpoint, data=json.dumps(body).encode("utf-8"),
+            headers=headers, method="POST")
+
+    def _parse_response(self, payload: Dict[str, Any]) -> str:
+        if not isinstance(payload, dict):
+            raise _EmptyChatResponse(
+                f"{self.name} returned a malformed response (not an object).")
+        # OpenRouter can return HTTP 200 with an error object.
+        error = payload.get("error")
+        if isinstance(error, dict) and error.get("message"):
+            detail = str(error["message"])[:300]
+            if self.api_key and self.api_key in detail:
+                detail = detail.replace(self.api_key, "[redacted]")
+            code = error.get("code")
+            raise ProviderError(
+                f"{self.name} API request failed"
+                f"{f': HTTP {code}' if code else ''} "
+                f"(model={self.model}). {detail}")
+        choices = payload.get("choices") or []
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            message = choice.get("message") or {}
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, list):  # content-parts form
+                content = "".join(
+                    str(part.get("text", "")) for part in content
+                    if isinstance(part, dict))
+            text = content if isinstance(content, str) else ""
+            if not text.strip():
+                continue
+            if choice.get("finish_reason") == "length":
+                raise _EmptyChatResponse(
+                    f"{self.name} response was truncated before completing "
+                    "(finish_reason=length).")
+            return text
+        finish = ""
+        if choices and isinstance(choices[0], dict):
+            finish = str(choices[0].get("finish_reason") or "")
+        suffix = f" (finish_reason={finish})" if finish else ""
+        raise _EmptyChatResponse(
+            f"{self.name} returned an empty response{suffix}.")
+
+    def _complete_once(self, system_prompt: str,
+                       messages: List[Dict[str, str]],
+                       context_budget: Optional[int] = None) -> str:
+        request = self._build_request(system_prompt, messages,
+                                      context_budget=context_budget)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as e:
+            # Upstream message only (names the fix, e.g. quota/model);
+            # never the key or the full body. HTTP 429 surfaces as a
+            # ProviderError so the fallback chain moves to the next brain.
+            detail = ""
+            try:
+                payload = json.loads(e.read().decode("utf-8"))
+                err = payload.get("error") if isinstance(payload, dict) else None
+                if isinstance(err, dict):
+                    detail = str(err.get("message", ""))[:300]
+                elif isinstance(err, str):
+                    detail = err[:300]
+            except Exception:
+                detail = ""
+            if self.api_key and self.api_key in detail:
+                detail = detail.replace(self.api_key, "[redacted]")
+            suffix = f" {detail}" if detail else ""
+            raise ProviderError(
+                f"{self.name} API request failed: HTTP {e.code} {e.reason} "
+                f"(model={self.model}).{suffix}")
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise ProviderError(
+                f"{self.name} API request failed: "
+                f"{e.__class__.__name__}: {e}.")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise _EmptyChatResponse(
+                f"{self.name} returned a non-JSON response.")
+        return self._parse_response(payload)
+
+    def complete(self, system_prompt: str,
+                 messages: List[Dict[str, str]]) -> str:
+        """Retry empty/truncated 200s up to 2 times (concise-step
+        reminder, then smaller context), like GeminiProvider. HTTP
+        errors (incl. 429 quota) surface immediately for the chain."""
+        attempts = [
+            (messages, None),
+            (messages + [{"role": "user", "content":
+                          "Your previous reply was empty. Reply now with "
+                          "exactly one short JSON step object and "
+                          "nothing else."}],
+             self._MAX_CONTEXT_CHARS // 2),
+            (messages + [{"role": "user", "content":
+                          "Reply with exactly one short JSON step object: "
+                          '{"tool": "<name>", "args": {...}} or '
+                          '{"final": "<answer>"}. No prose.'}],
+             self._MAX_CONTEXT_CHARS // 4),
+        ]
+        last_error: Optional[_EmptyChatResponse] = None
+        for attempt_messages, budget in attempts:
+            try:
+                text = self._complete_once(system_prompt, attempt_messages,
+                                           context_budget=budget)
+                self.last_brain = self.name
+                _record_brain(self.name)
+                return text
+            except _EmptyChatResponse as e:
+                last_error = e
+        raise ProviderError(
+            f"{last_error} Retried twice with reduced context; "
+            "try a narrower task.") from None
+
+
+class GroqProvider(OpenAICompatibleProvider):
+    name = "groq"
+    endpoint = _GROQ_ENDPOINT
+    api_key_env = "GROQ_API_KEY"
+    model_env = "GROQ_MODEL"
+    default_model = DEFAULT_GROQ_MODEL
+    signup_hint = "console.groq.com (free tier)"
+
+
+class OpenRouterProvider(OpenAICompatibleProvider):
+    name = "openrouter"
+    endpoint = _OPENROUTER_ENDPOINT
+    api_key_env = "OPENROUTER_API_KEY"
+    model_env = "OPENROUTER_MODEL"
+    default_model = DEFAULT_OPENROUTER_MODEL
+    signup_hint = "openrouter.ai (free models)"
+    extra_headers = {"X-Title": "Kodra"}
+
 class KodraLocalError(ProviderError):
     """Local KodraGPT could not produce a valid planner step. In hybrid
     mode this triggers Gemini fallback; in kodra-only mode it surfaces."""
@@ -524,64 +736,105 @@ class KodraLocalProvider(ModelProvider):
         return step
 
 
-class HybridProvider(ModelProvider):
-    """KodraGPT first, Gemini fallback on any local failure.
+class FallbackChainProvider(ModelProvider):
+    """Try each configured brain in order until one answers.
 
-    Both sides are built lazily via factories, so a missing checkpoint
-    does not break startup (it just always falls back) and a missing
-    GEMINI_API_KEY only matters if fallback is actually needed.
+    Entries are (brain name, lazy factory) pairs, e.g. hybrid mode:
+    kodra -> gemini -> groq -> openrouter (only configured external
+    keys are included by build_provider). Any ProviderError - local
+    invalid JSON / context overflow, Gemini HTTP 429 quota, timeout,
+    empty response - moves to the next brain. Factories are lazy and
+    cached, so a missing checkpoint/key only matters if reached.
     """
 
-    name = "hybrid"
-    is_external = True  # Gemini may drive; approval gates still apply
+    name = "chain"
+    is_external = True  # an external brain may drive; gates still apply
 
-    def __init__(self, local_factory: Callable[[], ModelProvider],
-                 gemini_factory: Callable[[], ModelProvider]):
-        self._local_factory = local_factory
-        self._gemini_factory = gemini_factory
-        self._local: Optional[ModelProvider] = None
-        self._gemini: Optional[ModelProvider] = None
+    _LABELS = {"kodra": "KodraGPT", "gemini": "Gemini",
+               "groq": "Groq", "openrouter": "OpenRouter"}
+
+    def __init__(self, entries: List[Tuple[str, Callable[[], ModelProvider]]],
+                 mode_name: Optional[str] = None):
+        if not entries:
+            raise ProviderError("No provider configured for the fallback chain.")
+        self._entries = list(entries)
+        self._mode_name = mode_name
+        self._built: Dict[str, ModelProvider] = {}
         self.last_brain = None
         self.last_fallback_reason: Optional[str] = None
         self.fallback_count = 0
         self.local_success_count = 0
 
     @property
+    def provider_mode(self) -> str:
+        return self._mode_name or self.name
+
+    @property
+    def chain(self) -> List[str]:
+        return [name for name, _ in self._entries]
+
+    def _get(self, name: str,
+             factory: Callable[[], ModelProvider]) -> ModelProvider:
+        if name not in self._built:
+            self._built[name] = factory()
+        return self._built[name]
+
+    @property
     def trained_checkpoint_loaded(self) -> bool:  # type: ignore[override]
-        try:
-            return self._get_local().has_trained_checkpoint()
-        except Exception:
-            return False
-
-    def _get_local(self) -> ModelProvider:
-        if self._local is None:
-            self._local = self._local_factory()
-        return self._local
-
-    def _get_gemini(self) -> ModelProvider:
-        if self._gemini is None:
-            self._gemini = self._gemini_factory()
-        return self._gemini
+        for name, factory in self._entries:
+            if name != "kodra":
+                continue
+            try:
+                return self._get(name, factory).has_trained_checkpoint()
+            except Exception:
+                return False
+        return False
 
     def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
-        try:
-            text = self._get_local().complete(system_prompt, messages)
-        except ProviderError as e:
-            self.last_fallback_reason = str(e)
-            self.fallback_count += 1
+        failures: List[Tuple[str, str]] = []
+        for index, (name, factory) in enumerate(self._entries):
             try:
-                text = self._get_gemini().complete(system_prompt, messages)
-            except ProviderError as gemini_error:
-                raise ProviderError(
-                    f"KodraGPT local step failed ({e}); Gemini fallback "
-                    f"also failed: {gemini_error}") from None
-            self.last_brain = "gemini"
-            _record_brain("gemini")
+                provider = self._get(name, factory)
+                text = provider.complete(system_prompt, messages)
+            except ProviderError as e:
+                failures.append((name, str(e)))
+                self.last_fallback_reason = str(e)
+                if index < len(self._entries) - 1:
+                    self.fallback_count += 1
+                continue
+            if name == "kodra":
+                self.local_success_count += 1
+            self.last_brain = provider.last_brain or name
+            _record_brain(self.last_brain)
             return text
-        self.local_success_count += 1
-        self.last_brain = "kodra"
-        _record_brain("kodra")
-        return text
+        parts = []
+        for i, (name, error) in enumerate(failures):
+            label = self._LABELS.get(name, name)
+            if i == 0:
+                parts.append(f"{label} local step failed ({error})"
+                             if name == "kodra"
+                             else f"{label} step failed ({error})")
+            else:
+                parts.append(f"{label} fallback also failed: {error}")
+        raise ProviderError("; ".join(parts)) from None
+
+
+class HybridProvider(FallbackChainProvider):
+    """KodraGPT first, then the external chain (Gemini, then any
+    configured Groq/OpenRouter fallbacks) on any local failure."""
+
+    name = "hybrid"
+
+    def __init__(self, local_factory: Optional[Callable[[], ModelProvider]] = None,
+                 gemini_factory: Optional[Callable[[], ModelProvider]] = None,
+                 extra_factories: Optional[
+                     List[Tuple[str, Callable[[], ModelProvider]]]] = None,
+                 entries: Optional[
+                     List[Tuple[str, Callable[[], ModelProvider]]]] = None):
+        if entries is None:
+            entries = [("kodra", local_factory), ("gemini", gemini_factory)]
+            entries.extend(extra_factories or [])
+        super().__init__(entries, mode_name="hybrid")
 
 
 class ScriptedProvider(ModelProvider):
@@ -604,20 +857,40 @@ class ScriptedProvider(ModelProvider):
         return self._responses.pop(0)
 
 
+def _external_chain_entries(
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+) -> List[Tuple[str, Callable[[], ModelProvider]]]:
+    """Configured external brains in fallback order: Gemini -> Groq ->
+    OpenRouter. A brain joins only when its key is set (Gemini also
+    when an explicit api_key is passed)."""
+    entries: List[Tuple[str, Callable[[], ModelProvider]]] = []
+    if api_key or os.environ.get("GEMINI_API_KEY"):
+        entries.append(("gemini",
+                        lambda: GeminiProvider(api_key=api_key, model=model)))
+    if os.environ.get("GROQ_API_KEY"):
+        entries.append(("groq", lambda: GroqProvider()))
+    if os.environ.get("OPENROUTER_API_KEY"):
+        entries.append(("openrouter", lambda: OpenRouterProvider()))
+    return entries
+
+
 def build_provider(name: Optional[str] = None, model: Optional[str] = None,
                    api_key: Optional[str] = None,
                    local_factory: Optional[Callable[[], ModelProvider]] = None,
                    ) -> ModelProvider:
     """Factory honoring KODRA_AGENT_PROVIDER (default gemini).
 
+    gemini mode: external fallback chain Gemini -> Groq -> OpenRouter
+    (configured keys only; a Gemini 429/quota failure moves on).
+    hybrid mode: KodraGPT first, then that same external chain.
+    kodra mode: local checkpoint only, no external fallback.
     kodra/hybrid resolve the local provider via agent/local_kodra.py,
     which reuses the backend's loaded model when registered and
     otherwise lazy-loads the checkpoint from disk (singleton). Tests may
     inject local_factory to avoid torch entirely.
     """
     mode = resolve_provider_mode(name)
-    if mode == "gemini":
-        return GeminiProvider(api_key=api_key, model=model)
 
     def make_local() -> ModelProvider:
         if local_factory is not None:
@@ -627,7 +900,19 @@ def build_provider(name: Optional[str] = None, model: Optional[str] = None,
 
     if mode == "kodra":
         return make_local()
-    return HybridProvider(
-        local_factory=make_local,
-        gemini_factory=lambda: GeminiProvider(api_key=api_key, model=model),
-    )
+
+    external = _external_chain_entries(model=model, api_key=api_key)
+    if mode == "gemini":
+        if not external:
+            # Preserve the helpful setup error when nothing is configured.
+            return GeminiProvider(api_key=api_key, model=model)
+        if len(external) == 1 and external[0][0] == "gemini":
+            return GeminiProvider(api_key=api_key, model=model)
+        return FallbackChainProvider(external, mode_name="gemini")
+
+    # hybrid: local first; external chain may be empty (local-only
+    # until a key is added - failures then surface the local error).
+    entries: List[Tuple[str, Callable[[], ModelProvider]]] = [
+        ("kodra", make_local)]
+    entries.extend(external)
+    return HybridProvider(entries=entries)

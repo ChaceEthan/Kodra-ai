@@ -105,6 +105,10 @@ def _cmd_status(workspace: str, out: Callable[[str], None]) -> int:
     out(f"Provider mode: {mode} (KODRA_AGENT_PROVIDER; default gemini)")
     out(f"Gemini model: {os.environ.get('KODRA_AGENT_MODEL') or 'gemini-3.5-flash-lite'}")
     out(f"GEMINI_API_KEY: {'set' if os.environ.get('GEMINI_API_KEY') else 'not set'}")
+    out(f"GROQ_API_KEY: {'set' if os.environ.get('GROQ_API_KEY') else 'not set'}"
+        " (fallback after Gemini)")
+    out(f"OPENROUTER_API_KEY: {'set' if os.environ.get('OPENROUTER_API_KEY') else 'not set'}"
+        " (fallback after Groq)")
     out(f"Workspace: {os.path.abspath(workspace)}")
     out(f"Require tool approval: {runtime_cfg.require_tool_approval}")
     out(f"Terminal tools enabled: {runtime_cfg.enable_terminal_tools}")

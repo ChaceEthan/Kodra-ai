@@ -337,7 +337,12 @@ def agent_status():
     """Real, unembellished status of the Kodra Agent and its brain:
     KODRA_AGENT_PROVIDER=gemini|kodra|hybrid (default gemini). Local
     KodraGPT tool-calling is experimental (256-token context)."""
-    from agent.providers import ProviderError, last_brain_used, resolve_provider_mode
+    from agent.providers import (
+        ProviderError,
+        configured_fallback_providers,
+        last_brain_used,
+        resolve_provider_mode,
+    )
     from agent.runtime import KODRA_AGENT_RUNTIME_STATUS
     from agent.tool_registry import TOOL_REGISTRY
 
@@ -347,11 +352,15 @@ def agent_status():
     except ProviderError as e:
         provider_mode, mode_error = "invalid", str(e)
     gemini_configured = bool(os.environ.get("GEMINI_API_KEY"))
+    groq_configured = bool(os.environ.get("GROQ_API_KEY"))
+    openrouter_configured = bool(os.environ.get("OPENROUTER_API_KEY"))
+    external_configured = (gemini_configured or groq_configured
+                           or openrouter_configured)
     kodra_ready = bool(state.trained_checkpoint_loaded)
     provider_configured = {
-        "gemini": gemini_configured,
+        "gemini": external_configured,
         "kodra": kodra_ready,
-        "hybrid": gemini_configured or kodra_ready,
+        "hybrid": external_configured or kodra_ready,
     }.get(provider_mode, False)
     return {
         "success": True,
@@ -360,14 +369,19 @@ def agent_status():
         "runtime_loop_note": (
             "Brain: KODRA_AGENT_PROVIDER=gemini (default), kodra "
             "(experimental local checkpoint, 256-token context, strict "
-            "JSON steps), or hybrid (KodraGPT first, Gemini fallback on "
-            "invalid JSON / no checkpoint / context overflow)."
+            "JSON steps), or hybrid (KodraGPT first). External fallback "
+            "chain Gemini -> Groq -> OpenRouter (configured keys only) "
+            "applies in gemini and hybrid modes, e.g. on Gemini quota."
         ),
         "agent_loop_provider": provider_mode,
         "provider_mode": provider_mode,
         "provider_mode_error": mode_error,
         "last_brain_used": last_brain_used(),
         "gemini_configured": gemini_configured,
+        "groq_configured": groq_configured,
+        "openrouter_configured": openrouter_configured,
+        # Configured external brains in fallback order (names only).
+        "fallback_providers": configured_fallback_providers(),
         "kodra_checkpoint_loaded": kodra_ready,
         "kodra_context_length": state.config.model.context_length,
         # Boolean only - never expose the key itself.
