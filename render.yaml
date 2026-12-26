@@ -48,8 +48,11 @@ services:
       - key: GITHUB_TOKEN
         sync: false
       # Public API v1 (API.md): hybrid agent answers /v1/chat/completions.
-      # NOTE: key storage is a JSON file on ephemeral disk - demo only
-      # until moved to Postgres/Supabase.
+      # Persistent Postgres for customer keys/usage/billing claims
+      # (DATABASE.md): Supabase pooler URI, entered in Render only.
+      # Without it, storage falls back to ephemeral JSON files.
+      - key: DATABASE_URL
+        sync: false
       - key: KODRA_PUBLIC_API_MODE
         value: agent
       # Paddle billing (BILLING.md): merchant-of-record subscriptions.

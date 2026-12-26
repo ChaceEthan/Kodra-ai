@@ -18,10 +18,10 @@ and handles VAT/sales tax. Kodra never sees card details. Flow:
    to the free quota (the key keeps working); past_due keeps access
    (grace period) and only marks the status.
 
-Storage is JSON files (keys + claims), same ephemeral-disk warning as
-public_api.py: on Render free a restart wipes customer keys AND pending
-claims. Move both stores to Postgres/Supabase before real launch.
-See BILLING.md for setup. Stdlib only.
+Storage: Postgres when DATABASE_URL is set (production), else JSON
+files for local dev — only the JSON fallback is ephemeral on Render
+free (a restart wipes keys and pending claims). See DATABASE.md and
+BILLING.md. Stdlib only.
 """
 import hashlib
 import hmac
@@ -69,11 +69,13 @@ def billing_config(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     }
 
 
-def config_body(config: Dict[str, Any]) -> Dict[str, Any]:
+def config_body(config: Dict[str, Any], storage: str = "file") -> Dict[str, Any]:
     """Public config: no secrets. The client token is publishable by
     Paddle's design, but it is only handed out by checkout-session."""
     return {
         "enabled": config["enabled"],
+        # "postgres" (persistent) or "file" (ephemeral JSON fallback).
+        "storage": storage,
         "environment": config["environment"],
         "plans": {
             plan: {
@@ -99,108 +101,99 @@ def _hash_claim(claim_id: str) -> str:
 
 
 class ClaimStore:
-    """JSON-file store for checkout claims. Claim ids are stored hashed;
-    the plaintext API key lives here only between webhook activation and
-    the customer's single claim, then it is wiped. File is chmod 600."""
+    """Checkout claims over server/storage.py (Postgres when
+    DATABASE_URL is set, else JSON file). Claim ids are stored hashed;
+    the plaintext API key lives here only between webhook activation
+    and the customer's single claim, then it is wiped."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: Optional[str] = None, backend: Any = None):
+        if backend is None:
+            from server.storage import JsonStorage
+            backend = JsonStorage(claims_path=path)
         self.path = path
-        self._lock = threading.Lock()
+        self.backend = backend
+        self.storage_kind = getattr(backend, "kind", "file")
 
-    def _load(self) -> List[Dict[str, Any]]:
+    def _call(self, fn, *args):
+        from server.storage import StorageError
         try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            return []
-        claims = data.get("claims") if isinstance(data, dict) else None
-        return claims if isinstance(claims, list) else []
-
-    def _save(self, claims: List[Dict[str, Any]]) -> None:
-        directory = os.path.dirname(os.path.abspath(self.path))
-        os.makedirs(directory, exist_ok=True)
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"claims": claims}, f, indent=2)
-        os.replace(tmp, self.path)
-        try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+            return fn(*args)
+        except StorageError:
+            raise PublicApiError(
+                503, "storage_unavailable",
+                "Kodra storage is unavailable right now. "
+                "Try again in a minute.") from None
 
     def create(self, email: str, plan: str,
                now: Optional[float] = None) -> str:
         now = time.time() if now is None else now
         claim_id = secrets.token_urlsafe(32)
-        with self._lock:
-            claims = [c for c in self._load()
-                      if float(c.get("expires_at") or 0) > now
-                      or c.get("status") == "claimed"]
-            claims.append({
-                "claim_hash": _hash_claim(claim_id),
-                "email": email,
-                "plan": plan,
-                "status": "pending",
-                "api_key": None,
-                "key_id": None,
-                "created_at": now,
-                "expires_at": now + CLAIM_TTL_SECONDS,
-            })
-            self._save(claims)
+        self._call(self.backend.claim_prune, now)
+        self._call(self.backend.claim_insert, {
+            "claim_hash": _hash_claim(claim_id),
+            "email": email,
+            "plan": plan,
+            "status": "pending",
+            "api_key": None,
+            "key_id": None,
+            "created_at": now,
+            "expires_at": now + CLAIM_TTL_SECONDS,
+        })
         return claim_id
 
     def find(self, claim_id: str) -> Optional[Dict[str, Any]]:
         digest = _hash_claim(claim_id or "")
-        with self._lock:
-            for claim in self._load():
-                if hmac.compare_digest(str(claim.get("claim_hash", "")),
-                                       digest):
-                    return dict(claim)
+        claim = self._call(self.backend.claim_get_by_hash, digest)
+        if claim and hmac.compare_digest(
+                str(claim.get("claim_hash", "")), digest):
+            return dict(claim)
         return None
 
     def update(self, claim_hash: str, **fields: Any) -> None:
-        with self._lock:
-            claims = self._load()
-            for claim in claims:
-                if claim.get("claim_hash") == claim_hash:
-                    claim.update(fields)
-                    self._save(claims)
-                    return
+        def transition(claim):
+            if claim is None:
+                return None, False, None
+            claim.update(fields)
+            return None, True, None
+        self._call(self.backend.mutate_claim, claim_hash, transition)
 
     def claim_once(self, claim_id: str,
                    now: Optional[float] = None) -> Dict[str, Any]:
-        """Return the API key exactly once, then wipe the plaintext."""
+        """Return the API key exactly once, then wipe the plaintext.
+        Atomic on both backends (lock / SELECT ... FOR UPDATE), so two
+        concurrent polls can never both receive the key."""
         now = time.time() if now is None else now
         digest = _hash_claim(claim_id or "")
-        with self._lock:
-            claims = self._load()
-            for claim in claims:
-                if not hmac.compare_digest(
-                        str(claim.get("claim_hash", "")), digest):
-                    continue
-                if claim.get("status") == "claimed":
-                    return {"status": "claimed"}
-                if float(claim.get("expires_at") or 0) <= now:
-                    claim["api_key"] = None  # never leave plaintext lying
-                    claim["status"] = "expired"
-                    self._save(claims)
-                    raise PublicApiError(
-                        410, "claim_expired",
-                        "This checkout link has expired. If you paid, "
-                        "contact support and we will issue your key.")
-                if claim.get("status") == "paid" and claim.get("api_key"):
-                    api_key = claim["api_key"]
-                    plan = claim.get("plan")
-                    claim["api_key"] = None
-                    claim["status"] = "claimed"
-                    self._save(claims)
-                    return {"status": "ready", "api_key": api_key,
-                            "plan": plan,
-                            "warning": "Copy this key now - it is shown "
-                                       "once and stored only as a hash."}
-                return {"status": "pending"}
-        raise PublicApiError(404, "claim_not_found",
-                             "Unknown checkout claim.")
+
+        def transition(claim):
+            if claim is None or not hmac.compare_digest(
+                    str(claim.get("claim_hash", "")), digest):
+                return None, False, PublicApiError(
+                    404, "claim_not_found", "Unknown checkout claim.")
+            if claim.get("status") == "claimed":
+                return {"status": "claimed"}, False, None
+            if float(claim.get("expires_at") or 0) <= now:
+                claim["api_key"] = None  # never leave plaintext lying
+                claim["status"] = "expired"
+                return None, True, PublicApiError(
+                    410, "claim_expired",
+                    "This checkout link has expired. If you paid, "
+                    "contact support and we will issue your key.")
+            if claim.get("status") == "paid" and claim.get("api_key"):
+                api_key = claim["api_key"]
+                plan = claim.get("plan")
+                claim["api_key"] = None
+                claim["status"] = "claimed"
+                return {"status": "ready", "api_key": api_key,
+                        "plan": plan,
+                        "warning": "Copy this key now - it is shown "
+                                   "once and stored only as a hash."}, True, None
+            return {"status": "pending"}, False, None
+        result, error = self._call(self.backend.mutate_claim, digest,
+                                   transition)
+        if error is not None:
+            raise error
+        return result
 
 
 class CheckoutRateLimiter:

@@ -162,8 +162,9 @@ External developers can call Kodra over a versioned, OpenAI-compatible-ish
 `kodra_live_…` keys with scopes, monthly quota, and rate limits; admin key
 management in the dashboard **API** tab). Paid plans are sold through
 **Paddle** subscriptions (checkout on the API page, keys issued by
-webhook). See [API.md](API.md) and [BILLING.md](BILLING.md) — including
-the storage warning before selling access.
+webhook). Keys, usage, and billing claims persist in **Postgres when
+`DATABASE_URL` is set** (JSON-file fallback for local dev). See
+[API.md](API.md), [BILLING.md](BILLING.md), and [DATABASE.md](DATABASE.md).
 
 The dashboard also has an **Agent Chat** tab (`POST /api/agent/run`,
 API-key protected) that runs the same loop server-side with the

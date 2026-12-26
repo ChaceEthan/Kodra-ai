@@ -9,8 +9,8 @@ OpenAI-compatible-ish chat API for external developers. Model: **`kodra-1`**.
 > assistant that can read the server workspace — not a frontier model.
 > Billing is **Paddle** (merchant of record): subscribe on the dashboard
 > API page and the key is issued by webhook — see [BILLING.md](BILLING.md).
-> Key storage must still move to Postgres/Supabase before selling access
-> for real (see [Storage warning](#storage-warning-read-before-selling)).
+> Keys/usage persist in **Postgres when `DATABASE_URL` is set** — see
+> [DATABASE.md](DATABASE.md) and set it before selling access for real.
 
 Base URL (production): `https://kodra-ai.onrender.com`
 Local: `http://localhost:3000`
@@ -194,21 +194,27 @@ OpenAI-shaped: `{"error": {"message": "…", "type": "…", "code": "…"}}`.
 | Env var | Default | Meaning |
 |---|---|---|
 | `KODRA_API_KEY` | — | Admin key for `/v1/admin/keys` (required there) |
-| `KODRA_API_KEYS_FILE` | `kodra-core/api_keys.json` | Hashed key + usage store |
+| `DATABASE_URL` | — | Postgres for keys/usage/claims (persistent; DATABASE.md). Unset = JSON file fallback |
+| `KODRA_API_KEYS_FILE` | `kodra-core/api_keys.json` | JSON fallback store (only when `DATABASE_URL` unset); imported once into Postgres |
 | `KODRA_PUBLIC_API_MODE` | `agent` | `agent` = hybrid Ask mode; `generate` = direct KodraGPT |
 | `KODRA_AGENT_PROVIDER` | `gemini` | Agent brain: `gemini` \| `kodra` \| `hybrid` (production: `hybrid`) |
 | `PADDLE_*` | — | Billing (environment, client token, webhook secret, price ids); see BILLING.md |
 
-## Storage warning (read before selling)
+## Storage (read before selling)
 
-Keys and usage counters live in one JSON file. On Render's free plan the
-disk is **ephemeral**: a restart/redeploy wipes every customer key and
-counter. That is acceptable for demos and your own testing only.
+With `DATABASE_URL` set, keys, usage counters, and billing claims live
+in Postgres and survive restarts/redeploys (setup: [DATABASE.md](DATABASE.md);
+verify `"storage": "postgres"` at `/api/billing/config`). Without it,
+they live in JSON files — on Render's free plan that disk is
+**ephemeral** and a restart wipes every customer key. JSON fallback is
+for local dev/demos only. If Postgres is configured but unreachable,
+the API returns `503 storage_unavailable` instead of silently writing
+to ephemeral disk.
 
 Before charging anyone:
 
-1. Move `ApiKeyStore` (`kodra-core/server/public_api.py`) to
-   Postgres/Supabase — the class interface is the seam.
+1. Set `DATABASE_URL` (Supabase/Neon) and run the persistence test in
+   DATABASE.md.
 2. Billing is wired (Paddle checkout + webhooks, BILLING.md); add
    self-serve signup/accounts so customers can recover lost keys.
 3. Run on a paid instance (the free plan sleeps and allows one agent run

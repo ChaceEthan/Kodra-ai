@@ -17,12 +17,10 @@ shown exactly once at creation, and are stored only as SHA-256 hashes.
 Each key has scopes, a plan, a monthly request quota, a per-minute rate
 limit, and per-month usage counters (requests + estimated tokens).
 
-Storage is a JSON file (KODRA_API_KEYS_FILE). That is fine for local dev
-and a single small instance, but WARNING: on Render's free plan the disk
-is ephemeral, so keys and usage counters are lost on restart/redeploy.
-Before selling access, move this store to Postgres/Supabase (the
-ApiKeyStore interface is the seam). Billing is Paddle (server/billing.py,
-BILLING.md); storage is still the ephemeral JSON file.
+Storage: Postgres when DATABASE_URL is set (production; survives
+restarts — see DATABASE.md), else a JSON file (KODRA_API_KEYS_FILE) for
+local dev. WARNING: only the JSON fallback is ephemeral on Render's
+free plan. Billing is Paddle (server/billing.py, BILLING.md).
 
 The chat completer is injected by backend.py (hybrid agent in read-only
 Ask mode by default, or direct KodraGPT generation), so tests drive this
@@ -30,8 +28,6 @@ module with a mock and no torch/network.
 """
 import hashlib
 import hmac
-import json
-import os
 import secrets
 import threading
 import time
@@ -114,38 +110,33 @@ def extract_api_key(authorization: Optional[str],
 
 
 class ApiKeyStore:
-    """JSON-file store for hashed per-user keys + monthly usage.
+    """Hashed per-user keys + monthly usage, over server/storage.py.
 
-    One process, one lock, atomic replace on write. See module docstring
-    for the ephemeral-disk warning and the Postgres/Supabase next step.
+    Backend is Postgres when DATABASE_URL is set, else the JSON file at
+    ``path`` (local dev; ephemeral on Render free — see DATABASE.md).
+    If Postgres is configured but unreachable, operations raise a
+    friendly 503 instead of silently falling back to ephemeral disk.
     """
 
-    def __init__(self, path: str):
+    def __init__(self, path: Optional[str] = None, backend: Any = None):
+        if backend is None:
+            from server.storage import JsonStorage
+            backend = JsonStorage(keys_path=path)
         self.path = path
-        self._lock = threading.Lock()
+        self.backend = backend
+        self.storage_kind = getattr(backend, "kind", "file")
         self._rate_windows: Dict[str, List[float]] = {}
+        self._rate_lock = threading.Lock()
 
-    # -- persistence ---------------------------------------------------
-    def _load(self) -> List[Dict[str, Any]]:
+    def _call(self, fn, *args):
+        from server.storage import StorageError
         try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            return []
-        keys = data.get("keys") if isinstance(data, dict) else None
-        return keys if isinstance(keys, list) else []
-
-    def _save(self, keys: List[Dict[str, Any]]) -> None:
-        directory = os.path.dirname(os.path.abspath(self.path))
-        os.makedirs(directory, exist_ok=True)
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"keys": keys}, f, indent=2)
-        os.replace(tmp, self.path)
-        try:
-            os.chmod(self.path, 0o600)  # hashes only, but still private
-        except OSError:
-            pass
+            return fn(*args)
+        except StorageError:
+            raise PublicApiError(
+                503, "storage_unavailable",
+                "Kodra storage is unavailable right now. "
+                "Try again in a minute.") from None
 
     # -- admin ---------------------------------------------------------
     def create_key(self, name: str, owner: str = "", plan: str = DEFAULT_PLAN,
@@ -205,37 +196,34 @@ class ApiKeyStore:
             "last_used_at": None,
             "usage": {},
         }
-        with self._lock:
-            keys = self._load()
-            keys.append(record)
-            self._save(keys)
+        self._call(self.backend.key_insert, record)
         return public_record(record), plaintext
 
     def list_keys(self) -> List[Dict[str, Any]]:
-        with self._lock:
-            return [public_record(k) for k in self._load()]
+        return [public_record(k) for k in self._call(self.backend.key_all)]
 
     def revoke_key(self, key_id: str) -> Dict[str, Any]:
-        with self._lock:
-            keys = self._load()
-            for record in keys:
-                if record.get("id") == key_id:
-                    if not record.get("revoked_at"):
-                        record["revoked_at"] = _now_iso()
-                        self._save(keys)
-                    return public_record(record)
-        raise PublicApiError(404, "key_not_found", f"No API key with id {key_id!r}.")
+        def transition(record):
+            if record is None:
+                return None, False, PublicApiError(
+                    404, "key_not_found", f"No API key with id {key_id!r}.")
+            changed = not record.get("revoked_at")
+            if changed:
+                record["revoked_at"] = _now_iso()
+            return public_record(record), changed, None
+        result, error = self._call(self.backend.mutate_key, key_id, transition)
+        if error is not None:
+            raise error
+        return result
 
     # -- billing (Paddle; see server/billing.py) -----------------------
     def find_by_subscription(self, subscription_id: Optional[str],
                              ) -> Optional[Dict[str, Any]]:
         if not subscription_id:
             return None
-        with self._lock:
-            for record in self._load():
-                if record.get("paddle_subscription_id") == subscription_id:
-                    return dict(record)
-        return None
+        record = self._call(self.backend.key_get_by_subscription,
+                            subscription_id)
+        return dict(record) if record else None
 
     def update_key(self, key_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         """Update billing fields on a key. Changing plan also resets
@@ -243,22 +231,21 @@ class ApiKeyStore:
         allowed = {"plan", "owner_email", "paddle_customer_id",
                    "paddle_subscription_id", "subscription_status",
                    "current_period_end"}
-        with self._lock:
-            keys = self._load()
-            for record in keys:
-                if record.get("id") != key_id:
-                    continue
-                for field, value in fields.items():
-                    if field in allowed and value is not None:
-                        record[field] = value
-                plan = record.get("plan")
-                if "plan" in fields and plan in PLANS:
-                    record["monthly_quota"] = PLANS[plan]["monthly_quota"]
-                    record["rate_limit_per_minute"] = \
-                        PLANS[plan]["rate_limit_per_minute"]
-                self._save(keys)
-                return public_record(record)
-        return None
+
+        def transition(record):
+            if record is None:
+                return None, False, None
+            for field, value in fields.items():
+                if field in allowed and value is not None:
+                    record[field] = value
+            plan = record.get("plan")
+            if "plan" in fields and plan in PLANS:
+                record["monthly_quota"] = PLANS[plan]["monthly_quota"]
+                record["rate_limit_per_minute"] = \
+                    PLANS[plan]["rate_limit_per_minute"]
+            return public_record(record), True, None
+        result, _ = self._call(self.backend.mutate_key, key_id, transition)
+        return result
 
     # -- auth / limits -------------------------------------------------
     def authenticate(self, plaintext: Optional[str]) -> Dict[str, Any]:
@@ -268,13 +255,13 @@ class ApiKeyStore:
                 "Send your Kodra API key as 'Authorization: Bearer "
                 "kodra_live_...' (or X-API-Key).")
         digest = hash_key(plaintext)
-        with self._lock:
-            for record in self._load():
-                if hmac.compare_digest(str(record.get("key_hash", "")), digest):
-                    if record.get("revoked_at"):
-                        raise PublicApiError(401, "revoked_api_key",
-                                             "This API key has been revoked.")
-                    return record
+        record = self._call(self.backend.key_get_by_hash, digest)
+        if record and hmac.compare_digest(
+                str(record.get("key_hash", "")), digest):
+            if record.get("revoked_at"):
+                raise PublicApiError(401, "revoked_api_key",
+                                     "This API key has been revoked.")
+            return record
         raise PublicApiError(401, "invalid_api_key", "Invalid Kodra API key.")
 
     def require_scope(self, record: Dict[str, Any], scope: str) -> None:
@@ -289,7 +276,7 @@ class ApiKeyStore:
         limit = int(record.get("rate_limit_per_minute") or 0)
         if limit < 1:
             return
-        with self._lock:
+        with self._rate_lock:
             window = [t for t in self._rate_windows.get(record["id"], [])
                       if now - t < 60.0]
             if len(window) >= limit:
@@ -326,22 +313,23 @@ class ApiKeyStore:
     def record_usage(self, key_id: str, prompt_tokens: int,
                      completion_tokens: int) -> Dict[str, int]:
         month = _month_key()
-        with self._lock:
-            keys = self._load()
-            for record in keys:
-                if record.get("id") == key_id:
-                    usage = record.setdefault("usage", {}).setdefault(month, {
-                        "requests": 0, "prompt_tokens": 0,
-                        "completion_tokens": 0, "total_tokens": 0})
-                    usage["requests"] += 1
-                    usage["prompt_tokens"] += prompt_tokens
-                    usage["completion_tokens"] += completion_tokens
-                    usage["total_tokens"] += prompt_tokens + completion_tokens
-                    record["last_used_at"] = _now_iso()
-                    self._save(keys)
-                    return self.month_usage(record, month)
-        return {"requests": 0, "prompt_tokens": 0,
-                "completion_tokens": 0, "total_tokens": 0}
+        empty = {"requests": 0, "prompt_tokens": 0,
+                 "completion_tokens": 0, "total_tokens": 0}
+
+        def transition(record):
+            if record is None:
+                return dict(empty), False, None
+            usage = record.setdefault("usage", {}).setdefault(month, {
+                "requests": 0, "prompt_tokens": 0,
+                "completion_tokens": 0, "total_tokens": 0})
+            usage["requests"] += 1
+            usage["prompt_tokens"] += prompt_tokens
+            usage["completion_tokens"] += completion_tokens
+            usage["total_tokens"] += prompt_tokens + completion_tokens
+            record["last_used_at"] = _now_iso()
+            return self.month_usage(record, month), True, None
+        result, _ = self._call(self.backend.mutate_key, key_id, transition)
+        return result
 
 
 def public_record(record: Dict[str, Any]) -> Dict[str, Any]:

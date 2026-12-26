@@ -391,6 +391,9 @@ def agent_status():
         "autonomous_mutation_requires_trained_checkpoint": True,
         "autonomous_mutation_requires_trained_checkpoint_or_external_provider": True,
         "repository_vector_index_status": "NOT_YET_IMPLEMENTED",
+        # "postgres" = keys/claims persistent (DATABASE_URL set);
+        # "file" = ephemeral JSON fallback. Kind only, never the URL.
+        "storage": _storage_kind(),
         "vector_db_provider": RUNTIME.vector_db_provider,
     }
 
@@ -544,10 +547,29 @@ def github_fix_status(job_id: str):
 
 # --- Public API v1 (per-user keys; see API.md) ---
 # Logic (auth/scopes/quota/rate/usage, OpenAI-shaped bodies) lives in
-# server/public_api.py; these routes are thin wrappers. Keys are stored
-# hashed in KODRA_API_KEYS_FILE - ephemeral on Render free, so move to
-# Postgres/Supabase before selling access (see API.md).
+# server/public_api.py; these routes are thin wrappers. Storage is
+# Postgres when DATABASE_URL is set (persistent; DATABASE.md), else
+# hashed keys in KODRA_API_KEYS_FILE (ephemeral on Render free).
 _api_key_store = None
+_storage = None
+
+
+def _storage_kind() -> str:
+    from server.storage import storage_kind
+    return storage_kind()
+
+
+def _get_storage():
+    global _storage
+    if _storage is None:
+        from server.storage import make_storage
+
+        _storage = make_storage(
+            keys_path=os.environ.get("KODRA_API_KEYS_FILE") or os.path.join(
+                SYS_DIR, "api_keys.json"),
+            claims_path=os.environ.get("KODRA_BILLING_FILE") or os.path.join(
+                SYS_DIR, "billing_claims.json"))
+    return _storage
 
 
 def _get_api_key_store():
@@ -555,9 +577,7 @@ def _get_api_key_store():
     if _api_key_store is None:
         from server.public_api import ApiKeyStore
 
-        path = os.environ.get("KODRA_API_KEYS_FILE") or os.path.join(
-            SYS_DIR, "api_keys.json")
-        _api_key_store = ApiKeyStore(path)
+        _api_key_store = ApiKeyStore(backend=_get_storage())
     return _api_key_store
 
 
@@ -778,9 +798,7 @@ def _get_billing():
                                 billing_config)
 
     if _claim_store is None:
-        path = os.environ.get("KODRA_BILLING_FILE") or os.path.join(
-            SYS_DIR, "billing_claims.json")
-        _claim_store = ClaimStore(path)
+        _claim_store = ClaimStore(backend=_get_storage())
         _checkout_limiter = CheckoutRateLimiter()
     return billing_config(), _claim_store, _checkout_limiter
 
@@ -797,7 +815,7 @@ def billing_config_route():
     from server.billing import config_body
 
     config, _, _ = _get_billing()
-    return config_body(config)
+    return config_body(config, storage=_storage_kind())
 
 
 @app.post("/api/billing/checkout-session")
