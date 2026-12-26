@@ -419,6 +419,11 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                         <>
                           <TypingText
                             text={(() => { const text = entry.result?.final_answer || entry.result?.message || "";
+                            // A persisted "..." placeholder (or empty
+                            // answer) must resolve to a real state,
+                            // not sit in history forever.
+                            if (!text.trim() || text.trim().replace(/[.\u2026\s]/g, "") === "")
+                              return "Kodra couldn't complete that. Please try again.";
                             return !developerMode && (entry.result?.success === false || hasInternals(text))
                               ? friendlyError(text) : text; })()}
                             animate={i >= initialEntryCount}

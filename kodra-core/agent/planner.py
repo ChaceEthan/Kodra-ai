@@ -76,6 +76,12 @@ class Planner:
             final = obj["final"]
             if not isinstance(final, str) or not final.strip():
                 raise PlannerError('"final" must be a non-empty string.')
+            if final.strip().strip(".… ") == "" or final.strip() in ("...", "…"):
+                # Model copied the {"final": "..."} template literally;
+                # that persisted in chat history as a stuck "..." entry.
+                raise PlannerError(
+                    '"final" was a placeholder. Reply with the real final '
+                    'answer text, or a tool call.')
             return ParsedStep(final_answer=final)
 
         tool_name = obj.get("tool")
