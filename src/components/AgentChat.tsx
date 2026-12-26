@@ -62,7 +62,7 @@ const EXAMPLES = [
   "How does training work in this project?",
   "Explain the agent loop architecture",
   "Where is the tokenizer implemented?",
-  "Fix the most important bug you find",
+  "What is the most important bug or risk in this codebase?",
 ];
 
 const FIX_EXAMPLES = [
@@ -415,7 +415,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                             onDone={() => markTypedDone(i)}
                             className="text-[15px] leading-relaxed text-slate-100"
                           />
-                          {entry.result &&
+                          {developerMode &&
+                            entry.result &&
                             toolsUsed(entry.result.steps).length > 0 &&
                             (i < initialEntryCount || typedDone.has(i)) && (
                             <details className="mt-3">

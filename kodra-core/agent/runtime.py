@@ -286,6 +286,17 @@ class AgentRuntime:
                     f"SYSTEM REMINDER: that was the same '{request.tool_name}' "
                     "call with the same arguments as before. Do not repeat "
                     "calls - use what you already learned.")
+            if read_only and max_steps - step_number <= 2:
+                # Ask mode is step-capped: wrap up with what was
+                # learned instead of exploring until the budget
+                # runs out and the user gets a generic failure.
+                reminders.append(
+                    "SYSTEM REMINDER: only "
+                    f"{max_steps - step_number} step(s) left. Stop "
+                    "exploring now and reply with "
+                    '{"final": "..."} summarizing your findings so '
+                    "far and answering the question as well as you "
+                    "can with what you already learned.")
             if not read_only and not files_changed and read_only_steps >= _EXPLORATION_BUDGET:
                 remaining = max_steps - step_number
                 if remaining <= 4:
