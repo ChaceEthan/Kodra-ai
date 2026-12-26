@@ -77,7 +77,16 @@ async function startServer() {
   // Behind Render's proxy, req.ip should be the real client for rate limits.
   app.set("trust proxy", 1);
 
-  app.use(express.json({ limit: "10mb" }));
+  // Keep the exact raw bytes: Paddle webhook signatures are HMACs over the
+  // raw body, so re-serializing parsed JSON would break verification.
+  app.use(
+    express.json({
+      limit: "10mb",
+      verify: (req: any, _res, buf) => {
+        req.rawBody = buf;
+      },
+    })
+  );
 
   // Minimal same-origin-friendly CORS guard for the gateway itself. The
   // frontend is normally served by this same process, so this mostly
@@ -206,13 +215,24 @@ async function startServer() {
       if (req.headers.authorization) headers["Authorization"] = req.headers.authorization;
       const xApiKey = req.headers["x-api-key"];
       if (typeof xApiKey === "string") headers["X-API-Key"] = xApiKey;
+      // Paddle webhook auth is its HMAC signature header (no admin key).
+      const paddleSignature = req.headers["paddle-signature"];
+      if (typeof paddleSignature === "string") headers["Paddle-Signature"] = paddleSignature;
+      if (req.ip) headers["X-Forwarded-For"] = req.ip;
       const options: RequestInit = {
         method: req.method,
         headers,
         signal: controller.signal,
       };
       if (req.method !== "GET" && req.method !== "HEAD") {
-        options.body = JSON.stringify(req.body);
+        // Forward exact bytes when we have them (webhook signatures);
+        // agentRunGate mutates req.body, so only trust rawBody untouched
+        // for the billing webhook.
+        const rawBody = (req as any).rawBody as Buffer | undefined;
+        options.body =
+          req.originalUrl.startsWith("/api/billing/paddle/webhook") && rawBody
+            ? new Uint8Array(rawBody)
+            : JSON.stringify(req.body);
       }
       const pyRes = await fetch(url, options);
       const text = await pyRes.text();
@@ -320,6 +340,12 @@ async function startServer() {
   app.delete("/v1/admin/keys/:keyId", requireApiKey, proxyToPy);
   // Gateway path differs from the backend's /api/health, so pass it
   // explicitly instead of proxying the request path (which 404s upstream).
+  // Paddle billing (BILLING.md): public by design - claim_id is a random
+  // secret, webhook is HMAC-signature authenticated at the backend.
+  app.get("/api/billing/config", proxyToPy);
+  app.post("/api/billing/checkout-session", proxyToPy);
+  app.get("/api/billing/claim/:claimId", proxyToPy);
+  app.post("/api/billing/paddle/webhook", proxyToPy);
   app.get("/api/backend-health", (req, res) => proxyRequest(req, res, "/api/health"));
 
   // Gateway-level health check: real state only, no fabricated fields.

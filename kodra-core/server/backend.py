@@ -7,7 +7,7 @@ import threading
 import subprocess
 import torch
 from typing import Optional, List, Dict, Any
-from fastapi import Body, Depends, FastAPI, Header, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -762,6 +762,84 @@ def v1_admin_revoke_key(
         return _get_api_key_store().revoke_key(key_id)
     except PublicApiError as e:
         return _public_error(e)
+
+
+# --- Paddle billing (see BILLING.md) ---
+# Checkout/claim are public by design: the claim_id is a random secret
+# and the webhook is authenticated by Paddle's HMAC signature over the
+# raw body (gateway forwards exact bytes + Paddle-Signature header).
+_claim_store = None
+_checkout_limiter = None
+
+
+def _get_billing():
+    global _claim_store, _checkout_limiter
+    from server.billing import (CheckoutRateLimiter, ClaimStore,
+                                billing_config)
+
+    if _claim_store is None:
+        path = os.environ.get("KODRA_BILLING_FILE") or os.path.join(
+            SYS_DIR, "billing_claims.json")
+        _claim_store = ClaimStore(path)
+        _checkout_limiter = CheckoutRateLimiter()
+    return billing_config(), _claim_store, _checkout_limiter
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+@app.get("/api/billing/config")
+def billing_config_route():
+    from server.billing import config_body
+
+    config, _, _ = _get_billing()
+    return config_body(config)
+
+
+@app.post("/api/billing/checkout-session")
+def billing_checkout_session(request: Request,
+                             payload: Dict[str, Any] = Body(default={})):
+    from server.billing import create_checkout_session
+    from server.public_api import PublicApiError
+
+    config, claims, limiter = _get_billing()
+    try:
+        return create_checkout_session(config, claims, limiter,
+                                       _client_ip(request), payload)
+    except PublicApiError as e:
+        return _public_error(e)
+
+
+@app.get("/api/billing/claim/{claim_id}")
+def billing_claim(claim_id: str):
+    from server.public_api import PublicApiError
+
+    _, claims, _ = _get_billing()
+    try:
+        return claims.claim_once(claim_id)
+    except PublicApiError as e:
+        return _public_error(e)
+
+
+@app.post("/api/billing/paddle/webhook")
+async def billing_paddle_webhook(request: Request):
+    from server.billing import handle_webhook
+    from server.public_api import PublicApiError
+
+    config, claims, _ = _get_billing()
+    raw_body = await request.body()
+    try:
+        result = handle_webhook(
+            config, _get_api_key_store(), claims, raw_body,
+            request.headers.get("paddle-signature"))
+    except PublicApiError as e:
+        return _public_error(e)
+    logger.info("paddle webhook: %s", result)
+    return result
 
 
 @app.get("/api/model-info")

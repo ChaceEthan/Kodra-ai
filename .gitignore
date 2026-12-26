@@ -71,3 +71,6 @@ credentials.json
 
 # Obsolete pre-rebrand directory kept locally for reference only - never committed
 _archive_isaac-code-ai_obsolete/
+
+kodra-core/billing_claims.json
+billing_claims.json

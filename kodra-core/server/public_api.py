@@ -21,8 +21,8 @@ Storage is a JSON file (KODRA_API_KEYS_FILE). That is fine for local dev
 and a single small instance, but WARNING: on Render's free plan the disk
 is ephemeral, so keys and usage counters are lost on restart/redeploy.
 Before selling access, move this store to Postgres/Supabase (the
-ApiKeyStore interface is the seam) and add billing (Stripe) - neither is
-wired up yet; plans below are placeholders.
+ApiKeyStore interface is the seam). Billing is Paddle (server/billing.py,
+BILLING.md); storage is still the ephemeral JSON file.
 
 The chat completer is injected by backend.py (hybrid agent in read-only
 Ask mode by default, or direct KodraGPT generation), so tests drive this
@@ -42,7 +42,7 @@ MODEL_ID = "kodra-1"
 KEY_PREFIX = "kodra_live_"
 VALID_SCOPES = ("chat", "models", "usage")
 
-# Placeholder plans until billing exists (Stripe is the next step).
+# Plans sold via Paddle (BILLING.md); free is admin/demo only.
 # monthly_quota = chat requests per calendar month (UTC).
 PLANS: Dict[str, Dict[str, Any]] = {
     "free": {"price_usd_month": 0, "monthly_quota": 100, "rate_limit_per_minute": 5},
@@ -152,6 +152,11 @@ class ApiKeyStore:
                    scopes: Optional[List[str]] = None,
                    monthly_quota: Optional[int] = None,
                    rate_limit_per_minute: Optional[int] = None,
+                   owner_email: str = "",
+                   paddle_customer_id: Optional[str] = None,
+                   paddle_subscription_id: Optional[str] = None,
+                   subscription_status: Optional[str] = None,
+                   current_period_end: Optional[str] = None,
                    ) -> Tuple[Dict[str, Any], str]:
         """Returns (public record, plaintext key). Plaintext is returned
         here once and never stored; only its SHA-256 hash is kept."""
@@ -190,6 +195,11 @@ class ApiKeyStore:
             "plan": plan,
             "monthly_quota": quota,
             "rate_limit_per_minute": rate,
+            "owner_email": (owner_email or "").strip().lower(),
+            "paddle_customer_id": paddle_customer_id,
+            "paddle_subscription_id": paddle_subscription_id,
+            "subscription_status": subscription_status,
+            "current_period_end": current_period_end,
             "created_at": _now_iso(),
             "revoked_at": None,
             "last_used_at": None,
@@ -215,6 +225,40 @@ class ApiKeyStore:
                         self._save(keys)
                     return public_record(record)
         raise PublicApiError(404, "key_not_found", f"No API key with id {key_id!r}.")
+
+    # -- billing (Paddle; see server/billing.py) -----------------------
+    def find_by_subscription(self, subscription_id: Optional[str],
+                             ) -> Optional[Dict[str, Any]]:
+        if not subscription_id:
+            return None
+        with self._lock:
+            for record in self._load():
+                if record.get("paddle_subscription_id") == subscription_id:
+                    return dict(record)
+        return None
+
+    def update_key(self, key_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
+        """Update billing fields on a key. Changing plan also resets
+        quota/rate to that plan's defaults. Unknown fields are ignored."""
+        allowed = {"plan", "owner_email", "paddle_customer_id",
+                   "paddle_subscription_id", "subscription_status",
+                   "current_period_end"}
+        with self._lock:
+            keys = self._load()
+            for record in keys:
+                if record.get("id") != key_id:
+                    continue
+                for field, value in fields.items():
+                    if field in allowed and value is not None:
+                        record[field] = value
+                plan = record.get("plan")
+                if "plan" in fields and plan in PLANS:
+                    record["monthly_quota"] = PLANS[plan]["monthly_quota"]
+                    record["rate_limit_per_minute"] = \
+                        PLANS[plan]["rate_limit_per_minute"]
+                self._save(keys)
+                return public_record(record)
+        return None
 
     # -- auth / limits -------------------------------------------------
     def authenticate(self, plaintext: Optional[str]) -> Dict[str, Any]:
@@ -314,6 +358,11 @@ def public_record(record: Dict[str, Any]) -> Dict[str, Any]:
         "created_at": record.get("created_at"),
         "revoked_at": record.get("revoked_at"),
         "last_used_at": record.get("last_used_at"),
+        "owner_email": record.get("owner_email", ""),
+        "paddle_customer_id": record.get("paddle_customer_id"),
+        "paddle_subscription_id": record.get("paddle_subscription_id"),
+        "subscription_status": record.get("subscription_status"),
+        "current_period_end": record.get("current_period_end"),
     }
 
 

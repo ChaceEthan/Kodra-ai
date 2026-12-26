@@ -7,9 +7,10 @@ OpenAI-compatible-ish chat API for external developers. Model: **`kodra-1`**.
 > and tool-calling format. In production the API runs the **hybrid agent**
 > in read-only Ask mode: KodraGPT first, Gemini fallback. Expect a coding
 > assistant that can read the server workspace — not a frontier model.
-> Pricing below is a placeholder; **billing is not wired up yet** (Stripe
-> is the next step), and key storage must move to Postgres/Supabase before
-> selling access (see [Storage warning](#storage-warning-read-before-selling)).
+> Billing is **Paddle** (merchant of record): subscribe on the dashboard
+> API page and the key is issued by webhook — see [BILLING.md](BILLING.md).
+> Key storage must still move to Postgres/Supabase before selling access
+> for real (see [Storage warning](#storage-warning-read-before-selling)).
 
 Base URL (production): `https://kodra-ai.onrender.com`
 Local: `http://localhost:3000`
@@ -160,16 +161,17 @@ Create fields: `name` (required), `owner`, `plan`
 all), `monthly_quota` and `rate_limit_per_minute` (optional overrides of
 the plan defaults).
 
-## Plans (placeholder pricing)
+## Plans
 
 | Plan | Price | Monthly quota | Rate limit |
 |---|---|---|---|
 | Free | $0 | 100 requests | 5/min |
-| Pro | $19/mo* | 5,000 requests | 30/min |
-| Team | $49/mo* | 25,000 requests | 120/min |
+| Pro | $19/mo | 5,000 requests | 30/min |
+| Team | $49/mo | 25,000 requests | 120/min |
 
-\* Not chargeable yet: no Stripe/checkout, no self-serve signup. Today the
-admin creates keys manually (dashboard API tab) and assigns plans by hand.
+Subscribe via Paddle checkout on the dashboard API page (email in, key
+shown once after payment; see [BILLING.md](BILLING.md)). The admin can
+still create keys manually and assign plans by hand.
 
 ## Errors
 
@@ -195,6 +197,7 @@ OpenAI-shaped: `{"error": {"message": "…", "type": "…", "code": "…"}}`.
 | `KODRA_API_KEYS_FILE` | `kodra-core/api_keys.json` | Hashed key + usage store |
 | `KODRA_PUBLIC_API_MODE` | `agent` | `agent` = hybrid Ask mode; `generate` = direct KodraGPT |
 | `KODRA_AGENT_PROVIDER` | `gemini` | Agent brain: `gemini` \| `kodra` \| `hybrid` (production: `hybrid`) |
+| `PADDLE_*` | — | Billing (environment, client token, webhook secret, price ids); see BILLING.md |
 
 ## Storage warning (read before selling)
 
@@ -206,8 +209,8 @@ Before charging anyone:
 
 1. Move `ApiKeyStore` (`kodra-core/server/public_api.py`) to
    Postgres/Supabase — the class interface is the seam.
-2. Add billing (Stripe checkout + webhooks that create/upgrade/revoke
-   keys) and self-serve signup.
+2. Billing is wired (Paddle checkout + webhooks, BILLING.md); add
+   self-serve signup/accounts so customers can recover lost keys.
 3. Run on a paid instance (the free plan sleeps and allows one agent run
    at a time), and consider per-key concurrency + real tokenizer-based
    usage before token-based pricing.
