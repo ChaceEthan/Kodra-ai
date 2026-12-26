@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { friendlyError } from "../friendlyError";
 import { apiFetch } from "../api";
 import { KeyRound, Loader2 } from "lucide-react";
 
@@ -83,7 +84,7 @@ export const ApiPage: React.FC = () => {
     try {
       const res = await apiFetch("/v1/admin/keys");
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error?.message || data?.detail || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(friendlyError(data?.error?.message || data?.detail || `HTTP ${res.status}`));
       setKeys(Array.isArray(data?.data) ? data.data : []);
     } catch (e: any) {
       setError(e?.message || "Could not load API keys.");
@@ -110,7 +111,7 @@ export const ApiPage: React.FC = () => {
         body: JSON.stringify({ name: name.trim(), owner: owner.trim(), plan }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(friendlyError(data?.error?.message || `HTTP ${res.status}`));
       setNewKey(data.key);
       setName("");
       await loadKeys();
@@ -126,7 +127,7 @@ export const ApiPage: React.FC = () => {
     try {
       const res = await apiFetch(`/v1/admin/keys/${id}`, { method: "DELETE" });
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(friendlyError(data?.error?.message || `HTTP ${res.status}`));
       await loadKeys();
     } catch (e: any) {
       setError(e?.message || "Could not revoke the key.");
@@ -143,7 +144,7 @@ export const ApiPage: React.FC = () => {
         headers: { Authorization: `Bearer ${usageKey.trim()}` },
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(friendlyError(data?.error?.message || `HTTP ${res.status}`));
       setUsage(data);
     } catch (e: any) {
       setError(e?.message || "Could not load usage.");

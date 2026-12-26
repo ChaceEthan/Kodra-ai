@@ -110,10 +110,11 @@ class TestGreetingReply(unittest.TestCase):
             self.assertIsNotNone(reply, text)
             self.assertIn("Kodra", reply)
 
-    def test_kinyarwanda_greeting_replies_in_kinyarwanda(self):
+    def test_kinyarwanda_greeting_replies_in_english(self):
         reply = greeting_reply("Muraho!")
         self.assertIsNotNone(reply)
-        self.assertIn("Muraho", reply)
+        self.assertIn("Hi! I'm Kodra", reply)
+        self.assertNotIn("Muraho", reply)
 
     def test_real_questions_are_not_greetings(self):
         self.assertIsNone(greeting_reply("How does training work?"))

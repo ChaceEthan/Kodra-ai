@@ -3,6 +3,7 @@ import { apiFetch } from "../api";
 import { ArrowUp, Plus, ShieldAlert } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { visibleTools } from "../tools";
+import { friendlyError, hasInternals } from "../friendlyError";
 
 export type AgentMode = "ask" | "run";
 
@@ -96,7 +97,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
         const data = await res.json().catch(() => null);
         if (!res.ok) {
           const detail = data?.detail || data?.error || `Request failed (HTTP ${res.status})`;
-          append({ task: trimmed, mode: entryMode, error: detail });
+          append({ task: trimmed, mode: entryMode, error: developerMode ? detail : friendlyError(detail) });
           return;
         }
         append({ task: trimmed, mode: entryMode, result: data });
@@ -105,7 +106,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
         append({
           task: trimmed,
           mode: entryMode,
-          error: "Could not reach the Kodra backend. Please try again.",
+          error: "Kodra couldn't complete that. Please try again.",
         });
       })
       .finally(() => {
@@ -125,7 +126,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
             <div className="flex min-h-[55vh] flex-col items-center justify-center py-10 text-center">
               <KodraLogo className="mb-5 h-16 w-16" />
               <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-                Muraho! How can Kodra help?
+                Hello! How can Kodra help?
               </h2>
               <p className="mt-2 max-w-md text-sm text-slate-400">
                 Ask about the code, or switch to Run and give Kodra a task.
@@ -159,18 +160,20 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
                     <div className="min-w-0 flex-1 pt-0.5">
                       {entry.error ? (
                         <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-red-300">
-                          {entry.error}
+                          {developerMode ? entry.error : friendlyError(entry.error)}
                         </p>
                       ) : (
                         <>
                           <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-slate-100">
-                            {entry.result?.final_answer || entry.result?.message}
+                            {(() => { const text = entry.result?.final_answer || entry.result?.message || "";
+                            return !developerMode && (entry.result?.success === false || hasInternals(text))
+                              ? friendlyError(text) : text; })()}
                           </p>
                           {entry.result && toolsUsed(entry.result.steps).length > 0 && (
                             <details className="mt-3">
                               <summary className="cursor-pointer select-none text-xs text-slate-500 hover:text-slate-300">
                                 Tools used: {toolsUsed(entry.result.steps).join(", ")}
-                                {entry.result.last_brain ? ` · brain: ${entry.result.last_brain}` : ""}
+                                {developerMode && entry.result.last_brain ? ` · brain: ${entry.result.last_brain}` : ""}
                               </summary>
                               <ul className="mt-1.5 space-y-1">
                                 {entry.result.steps

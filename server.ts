@@ -170,7 +170,7 @@ async function startServer() {
       res.setHeader("Retry-After", String(Math.ceil(decision.retryAfterMs / 1000)));
       res.status(429).json({
         success: false,
-        error: "Too many Ask requests from your address. Please wait a while and try again.",
+        error: "Kodra is busy right now. Try again in a minute.",
       });
       return;
     }
@@ -223,7 +223,7 @@ async function startServer() {
       } catch {
         // FastAPI/uvicorn returned a non-JSON body (e.g. an HTML error page
         // or plain-text traceback) - surface it without leaking internals.
-        data = { success: false, error: "Backend returned a non-JSON response" };
+        data = { success: false, error: "Kodra couldn't complete that. Please try again." };
       }
       const retryAfter = pyRes.headers.get("retry-after");
       if (retryAfter) res.setHeader("Retry-After", retryAfter);
@@ -233,7 +233,7 @@ async function startServer() {
       console.error(`[Kodra AI Agent] Proxy error for ${req.originalUrl}: ${timedOut ? "timeout" : err?.message}`);
       res.status(503).json({
         success: false,
-        error: timedOut ? `Backend request timed out after ${timeoutMs}ms` : "Backend unavailable",
+        error: timedOut ? "That took too long. Try a smaller, more specific task." : "Kodra is busy right now. Try again in a minute.",
         indicators: {
           backend_connected: false,
           model_initialized: false,

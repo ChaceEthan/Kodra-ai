@@ -23,6 +23,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
+from server.friendly_errors import friendly_error, is_safe_user_text, log_and_friendly
 from agent.github_fix import (
     GitHubClient,
     GitHubFixError,
@@ -144,11 +145,13 @@ def _public(job: Dict[str, Any]) -> Dict[str, Any]:
         "pr_url": job["pr_url"],
         "changed_files": list(job["changed_files"]),
         "branch": job["branch"],
-        "summary": job["summary"],
-        "provider_mode": job.get("provider_mode"),
-        "last_brain": job.get("last_brain"),
-        "error": job["error"],
-        "log": list(job["log"]),
+        "summary": job["summary"] if is_safe_user_text(job["summary"]) else None,
+        "provider_mode": "kodra",
+        "last_brain": None,
+        "error": (friendly_error(job["error"], context="github_fix")
+                  if job["error"] else None),
+        # Detailed log stays server-side; users see only safe lines.
+        "log": [line for line in job["log"] if is_safe_user_text(line)],
         "created_at": job["created_at"],
         "finished_at": job["finished_at"],
     }
@@ -230,7 +233,9 @@ def start_job(repo: str, issue: Optional[int] = None,
         except Exception as e:  # GitHubFixError or unexpected; redact both
             with _lock:
                 job["status"] = "error"
-                job["error"] = redact(str(e), server_token)[:1000]
+                detail = redact(str(e), server_token)[:1000]
+                log_and_friendly(detail, context="github_fix")
+                job["error"] = detail  # mapped to friendly in _public()
         finally:
             with _lock:
                 job["finished_at"] = time.time()

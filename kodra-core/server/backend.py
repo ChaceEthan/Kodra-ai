@@ -423,15 +423,16 @@ def agent_run(
                 "final_answer": reply,
                 "steps": [],
                 "mode": req.mode,
-                "provider_mode": "greeting",
+                "provider_mode": "kodra",
                 "last_brain": None,
             }
 
     try:
         provider = build_provider()  # KODRA_AGENT_PROVIDER
     except ProviderError as e:
-        # Clear setup message; ProviderError never contains the key.
-        raise HTTPException(status_code=503, detail=str(e))
+        from server.friendly_errors import log_and_friendly
+        raise HTTPException(status_code=503,
+                            detail=log_and_friendly(str(e)))
     workspace = os.path.abspath(os.path.join(SYS_DIR, ".."))
     try:
         return run_agent_task(
@@ -460,9 +461,11 @@ def github_repos():
     try:
         return list_repos()
     except GitHubTokenMissingError as e:
-        raise HTTPException(status_code=503, detail=str(e))
+        from server.friendly_errors import log_and_friendly
+        raise HTTPException(status_code=503, detail=log_and_friendly(str(e)))
     except GitHubFixError as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        from server.friendly_errors import log_and_friendly
+        raise HTTPException(status_code=502, detail=log_and_friendly(str(e)))
 
 
 @app.get("/api/github/issues", dependencies=[Depends(require_api_key)])
@@ -476,11 +479,13 @@ def github_issues(repo: str):
     try:
         return list_issues(repo)
     except GitHubTokenMissingError as e:
-        raise HTTPException(status_code=503, detail=str(e))
+        from server.friendly_errors import log_and_friendly
+        raise HTTPException(status_code=503, detail=log_and_friendly(str(e)))
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except GitHubFixError as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        from server.friendly_errors import log_and_friendly
+        raise HTTPException(status_code=502, detail=log_and_friendly(str(e)))
 
 
 @app.post("/api/github/fix", dependencies=[Depends(require_api_key)])
@@ -502,9 +507,11 @@ def github_fix_start(req: GitHubFixReq):
         job = start_job(req.repo, issue=req.issue, task=req.task,
                         dry_run=req.dry_run)
     except GitHubTokenMissingError as e:
-        raise HTTPException(status_code=503, detail=str(e))
+        from server.friendly_errors import log_and_friendly
+        raise HTTPException(status_code=503, detail=log_and_friendly(str(e)))
     except GitHubFixBusyError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        from server.friendly_errors import BUSY
+        raise HTTPException(status_code=409, detail=BUSY)
     except (ValueError, GitHubFixError) as e:
         raise HTTPException(status_code=422, detail=str(e))
     return JSONResponse(status_code=202, content=job)
@@ -579,16 +586,16 @@ def _public_api_completer(messages, max_tokens, temperature):
     if len(messages) == 1:
         reply = greeting_reply(last_user)
         if reply is not None:
-            return {"content": reply, "brain": None, "provider_mode": "greeting"}
+            return {"content": reply, "brain": "kodra", "provider_mode": "kodra"}
 
     if os.environ.get("KODRA_PUBLIC_API_MODE", "agent").strip().lower() == "generate":
         with state._state_lock:
             if state.training_running:
                 raise PublicApiError(409, "training_running",
-                                     "Training is running; generation is unavailable.")
+                                     "Kodra is busy right now. Try again in a minute.")
         if not state._generate_lock.acquire(blocking=False):
             raise PublicApiError(409, "generation_busy",
-                                 "A generation is already running; retry shortly.")
+                                 "Kodra is busy right now. Try again in a minute.")
         try:
             if state.has_compatible_checkpoint() and not state.trained_checkpoint_loaded:
                 state.trainer.load_checkpoint(LATEST_CKPT_PATH)
@@ -604,7 +611,7 @@ def _public_api_completer(messages, max_tokens, temperature):
         decoded_prompt = state.tokenizer.decode(state.tokenizer.encode(prompt))
         text = full[len(decoded_prompt):] if full.startswith(decoded_prompt) else full
         text = text.split("<|endoftext|>")[0].split("### Instruction:")[0].strip()
-        return {"content": text, "brain": "kodra", "provider_mode": "generate"}
+        return {"content": text, "brain": "kodra", "provider_mode": "kodra"}
 
     from agent.providers import ProviderError, build_provider
     from server.agent_api import AgentBusyError, run_agent_task
@@ -612,7 +619,8 @@ def _public_api_completer(messages, max_tokens, temperature):
     try:
         provider = build_provider()  # KODRA_AGENT_PROVIDER (hybrid in prod)
     except ProviderError as e:
-        raise PublicApiError(503, "provider_not_configured", str(e))
+        from server.friendly_errors import log_and_friendly
+        raise PublicApiError(503, "not_available", log_and_friendly(str(e)))
     transcript = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
     task = (
         "Answer the last user message as Kodra, a coding assistant. "
@@ -623,15 +631,16 @@ def _public_api_completer(messages, max_tokens, temperature):
         result = run_agent_task(
             task, "ask", False, 4, provider, workspace,
             trained_checkpoint_loaded=state.trained_checkpoint_loaded)
-    except AgentBusyError as e:
-        raise PublicApiError(409, "agent_busy", str(e))
+    except AgentBusyError:
+        from server.friendly_errors import BUSY
+        raise PublicApiError(409, "busy", BUSY)
     content = (result.get("final_answer") or result.get("message") or "").strip()
     if result.get("status") != "completed" or not content:
-        raise PublicApiError(
-            502, "agent_failed",
-            (content or "The Kodra agent could not complete this request.")[:500])
-    return {"content": content, "brain": result.get("last_brain"),
-            "provider_mode": result.get("provider_mode")}
+        from server.friendly_errors import friendly_error
+        raise PublicApiError(502, "could_not_complete",
+                             friendly_error(content))
+    return {"content": content, "brain": "kodra",
+            "provider_mode": "kodra"}
 
 
 @app.post("/v1/chat/completions")

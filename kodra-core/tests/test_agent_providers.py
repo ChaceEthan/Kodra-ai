@@ -153,6 +153,22 @@ class TestGeminiProvider(unittest.TestCase):
             self.assertEqual(provider.complete("s", [{"role": "user", "content": "hi"}]),
                              '{"final": "ok"}')
 
+    def test_malformed_function_call_embedded_json_recovered(self):
+        payload = {"candidates": [{
+            "finishReason": "MALFORMED_FUNCTION_CALL",
+            "finishMessage": 'Malformed function call: call:'
+                '{"tool":"list_directory","args":{},'
+                '"rationale":"Explore the workspace."}',
+            "content": {"parts": []}}],
+            "usageMetadata": {"promptTokenCount": 800}}
+        provider = GeminiProvider(api_key="<redacted>")
+        with mock.patch("agent.providers.urllib.request.urlopen",
+                        lambda request, timeout=None: _FakeResponse(payload)):
+            out = provider.complete("s", [{"role": "user", "content": "hi"}])
+        self.assertEqual(json.loads(out), {
+            "tool": "list_directory", "args": {},
+            "rationale": "Explore the workspace."})
+
     def test_context_trimmed_keeping_task_and_recent(self):
         messages = [{"role": "user", "content": "TASK " + "x" * 5000}]
         messages += [{"role": "user", "content": f"obs{i} " + "y" * 5000}
