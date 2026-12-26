@@ -1,12 +1,15 @@
 """Email verification + password reset. Torch-free, email mocked;
 run from kodra-core: python -m pytest tests/test_email_auth.py
 """
+import io
+import json
 import os
 import re
 import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -253,6 +256,51 @@ class EmailDiagnosticsTest(unittest.TestCase):
                          "re_test")
         self.assertFalse(EmailSender(api_key="   ").configured)
         self.assertFalse(EmailSender(api_key="").configured)
+
+    def test_resend_error_message_surfaced_key_not_leaked(self):
+        body = json.dumps({
+            "statusCode": 403,
+            "name": "validation_error",
+            "message": "You can only send testing emails to your own "
+                       "email address. key re_secretsecret123",
+        }).encode()
+
+        def opener(request, timeout=None):
+            raise urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden",
+                hdrs=None, fp=io.BytesIO(body))
+
+        sender = EmailSender(api_key="re_secretsecret123",
+                             opener=opener)
+        with self.assertRaises(EmailError) as ctx:
+            sender.send("a@b.co", "Subject", "hello")
+        message = str(ctx.exception)
+        self.assertIn("resend_http_403", message)
+        self.assertIn("validation_error", message)
+        self.assertIn("only send testing emails", message)
+        self.assertNotIn("re_secretsecret123", message)
+
+    def test_request_headers_present(self):
+        seen = {}
+
+        class Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def opener(request, timeout=None):
+            seen.update(request.headers)
+            return Response()
+
+        EmailSender(api_key="re_test", opener=opener).send(
+            "a@b.co", "Subject", "hello")
+        headers = {k.lower(): v for k, v in seen.items()}
+        self.assertTrue(headers["user-agent"].startswith("Kodra/"))
+        self.assertEqual(headers["accept"], "application/json")
 
 
 if __name__ == "__main__":
