@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Menu } from "lucide-react";
 import { apiFetch, storedApiKey, storeApiKey, validateAdminKey } from "./api";
 import { Sidebar } from "./components/Sidebar";
@@ -12,14 +12,17 @@ import { GenerationPlayground } from "./components/GenerationPlayground";
 import { TestRunner } from "./components/TestRunner";
 import { AgentChat, type AgentMode, type EntriesUpdate } from "./components/AgentChat";
 import { ApiPage } from "./components/ApiPage";
+import { SettingsPage } from "./components/SettingsPage";
 import { AccountModal } from "./components/AccountModal";
 import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages";
 import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, TermsPage, type PublicRoute } from "./components/PublicPages";
-import { fetchMe, logout, planLabel, resendVerification, type KodraUser } from "./account";
+import { fetchMe, logout, planLabel, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
 import {
   loadActiveConversationId,
   loadConversations,
+  ownerForUser,
+  type ConversationOwner,
   newConversation,
   saveActiveConversationId,
   saveConversations,
@@ -122,17 +125,6 @@ export default function App() {
     };
   }, []);
 
-  const [verifyBannerState, setVerifyBannerState] = useState<"idle" | "sending" | "sent" | "error">("idle");
-  const resendVerify = async () => {
-    setVerifyBannerState("sending");
-    try {
-      await resendVerification();
-      setVerifyBannerState("sent");
-    } catch {
-      setVerifyBannerState("error");
-    }
-  };
-
   const refreshUser = async () => {
     setUser(await fetchMe());
   };
@@ -142,10 +134,29 @@ export default function App() {
     setUser(null);
   };
 
-  const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations());
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(() =>
-    loadActiveConversationId(),
+  // Chat history is namespaced per account: a new account on this device
+  // starts fresh and never sees another account's chats.
+  const [, setConversationOwner] = useState<ConversationOwner>("anon");
+  const ownerRef = useRef<ConversationOwner>("anon");
+  const [conversations, setConversations] = useState<Conversation[]>(() =>
+    loadConversations("anon"),
   );
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(() =>
+    loadActiveConversationId("anon"),
+  );
+
+  // Switch chat namespace whenever the logged-in account changes
+  // (login, logout, account switch, first auth check).
+  useEffect(() => {
+    if (!authChecked) return;
+    const owner = ownerForUser(user?.id);
+    if (owner === ownerRef.current) return;
+    ownerRef.current = owner;
+    setConversationOwner(owner);
+    setConversations(loadConversations(owner));
+    setActiveConversationId(loadActiveConversationId(owner));
+    setView("chat");
+  }, [authChecked, user?.id]);
 
   const [modelConfig, setModelConfig] = useState<ModelConfigUI>({
     contextLength: 256,
@@ -171,8 +182,8 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversations.length]);
 
-  useEffect(() => saveConversations(conversations), [conversations]);
-  useEffect(() => saveActiveConversationId(activeConversationId), [activeConversationId]);
+  useEffect(() => saveConversations(ownerRef.current, conversations), [conversations]);
+  useEffect(() => saveActiveConversationId(ownerRef.current, activeConversationId), [activeConversationId]);
   useEffect(() => {
     try {
       window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerMode ? "1" : "0");
@@ -279,6 +290,12 @@ export default function App() {
     setSidebarOpen(false);
   };
 
+  const openSettings = () => {
+    navigate("/app");
+    setView("settings");
+    setSidebarOpen(false);
+  };
+
   // GitHub Fix has no page of its own: it attaches to the chat composer.
   const openFixRepo = () => {
     navigate("/app");
@@ -358,6 +375,7 @@ export default function App() {
       onOpenTool={openTool}
       onFixRepo={openFixRepo}
       onOpenBilling={openBilling}
+      onOpenSettings={openSettings}
       user={user}
       onOpenAccount={() => openAccount("login")}
       onNavigate={navigate}
@@ -501,32 +519,12 @@ export default function App() {
                 <ArrowLeft className="h-4 w-4" /> Chat
               </button>
               <span className="truncate text-[15px] font-medium text-slate-200">
-                {activeTool?.label ?? "Kodra"}
+                {view === "settings" ? "Settings" : activeTool?.label ?? "Kodra"}
               </span>
             </>
           )}
         </header>
 
-        {user && user.email_verified === false && (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-800/50 bg-amber-950/40 px-4 py-2.5 text-sm text-amber-200">
-            <span>Verify your email to unlock subscriptions and link your API plan.</span>
-            <button
-              type="button"
-              onClick={resendVerify}
-              disabled={verifyBannerState === "sending" || verifyBannerState === "sent"}
-              className="font-semibold text-amber-100 underline underline-offset-2 hover:text-white disabled:opacity-60"
-            >
-              {verifyBannerState === "sending"
-                ? "Sending…"
-                : verifyBannerState === "sent"
-                  ? "Verification email sent"
-                  : "Resend verification email"}
-            </button>
-            {verifyBannerState === "error" && (
-              <span className="text-red-300">Could not send. Try again in a minute.</span>
-            )}
-          </div>
-        )}
 
         {/* Main */}
         <main className="min-h-0 flex-1">
@@ -554,6 +552,14 @@ export default function App() {
                 {developerMode && view === "attention" && <AttentionVisualizer />}
                 {developerMode && view === "training" && <TrainingDashboard />}
                 {view === "generation" && <GenerationPlayground />}
+                {view === "settings" && (
+                  <SettingsPage
+                    user={user}
+                    onOpenAccount={() => openAccount("login")}
+                    onOpenBilling={openBilling}
+                    onLogout={handleLogout}
+                  />
+                )}
                 {(view === "api" || view === "billing") && (
                   <ApiPage
                     user={user}

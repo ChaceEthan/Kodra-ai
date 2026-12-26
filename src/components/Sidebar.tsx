@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Code2, GitPullRequest, LogIn, LogOut, MessageSquarePlus, Pencil, Search, Trash2, X } from "lucide-react";
+import { Code2, GitPullRequest, LogIn, LogOut, MessageSquarePlus, Pencil, Search, Settings, Trash2, X } from "lucide-react";
 import { planLabel, type KodraUser } from "../account";
 import { visibleTools, type BillingSection } from "../tools";
 import { KodraLogo } from "./KodraLogo";
@@ -24,6 +24,8 @@ interface SidebarProps {
   onFixRepo: () => void;
   /** Open Billing & API scrolled to the app or API billing section. */
   onOpenBilling: (section: BillingSection) => void;
+  /** Open Settings (account, email verification, password, logout). */
+  onOpenSettings: () => void;
   user: KodraUser | null;
   onOpenAccount: () => void;
   onNavigate?: (path: string) => void;
@@ -48,6 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenTool,
   onFixRepo,
   onOpenBilling,
+  onOpenSettings,
   user,
   onOpenAccount,
   onNavigate,
@@ -198,11 +201,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </ul>
       </div>
 
+      {/* Settings: account, email verification, password */}
+      <div className="border-t border-white/10 px-3 py-2">
+        <button
+          onClick={onOpenSettings}
+          aria-current={activeView === "settings" ? "page" : undefined}
+          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
+            activeView === "settings" ? "bg-white/10 text-white" : "text-slate-300 hover:bg-white/5"
+          }`}
+        >
+          <Settings className={`h-[18px] w-[18px] shrink-0 ${activeView === "settings" ? "text-cyan-400" : "text-slate-400"}`} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">Settings</span>
+            <span className="block truncate text-[11px] text-slate-500">
+              Account, email, password
+            </span>
+          </span>
+          {user && user.email_verified === false && (
+            <span
+              aria-label="Email not verified"
+              title="Email not verified — open Settings"
+              className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
+            />
+          )}
+        </button>
+      </div>
+
       {/* Account: Kodra subscription (app) vs Kodra API plan */}
       <div className="border-t border-white/10 px-3 py-2.5">
         {user ? (
           <div className="rounded-xl bg-white/5 px-3 py-2.5">
-            <p className="truncate text-sm font-medium text-white">{user.email}</p>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="Account settings"
+              className="block max-w-full truncate text-left text-sm font-medium text-white hover:text-cyan-200"
+            >
+              {user.email}
+            </button>
             <p className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
               <button
                 type="button"
