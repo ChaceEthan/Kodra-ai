@@ -32,6 +32,7 @@ import re
 import urllib.error
 import urllib.request
 import threading
+import time
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
@@ -101,6 +102,57 @@ def _record_brain(brain: str) -> None:
 def last_brain_used() -> Optional[str]:
     with _last_brain_lock:
         return _last_brain
+
+
+# Transient-failure cooldown (circuit breaker): when a brain returns
+# 503 high-demand / 429 / timeout, skip it for a short window instead
+# of paying that failure again on every agent step while the single
+# run lock is held. Process-wide; cleared on success.
+_cooldown_lock = threading.Lock()
+_cooldown_until: Dict[str, float] = {}
+_TRANSIENT_MARKERS = ("429", "503", "502", "504", "quota", "rate limit",
+                      "resource_exhausted", "unavailable", "overloaded",
+                      "high demand", "timeout", "timed out")
+
+
+def _is_transient(error_text: str) -> bool:
+    low = (error_text or "").lower()
+    return any(k in low for k in _TRANSIENT_MARKERS)
+
+
+def _cooldown_seconds() -> float:
+    try:
+        return max(0.0, float(os.environ.get(
+            "KODRA_PROVIDER_COOLDOWN_SECONDS", "60")))
+    except ValueError:
+        return 60.0
+
+
+def _mark_cooldown(name: str) -> None:
+    seconds = _cooldown_seconds()
+    if seconds > 0:
+        with _cooldown_lock:
+            _cooldown_until[name] = time.monotonic() + seconds
+
+
+def _in_cooldown(name: str) -> bool:
+    with _cooldown_lock:
+        until = _cooldown_until.get(name, 0.0)
+        if until and until <= time.monotonic():
+            _cooldown_until.pop(name, None)
+            return False
+        return bool(until)
+
+
+def _clear_cooldown(name: str) -> None:
+    with _cooldown_lock:
+        _cooldown_until.pop(name, None)
+
+
+def clear_provider_cooldowns() -> None:
+    """Test hook / manual reset."""
+    with _cooldown_lock:
+        _cooldown_until.clear()
 
 
 class ModelProvider(ABC):
@@ -793,46 +845,79 @@ class FallbackChainProvider(ModelProvider):
     def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
         failures: List[Tuple[str, str]] = []
         entries = list(self._entries)
-        if "READ-ONLY" in (system_prompt or "") and len(entries) > 1:
+        read_only = "READ-ONLY" in (system_prompt or "")
+        if read_only and len(entries) > 1:
             # Ask mode reliability: KodraGPT (256-token context) often
             # emits VALID JSON tool calls, so hybrid fallback never
             # engages while it burns the small Ask step budget reading
             # the wrong files, then the run fails generically. In
-            # read-only Ask, external brains go first and KodraGPT is
-            # the last resort; Run/GitHub Fix keep KodraGPT first.
-            entries = ([e for e in entries if e[0] != "kodra"]
-                       + [e for e in entries if e[0] == "kodra"])
+            # read-only Ask, external brains go first. When an external
+            # brain is configured KodraGPT is skipped entirely in Ask:
+            # CPU generation as "last resort" held the single run lock
+            # for minutes (next Ask -> 409) and rarely answers well.
+            external = [e for e in entries if e[0] != "kodra"]
+            entries = external or entries
         import logging as _logging
         _log = _logging.getLogger("kodra.accounts")
         for index, (name, factory) in enumerate(entries):
+            if _in_cooldown(name) and index < len(entries) - 1:
+                _log.warning(
+                    "kodra provider skipped name=%s reason=cooldown", name)
+                failures.append((name, "cooling down after a transient "
+                                       "failure"))
+                self.fallback_count += 1
+                continue
+            started = time.monotonic()
+            _log.warning("kodra provider attempt name=%s read_only=%s",
+                         name, read_only)
+            provider = None
+            saved_timeout = None
             try:
                 provider = self._get(name, factory)
+                if read_only and isinstance(
+                        getattr(provider, "timeout", None), (int, float)):
+                    # Cap each Ask attempt so one slow free brain cannot
+                    # hold the run lock through 60s x retries x steps.
+                    try:
+                        cap = float(os.environ.get(
+                            "KODRA_ASK_PROVIDER_TIMEOUT", "25"))
+                    except ValueError:
+                        cap = 25.0
+                    if provider.timeout > cap:
+                        saved_timeout = provider.timeout
+                        provider.timeout = cap
                 try:
                     text = provider.complete(system_prompt, messages)
                 except ProviderError as first_error:
-                    low = str(first_error).lower()
-                    transient = any(k in low for k in (
-                        "429", "503", "quota", "rate limit",
-                        "resource_exhausted", "unavailable",
-                        "overloaded", "timeout", "timed out"))
-                    if (not transient or name == "kodra" or any(n != "kodra" for n, _ in entries[index + 1:])):
+                    if (not _is_transient(str(first_error))
+                            or name == "kodra"
+                            or any(n != "kodra"
+                                   for n, _ in entries[index + 1:])):
                         raise
                     _log.warning(
                         "kodra provider transient name=%s error=%s; "
                         "retrying once after backoff",
                         name, str(first_error)[:300])
-                    import time as _time
-                    _time.sleep(2)
+                    time.sleep(2)
                     text = provider.complete(system_prompt, messages)
-            except ProviderError as e:
+            except Exception as e:  # ProviderError + factory surprises
+                elapsed = time.monotonic() - started
                 _log.warning(
-                    "kodra provider failed name=%s error=%s",
-                    name, str(e)[:300])
+                    "kodra provider failed name=%s elapsed=%.1fs error=%s",
+                    name, elapsed, str(e)[:300])
+                if _is_transient(str(e)):
+                    _mark_cooldown(name)
                 failures.append((name, str(e)))
                 self.last_fallback_reason = str(e)
                 if index < len(entries) - 1:
                     self.fallback_count += 1
                 continue
+            finally:
+                if provider is not None and saved_timeout is not None:
+                    provider.timeout = saved_timeout
+            _clear_cooldown(name)
+            _log.warning("kodra provider ok name=%s elapsed=%.1fs",
+                         name, time.monotonic() - started)
             if name == "kodra":
                 self.local_success_count += 1
             self.last_brain = provider.last_brain or name
