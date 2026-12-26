@@ -23,6 +23,8 @@ class TestFriendlyErrors(unittest.TestCase):
 
     def test_quota_is_busy(self):
         self.assertIn("busy", friendly_error("HTTP 429 quota exceeded"))
+        self.assertIn("busy", friendly_error("Gemini step failed (RESOURCE_EXHAUSTED)"))
+        self.assertIn("busy", friendly_error("status=provider_error: unavailable"))
 
     def test_sanitize_steps_strips_brain_and_detail(self):
         steps = sanitize_steps([

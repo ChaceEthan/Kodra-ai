@@ -137,7 +137,7 @@ class GeminiProvider(ModelProvider):
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None, timeout: Optional[float] = None):
         self.api_key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
         self.model = model or os.environ.get("KODRA_AGENT_MODEL") or DEFAULT_GEMINI_MODEL
-        self.timeout = timeout if timeout is not None else float(os.environ.get("KODRA_AGENT_TIMEOUT", "180"))
+        self.timeout = timeout if timeout is not None else float(os.environ.get("KODRA_AGENT_TIMEOUT", "60"))
         if not self.api_key:
             raise ProviderError(
                 "GEMINI_API_KEY is not set. The Kodra Agent loop needs an "
@@ -409,7 +409,7 @@ class OpenAICompatibleProvider(ModelProvider):
         self.model = (model or os.environ.get(self.model_env)
                       or self.default_model)
         self.timeout = (timeout if timeout is not None else float(
-            os.environ.get("KODRA_AGENT_TIMEOUT", "180")))
+            os.environ.get("KODRA_AGENT_TIMEOUT", "60")))
         if not self.api_key:
             raise ProviderError(
                 f"{self.api_key_env} is not set. Get a free key at "
@@ -802,11 +802,32 @@ class FallbackChainProvider(ModelProvider):
             # the last resort; Run/GitHub Fix keep KodraGPT first.
             entries = ([e for e in entries if e[0] != "kodra"]
                        + [e for e in entries if e[0] == "kodra"])
+        import logging as _logging
+        _log = _logging.getLogger("kodra.accounts")
         for index, (name, factory) in enumerate(entries):
             try:
                 provider = self._get(name, factory)
-                text = provider.complete(system_prompt, messages)
+                try:
+                    text = provider.complete(system_prompt, messages)
+                except ProviderError as first_error:
+                    low = str(first_error).lower()
+                    transient = any(k in low for k in (
+                        "429", "503", "quota", "rate limit",
+                        "resource_exhausted", "unavailable",
+                        "overloaded", "timeout", "timed out"))
+                    if (not transient or name == "kodra" or any(n != "kodra" for n, _ in entries[index + 1:])):
+                        raise
+                    _log.warning(
+                        "kodra provider transient name=%s error=%s; "
+                        "retrying once after backoff",
+                        name, str(first_error)[:300])
+                    import time as _time
+                    _time.sleep(2)
+                    text = provider.complete(system_prompt, messages)
             except ProviderError as e:
+                _log.warning(
+                    "kodra provider failed name=%s error=%s",
+                    name, str(e)[:300])
                 failures.append((name, str(e)))
                 self.last_fallback_reason = str(e)
                 if index < len(entries) - 1:

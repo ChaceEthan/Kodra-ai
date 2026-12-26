@@ -131,6 +131,8 @@ class TestGreetingReply(unittest.TestCase):
             self.assertIn("say a bit more", reply)
 
     def test_real_questions_are_not_greetings(self):
+        self.assertIsNotNone(greeting_reply("What ca you do"))
+        self.assertIsNotNone(greeting_reply("What can you do?"))
         self.assertIsNone(greeting_reply("How does training work?"))
         self.assertIsNone(greeting_reply("hi, explain the tokenizer please"))
         self.assertIsNone(greeting_reply("hello " + "x" * 40))
