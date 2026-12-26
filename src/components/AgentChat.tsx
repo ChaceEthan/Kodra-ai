@@ -5,6 +5,7 @@ import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
 import { friendlyError, hasInternals } from "../friendlyError";
+import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
   GitHubFixMessage,
   RepoAttachBar,
@@ -168,6 +169,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   // Sidebar "Fix a GitHub repo" opens this chat with the picker attached.
   useEffect(() => {
     if (attachFixSignal > 0) {
+      // Attaching always starts with NO repo selected: a repository
+      // from an earlier message/chat must never reappear as target.
+      setFixRepo("");
+      setFixDryRun(true);
       setFixAttached(true);
       setAttachError(null);
       textareaRef.current?.focus();
@@ -200,6 +205,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           throw new Error(data?.detail || data?.error?.message || `Request failed (HTTP ${res.status})`);
         }
         const job = data as FixJob;
+        const mismatch = fixTargetMismatch(fallback.repo, job.repo, job.pr_url);
+        if (mismatch) {
+          stopPolling(jobId);
+          updateFixEntry(index, { ...fallback, jobId, status: "error", error: mismatch });
+          return;
+        }
         latest = fixStateFromJob(job);
         updateFixEntry(index, latest);
         if (job.status === "done" || job.status === "error") stopPolling(jobId);
@@ -242,9 +253,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   }, []);
 
   const sendFix = (trimmed: string) => {
-    const repo = fixRepo.trim();
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-      setAttachError("Choose a repository first — it should look like owner/name.");
+    const repo = normalizeRepo(fixRepo);
+    if (!isValidRepo(repo)) {
+      setAttachError("Pick a repository first — Kodra will not guess or reuse a previous one. It should look like owner/name.");
       return;
     }
     if (fixRunning) {
@@ -260,6 +271,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     setToolsOpen(false);
     setAttachError(null);
     setFixAttached(false); // attachment is consumed by this message
+    setFixRepo(""); // never carry the target into the next message/chat
+    setFixDryRun(true);
     // apiFetch prompts for KODRA_API_KEY once on 401 and retries.
     apiFetch("/api/github/fix", {
       method: "POST",
@@ -274,6 +287,11 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           return;
         }
         const job = data as FixJob;
+        const mismatch = fixTargetMismatch(repo, job.repo, job.pr_url);
+        if (mismatch) {
+          updateFixEntry(index, { ...starting, status: "error", error: mismatch });
+          return;
+        }
         const state = fixStateFromJob(job);
         updateFixEntry(index, state);
         if (job.status === "queued" || job.status === "running") {
@@ -513,6 +531,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               onDryRunChange={setFixDryRun}
               onRemove={() => {
                 setFixAttached(false);
+                setFixRepo("");
+                setFixDryRun(true);
                 setAttachError(null);
               }}
             />
@@ -540,6 +560,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       <button
                         onClick={() => {
                           setToolsOpen(false);
+                          if (!fixAttached) {
+                            setFixRepo("");
+                            setFixDryRun(true);
+                          }
                           setFixAttached(true);
                           setAttachError(null);
                           textareaRef.current?.focus();
@@ -634,9 +658,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
 
           <p className="mt-2.5 text-center text-[11px] text-slate-500">
             {fixAttached
-              ? fixDryRun
-                ? "Dry run: preview only, no PR."
-                : "Kodra will open a pull request for your review."
+              ? fixRepo.trim()
+                ? `Fix target: ${normalizeRepo(fixRepo)} · ${fixDryRun ? "Dry run, no PR" : "Open PR"} — check this is the right repository before sending.`
+                : "Pick a repository above first — Kodra will not reuse a previous one."
               : mode === "ask"
                 ? "Ask is read-only and needs no key."
                 : "Run can change server files and asks for your API key."}{" "}
