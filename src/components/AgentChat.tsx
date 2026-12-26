@@ -93,6 +93,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [fixAttached, setFixAttached] = useState(false);
   const [fixRepo, setFixRepo] = useState("");
   const [fixDryRun, setFixDryRun] = useState(true);
+  const [fixAutoMerge, setFixAutoMerge] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -173,6 +174,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       // from an earlier message/chat must never reappear as target.
       setFixRepo("");
       setFixDryRun(true);
+    setFixAutoMerge(false); // per-task only, cleared after send
       setFixAttached(true);
       setAttachError(null);
       textareaRef.current?.focus();
@@ -263,9 +265,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       return;
     }
     const dryRun = fixDryRun;
+    const autoMerge = !dryRun && fixAutoMerge;
     stickToBottomRef.current = true;
     const index = entries.length;
-    const starting: GitHubFixState = { repo, dryRun, status: "starting" };
+    const starting: GitHubFixState = { repo, dryRun, autoMerge, status: "starting" };
     append({ task: trimmed, mode, githubFix: starting });
     setTask("");
     setToolsOpen(false);
@@ -273,11 +276,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     setFixAttached(false); // attachment is consumed by this message
     setFixRepo(""); // never carry the target into the next message/chat
     setFixDryRun(true);
+    setFixAutoMerge(false); // per-task only, cleared after send
     // apiFetch prompts for KODRA_API_KEY once on 401 and retries.
     apiFetch("/api/github/fix", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo, issue: null, task: trimmed, dry_run: dryRun }),
+      body: JSON.stringify({ repo, issue: null, task: trimmed, dry_run: dryRun, auto_merge: autoMerge }),
     })
       .then(async (res) => {
         const data = await res.json().catch(() => null);
@@ -409,7 +413,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                         <GitPullRequest className="h-3 w-3 shrink-0" />
                         <span className="truncate">{entry.githubFix.repo}</span>
                         <span className="shrink-0 text-cyan-500">
-                          · {entry.githubFix.dryRun ? "Dry run" : "Open PR"}
+                          · {entry.githubFix.dryRun ? "Dry run" : entry.githubFix.autoMerge ? "Open PR + Auto-merge" : "Open PR"}
                         </span>
                       </span>
                     )}
@@ -529,10 +533,13 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               }}
               dryRun={fixDryRun}
               onDryRunChange={setFixDryRun}
+              autoMerge={fixAutoMerge}
+              onAutoMergeChange={setFixAutoMerge}
               onRemove={() => {
                 setFixAttached(false);
                 setFixRepo("");
                 setFixDryRun(true);
+    setFixAutoMerge(false); // per-task only, cleared after send
                 setAttachError(null);
               }}
             />
@@ -563,6 +570,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                           if (!fixAttached) {
                             setFixRepo("");
                             setFixDryRun(true);
+    setFixAutoMerge(false); // per-task only, cleared after send
                           }
                           setFixAttached(true);
                           setAttachError(null);
@@ -659,7 +667,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           <p className="mt-2.5 text-center text-[11px] text-slate-500">
             {fixAttached
               ? fixRepo.trim()
-                ? `Fix target: ${normalizeRepo(fixRepo)} · ${fixDryRun ? "Dry run, no PR" : "Open PR"} — check this is the right repository before sending.`
+                ? `Fix target: ${normalizeRepo(fixRepo)} · ${fixDryRun ? "Dry run, no PR" : fixAutoMerge ? "Open PR + Auto-merge — Kodra will merge into main without review" : "Open PR"} — check this is the right repository before sending.`
                 : "Pick a repository above first — Kodra will not reuse a previous one."
               : mode === "ask"
                 ? "Ask is read-only and needs no key."

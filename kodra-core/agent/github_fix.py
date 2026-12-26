@@ -187,6 +187,12 @@ class GitHubClient:
         return self.request("POST", f"/repos/{owner}/{name}/pulls",
                             {"title": title, "body": body, "head": head, "base": base})
 
+    def merge_pull_request(self, owner: str, name: str, number: int) -> Dict[str, Any]:
+        """Squash-merge a PR. Only called when the user explicitly
+        enabled auto-merge for this one task."""
+        return self.request("PUT", f"/repos/{owner}/{name}/pulls/{number}/merge",
+                            {"merge_method": "squash"})
+
 
 def _git_auth_env(token: str) -> Dict[str, str]:
     """Auth for git clone/push via environment config, not argv/URL.
@@ -321,6 +327,7 @@ def _default_agent_runner(workspace: str, task: str, provider: ModelProvider,
 
 def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str] = None,
             base: Optional[str] = None, dry_run: bool = False,
+            auto_merge: bool = False,
             max_steps: int = 20, keep_workspace: bool = False,
             token: Optional[str] = None,
             client: Optional[GitHubClient] = None,
@@ -331,10 +338,14 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
     """Run the whole flow; return a JSON-ready result dict.
 
     Keys: pr_url (None on dry-run), changed_files, branch, dry_run,
-    summary. The CLI wrapper run_fix() returns just the URL/summary.
+    auto_merge, merged, merge_commit, merge_error, summary.
+    Auto-merge is per-task opt-in only and never applies to dry runs:
+    after the PR opens it is squash-merged into the base branch; if
+    the merge fails (conflicts/checks) the PR stays open for review.
     """
     if (issue is None) == (task is None):
         raise GitHubFixError("Give exactly one of --issue N or --task \"...\"")
+    auto_merge = bool(auto_merge) and not dry_run
     owner, name = parse_repo(repo)
     token = token if token is not None else os.environ.get("GITHUB_TOKEN", "")
     if client is None:
@@ -439,6 +450,8 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
                 out("Audit complete; no safe change made, returning report.")
                 return {"pr_url": None, "changed_files": [],
                         "branch": branch, "dry_run": dry_run,
+                        "auto_merge": auto_merge, "merged": False,
+                        "merge_commit": None, "merge_error": None,
                         "provider_mode": getattr(result, "provider_mode", None),
                         "last_brain": getattr(result, "last_brain", None),
                         "summary": report[:4000]}
@@ -454,7 +467,8 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
         if dry_run:
             out("Dry run: stopping before commit/push/PR.")
             return {"pr_url": None, "changed_files": changed, "branch": branch,
-                    "dry_run": True,
+                    "dry_run": True, "auto_merge": False, "merged": False,
+                    "merge_commit": None, "merge_error": None,
                     "provider_mode": getattr(result, "provider_mode", None),
                     "last_brain": getattr(result, "last_brain", None),
                     "summary": (f"Preview only (dry-run): {len(changed)} file(s) would be committed on {branch}. No push or pull request was made.\n\n{final[:3500]}"
@@ -508,11 +522,44 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
             ) from None
         url = pr.get("html_url") or ""
         out(f"Pull request opened: {url}")
-        summary = f"Pull request opened: {url}"
+        merged = False
+        merge_commit = None
+        merge_error = None
+        if auto_merge:
+            number = pr.get("number")
+            if not isinstance(number, int):
+                m = re.search(r"/pull/(\d+)", url)
+                number = int(m.group(1)) if m else None
+            try:
+                if number is None:
+                    raise GitHubFixError("could not determine the pull request number")
+                out(f"Auto-merge on: merging pull request #{number} into {base}...")
+                result_merge = client.merge_pull_request(owner, name, number)
+                if not result_merge.get("merged"):
+                    raise GitHubFixError(str(result_merge.get("message") or "GitHub did not merge the pull request"))
+                merged = True
+                merge_commit = result_merge.get("sha") or None
+                out(f"Merged into {base}: {merge_commit or url}")
+            except Exception as e:
+                # PR stays open for review; report honestly, job done.
+                merge_error = redact(str(e), token)[:500]
+                out(f"Auto-merge could not complete: {merge_error}")
+        if merged:
+            summary = f"Merged into {base}: {url}"
+            if merge_commit:
+                summary += f"\nMerge commit: {merge_commit}"
+        elif auto_merge:
+            summary = (f"Pull request opened: {url}\n\nAuto-merge could not "
+                       f"complete, so the pull request was left open for "
+                       f"your review. Reason: {merge_error}")
+        else:
+            summary = f"Pull request opened: {url}"
         if final:
             summary += f"\n\n{final[:3500]}"
         return {"pr_url": url or None, "changed_files": changed,
                 "branch": branch, "dry_run": False,
+                "auto_merge": auto_merge, "merged": merged,
+                "merge_commit": merge_commit, "merge_error": merge_error,
                 "provider_mode": getattr(result, "provider_mode", None),
                 "last_brain": getattr(result, "last_brain", None),
                 "summary": summary}
@@ -542,6 +589,8 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--task", help="free-text task instead of an issue")
     parser.add_argument("--base", default=None,
                         help="base branch (default: the repo's default branch, usually main)")
+    parser.add_argument("--auto-merge", action="store_true",
+                        help="after opening the PR, squash-merge it into the base branch without review (never with --dry-run)")
     parser.add_argument("--dry-run", action="store_true",
                         help="run the agent and report changes; do not commit/push/open a PR")
     parser.add_argument("--max-steps", type=int, default=20)
@@ -571,7 +620,8 @@ def main(argv: Optional[List[str]] = None,
             return 2
     try:
         run_fix(args.repo, issue=args.issue, task=args.task, base=args.base,
-                dry_run=args.dry_run, max_steps=args.max_steps,
+                dry_run=args.dry_run, auto_merge=args.auto_merge,
+                max_steps=args.max_steps,
                 keep_workspace=args.keep_workspace, token=token,
                 client=client, provider=provider, git_runner=git_runner,
                 agent_runner=agent_runner, out=out)
