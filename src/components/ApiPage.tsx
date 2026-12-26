@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { friendlyError } from "../friendlyError";
 import { apiFetch } from "../api";
-import { KeyRound, Loader2 } from "lucide-react";
+import { Check, Copy, KeyRound, Loader2 } from "lucide-react";
 
 interface ApiKeyRecord {
   id: string;
@@ -18,7 +18,15 @@ interface ApiKeyRecord {
 }
 
 const inputClass =
-  "w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500";
+  "w-full rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-3 text-sm text-slate-100 placeholder:text-slate-500 shadow-inner shadow-black/20 transition focus:outline-none focus:border-cyan-500/70 focus:ring-4 focus:ring-cyan-500/10";
+
+const cardClass =
+  "space-y-4 rounded-2xl border border-slate-800/90 bg-slate-900/45 p-4 shadow-lg shadow-black/10 sm:p-5";
+
+const labelClass = "block text-xs font-semibold uppercase tracking-wide text-slate-400";
+
+const primaryButtonClass =
+  "flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-cyan-950/30 transition hover:bg-cyan-500 focus:outline-none focus:ring-4 focus:ring-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50";
 
 declare global {
   interface Window {
@@ -92,10 +100,9 @@ print(res.json()["choices"][0]["message"]["content"])`,
 export const ApiPage: React.FC = () => {
   const [example, setExample] = useState<keyof typeof EXAMPLES>("curl");
   const [name, setName] = useState("");
-  const [owner, setOwner] = useState("");
-  const [plan, setPlan] = useState("free");
   const [keys, setKeys] = useState<ApiKeyRecord[]>([]);
   const [newKey, setNewKey] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [usageKey, setUsageKey] = useState("");
@@ -133,12 +140,13 @@ export const ApiPage: React.FC = () => {
     }
     setError(null);
     setNewKey(null);
+    setCopiedKey(null);
     setBusy(true);
     try {
       const res = await apiFetch("/v1/admin/keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), owner: owner.trim(), plan }),
+        body: JSON.stringify({ name: name.trim(), plan: "free" }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(friendlyError(data?.error?.message || `HTTP ${res.status}`));
@@ -164,6 +172,16 @@ export const ApiPage: React.FC = () => {
     }
   };
 
+
+  const copyKey = async (key: string) => {
+    try {
+      await navigator.clipboard?.writeText(key);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 2000);
+    } catch {
+      setError("Could not copy the key. Copy it manually before leaving this page.");
+    }
+  };
 
   const pollClaim = async (claimId: string) => {
     setBillingNote("Payment received — preparing your API key…");
@@ -254,159 +272,244 @@ export const ApiPage: React.FC = () => {
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-4">
-      <div>
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <KeyRound className="w-5 h-5 text-cyan-400" /> Kodra API
-        </h2>
-        <p className="text-sm text-slate-400 mt-1">
-          OpenAI-compatible chat API for model <code className="text-cyan-300">kodra-1</code>.
-          Each customer gets their own <code className="text-cyan-300">kodra_live_…</code> key
-          with a monthly quota and rate limit. Full docs: <code>API.md</code> in the repo.
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-3xl space-y-5 pb-10">
+      <header className="flex items-start gap-3.5">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/25 bg-cyan-500/10 shadow-lg shadow-cyan-950/20">
+          <KeyRound className="h-5 w-5 text-cyan-400" />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-xl font-bold tracking-tight text-white">Kodra API</h2>
+          <p className="mt-1 max-w-xl text-sm leading-6 text-slate-400">
+            Build with model <code className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[13px] text-cyan-300">kodra-1</code>{" "}
+            using your own secure API key, monthly quota, and rate limit.
+          </p>
+        </div>
+      </header>
 
-      <div className="space-y-2">
-        <input className={inputClass} placeholder="Your email for billing" type="email"
-          value={billingEmail} onChange={(e) => setBillingEmail(e.target.value)}
-          autoCapitalize="off" autoComplete="email" />
-        <div className="grid grid-cols-3 gap-2">
+      {error && (
+        <p role="alert" className="break-words rounded-2xl border border-red-800/60 bg-red-950/40 px-4 py-3 text-sm leading-6 text-red-300">
+          {error}
+        </p>
+      )}
+
+      <section className={cardClass} aria-labelledby="kodra-api-plans">
+        <div>
+          <h3 id="kodra-api-plans" className="text-base font-bold tracking-tight text-white">Plans</h3>
+          <p className="mt-1 text-sm leading-6 text-slate-400">
+            Choose a plan for your app. Paid subscriptions are issued to your billing email.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <label className={labelClass} htmlFor="kodra-billing-email">Billing email</label>
+          <input id="kodra-billing-email" className={inputClass} placeholder="you@example.com" type="email"
+            value={billingEmail} onChange={(e) => setBillingEmail(e.target.value)}
+            autoCapitalize="off" autoComplete="email" />
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
           {PLANS.map((p) => (
-            <div key={p.id} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3 text-center flex flex-col">
-              <p className="text-sm font-bold text-white">{p.label}</p>
-              <p className="text-cyan-300 font-semibold">{p.price}</p>
-              <p className="text-[11px] text-slate-400 mt-1">{p.quota}</p>
-              <p className="text-[11px] text-slate-500">{p.rate}</p>
-              {p.id !== "free" && (
+            <div key={p.id}
+              className={`relative flex min-w-0 flex-col rounded-2xl border p-3 text-center sm:p-4 ${
+                p.id === "pro"
+                  ? "border-cyan-500/40 bg-cyan-500/[0.06] shadow-lg shadow-cyan-950/20"
+                  : "border-slate-800 bg-slate-950/45"
+              }`}>
+              {p.id === "pro" && (
+                <span className="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-cyan-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-950">
+                  Popular
+                </span>
+              )}
+              <p className="mt-1 text-sm font-bold text-white">{p.label}</p>
+              <p className="mt-1 text-base font-bold tracking-tight text-cyan-300 sm:text-lg">{p.price}</p>
+              <p className="mt-2 text-[11px] leading-4 text-slate-400">{p.quota}</p>
+              <p className="text-[11px] leading-4 text-slate-500">{p.rate}</p>
+              {p.id !== "free" ? (
                 <button onClick={() => subscribe(p.id)} disabled={subscribing !== null}
-                  className="mt-2 w-full rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-semibold py-1.5 text-xs flex items-center justify-center gap-1">
-                  {subscribing === p.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-cyan-600 px-2 py-2 text-xs font-semibold text-white transition hover:bg-cyan-500 focus:outline-none focus:ring-4 focus:ring-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50">
+                  {subscribing === p.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   Subscribe
                 </button>
+              ) : (
+                <p className="mt-3 rounded-lg border border-slate-800 px-2 py-2 text-xs font-semibold text-slate-400">
+                  Included
+                </p>
               )}
             </div>
           ))}
         </div>
+
         {billing && !billing.enabled && (
-          <p className="text-[11px] text-slate-500">Billing is not set up yet.</p>
+          <p className="rounded-xl border border-slate-800 bg-slate-950/45 px-3.5 py-2.5 text-xs leading-5 text-slate-400">
+            Subscriptions are not open yet. You can still create a free API key below.
+          </p>
         )}
-        {billingNote && <p className="text-xs text-cyan-300">{billingNote}</p>}
+        {billingNote && <p className="text-sm leading-6 text-cyan-300">{billingNote}</p>}
         {purchasedKey && (
-          <div className="rounded-lg bg-emerald-950/50 border border-emerald-800/60 px-3 py-2">
-            <p className="text-xs text-emerald-300 font-semibold">
-              Subscription active — copy your API key now, it is shown once:
+          <div className="rounded-2xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3.5">
+            <p className="text-sm font-semibold text-emerald-300">
+              Subscription active — copy your API key now. It is shown once.
             </p>
-            <p className="font-mono text-xs text-emerald-200 break-all mt-1">{purchasedKey}</p>
+            <p className="mt-2 break-all rounded-xl bg-slate-950/70 px-3 py-2.5 font-mono text-xs leading-5 text-emerald-200">{purchasedKey}</p>
             <button
-              onClick={() => navigator.clipboard?.writeText(purchasedKey)}
-              className="mt-2 rounded-lg bg-emerald-800/60 hover:bg-emerald-700/60 text-emerald-100 font-semibold px-3 py-1.5 text-xs">
-              Copy key
+              onClick={() => copyKey(purchasedKey)}
+              className="mt-3 flex items-center gap-1.5 rounded-lg bg-emerald-800/70 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-700/70">
+              {copiedKey === purchasedKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedKey === purchasedKey ? "Copied" : "Copy key"}
             </button>
           </div>
         )}
-      </div>
-      <p className="text-[11px] text-slate-500">
-        Payments are processed by Paddle (merchant of record; taxes handled by Paddle).
-        Keys are stored hashed; on Render's free plan the disk is ephemeral, so move
-        storage to Postgres/Supabase before selling access for real.
-      </p>
+        <p className="text-xs leading-5 text-slate-500">
+          Payments are processed securely by Paddle. API keys are shown once and stored hashed.
+        </p>
+      </section>
 
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-        <div className="flex gap-1">
-          {(Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[]).map((lang) => (
-            <button
-              key={lang}
-              onClick={() => setExample(lang)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
-                example === lang
-                  ? "bg-cyan-500/15 text-cyan-400 border border-cyan-500/30"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {lang}
-            </button>
-          ))}
+      <section className={cardClass} aria-labelledby="kodra-api-quick-start">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 id="kodra-api-quick-start" className="text-base font-bold tracking-tight text-white">Quick start</h3>
+            <p className="mt-1 text-sm leading-6 text-slate-400">Send your first request with your API key.</p>
+          </div>
+          <div className="flex rounded-xl border border-slate-800 bg-slate-950/60 p-1" role="tablist" aria-label="Code example language">
+            {(Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[]).map((lang) => (
+              <button
+                key={lang}
+                role="tab"
+                aria-selected={example === lang}
+                onClick={() => setExample(lang)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  example === lang
+                    ? "bg-cyan-500/15 text-cyan-300 shadow-inner shadow-cyan-950/30"
+                    : "text-slate-400 hover:text-slate-100"
+                }`}
+              >
+                {lang}
+              </button>
+            ))}
+          </div>
         </div>
-        <pre className="text-[11px] leading-relaxed text-slate-300 bg-slate-950 border border-slate-800 rounded-lg p-3 overflow-x-auto whitespace-pre">
+        <pre className="overflow-x-auto whitespace-pre rounded-2xl border border-slate-800 bg-slate-950 p-4 font-mono text-[11px] leading-6 text-slate-300 shadow-inner shadow-black/30">
           {EXAMPLES[example]}
         </pre>
-        <p className="text-xs text-slate-500 font-mono break-all">
+        <p className="break-all font-mono text-[11px] leading-5 text-slate-500">
           POST /v1/chat/completions · GET /v1/models · GET /v1/usage
         </p>
-      </div>
+      </section>
 
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-        <h3 className="text-sm font-bold text-white">Create a customer key (admin)</h3>
-        <input className={inputClass} placeholder="Key name, e.g. Acme app" value={name}
-          onChange={(e) => setName(e.target.value)} />
-        <input className={inputClass} placeholder="Owner (email, optional)" value={owner}
-          onChange={(e) => setOwner(e.target.value)} autoCapitalize="off" />
-        <select className={inputClass} value={plan} onChange={(e) => setPlan(e.target.value)}
-          aria-label="Plan">
-          {PLANS.map((p) => (
-            <option key={p.id} value={p.id}>{p.label} — {p.quota}</option>
-          ))}
-        </select>
-        <button onClick={createKey} disabled={busy}
-          className="w-full rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-semibold py-2.5 text-sm flex items-center justify-center gap-2">
-          {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-          Create key
+      <section className={cardClass} aria-labelledby="kodra-create-api-key">
+        <div>
+          <h3 id="kodra-create-api-key" className="text-base font-bold tracking-tight text-white">Create an API key</h3>
+          <p className="mt-1 text-sm leading-6 text-slate-400">
+            Give the key a name you will recognize. New keys start on the Free plan.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <label className={labelClass} htmlFor="kodra-key-name">Key name</label>
+          <input id="kodra-key-name" className={inputClass} placeholder="e.g. Acme app" value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && name.trim() && !busy) createKey();
+            }}
+            autoComplete="off" />
+        </div>
+        <button onClick={createKey} disabled={busy || !name.trim()} className={primaryButtonClass}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+          {busy ? "Creating key…" : "Create key"}
         </button>
+
         {newKey && (
-          <div className="rounded-lg bg-emerald-950/50 border border-emerald-800/60 px-3 py-2">
-            <p className="text-xs text-emerald-300 font-semibold">
-              Copy this key now — it is shown once:
+          <div className="rounded-2xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3.5">
+            <p className="text-sm font-semibold text-emerald-300">
+              Copy this key now — it is shown once.
             </p>
-            <p className="font-mono text-xs text-emerald-200 break-all mt-1">{newKey}</p>
+            <p className="mt-2 break-all rounded-xl bg-slate-950/70 px-3 py-2.5 font-mono text-xs leading-5 text-emerald-200">{newKey}</p>
+            <button
+              onClick={() => copyKey(newKey)}
+              className="mt-3 flex items-center gap-1.5 rounded-lg bg-emerald-800/70 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-700/70">
+              {copiedKey === newKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedKey === newKey ? "Copied" : "Copy key"}
+            </button>
           </div>
         )}
-        {keys.length > 0 && (
-          <ul className="space-y-2">
-            {keys.map((k) => (
-              <li key={k.id}
-                className="flex items-center justify-between gap-2 text-xs bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
-                <span className="min-w-0">
-                  <span className="block text-slate-200 font-semibold truncate">
-                    {k.name} <span className="text-slate-500 font-normal">· {k.plan}</span>
-                  </span>
-                  <span className="block font-mono text-slate-500 truncate">
-                    {k.key_prefix}… · {k.monthly_quota}/mo
-                    {k.revoked_at ? " · revoked" : ""}
-                  </span>
-                </span>
-                {!k.revoked_at && (
-                  <button onClick={() => revokeKey(k.id)}
-                    className="shrink-0 text-red-400 hover:text-red-300 font-semibold">
-                    Revoke
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
 
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-        <h3 className="text-sm font-bold text-white">Check usage</h3>
-        <input className={inputClass} placeholder="kodra_live_…" value={usageKey}
-          onChange={(e) => setUsageKey(e.target.value)} autoCapitalize="off" autoCorrect="off" />
+        {keys.length > 0 && (
+          <div className="space-y-2.5 border-t border-slate-800/80 pt-4">
+            <h4 className="text-sm font-bold text-white">Your keys</h4>
+            <ul className="space-y-2">
+              {keys.map((k) => (
+                <li key={k.id}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/55 px-3.5 py-3">
+                  <span className="min-w-0">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-slate-100">{k.name}</span>
+                      <span className="shrink-0 rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-cyan-300">
+                        {k.plan}
+                      </span>
+                      {k.revoked_at && (
+                        <span className="shrink-0 rounded-full border border-red-800/60 bg-red-950/50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-red-300">
+                          Revoked
+                        </span>
+                      )}
+                    </span>
+                    <span className="mt-1 block truncate font-mono text-[11px] leading-5 text-slate-500">
+                      {k.key_prefix}… · {k.monthly_quota.toLocaleString()}/mo
+                      {k.owner ? ` · ${k.owner}` : ""}
+                    </span>
+                  </span>
+                  {!k.revoked_at && (
+                    <button onClick={() => revokeKey(k.id)}
+                      className="shrink-0 rounded-lg border border-red-900/70 px-2.5 py-1.5 text-xs font-semibold text-red-300 transition hover:border-red-700 hover:bg-red-950/50 hover:text-red-200">
+                      Revoke
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+
+      <section className={cardClass} aria-labelledby="kodra-check-usage">
+        <div>
+          <h3 id="kodra-check-usage" className="text-base font-bold tracking-tight text-white">Check usage</h3>
+          <p className="mt-1 text-sm leading-6 text-slate-400">
+            Paste an API key to see how much of this month's quota it has used.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <label className={labelClass} htmlFor="kodra-usage-key">API key</label>
+          <input id="kodra-usage-key" className={`${inputClass} font-mono`} placeholder="kodra_live_…" value={usageKey}
+            onChange={(e) => setUsageKey(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && usageKey.trim()) checkUsage();
+            }}
+            autoCapitalize="off" autoCorrect="off" autoComplete="off" />
+        </div>
         <button onClick={checkUsage} disabled={!usageKey.trim()}
-          className="w-full rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white font-semibold py-2.5 text-sm">
+          className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-700 focus:outline-none focus:ring-4 focus:ring-cyan-500/15 disabled:cursor-not-allowed disabled:opacity-50">
           Load usage
         </button>
         {usage && (
-          <p className="text-sm text-slate-300">
-            {usage.requests_used} / {usage.monthly_quota} requests this month
-            ({usage.requests_remaining} left) · {usage.total_tokens} tokens (estimated)
-          </p>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/55 px-2 py-3">
+              <p className="text-base font-bold text-white">{Number(usage.requests_used ?? 0).toLocaleString()}</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-slate-500">Used</p>
+            </div>
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/55 px-2 py-3">
+              <p className="text-base font-bold text-white">{Number(usage.requests_remaining ?? 0).toLocaleString()}</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-slate-500">Remaining</p>
+            </div>
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/55 px-2 py-3">
+              <p className="text-base font-bold text-white">{Number(usage.monthly_quota ?? 0).toLocaleString()}</p>
+              <p className="mt-0.5 text-[11px] leading-4 text-slate-500">Monthly quota</p>
+            </div>
+            <p className="col-span-3 text-xs leading-5 text-slate-500">
+              {Number(usage.total_tokens ?? 0).toLocaleString()} tokens used this month (estimated).
+            </p>
+          </div>
         )}
-      </div>
-
-      {error && (
-        <p className="text-sm text-red-400 bg-red-950/50 border border-red-800/60 rounded-lg px-3 py-2 break-words">
-          {error}
-        </p>
-      )}
+      </section>
     </div>
   );
 };
