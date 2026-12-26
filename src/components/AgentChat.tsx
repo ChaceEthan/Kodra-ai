@@ -337,7 +337,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Messages */}
-      <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} data-kodra-scroll onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 sm:px-6">
           {empty ? (
             <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
