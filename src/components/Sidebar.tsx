@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { MessageSquarePlus, Pencil, Search, Trash2, X } from "lucide-react";
-import { TOOLS } from "../tools";
+import { Code2, MessageSquarePlus, Pencil, Search, Trash2, X } from "lucide-react";
+import { visibleTools } from "../tools";
 import type { Conversation } from "../conversations";
 
 interface SidebarProps {
@@ -10,6 +10,9 @@ interface SidebarProps {
   paramCount: string;
   backendConnected?: boolean;
   checkpointLoaded?: boolean;
+  developerMode: boolean;
+  developerModeBusy?: boolean;
+  onToggleDeveloperMode: () => void;
   onNewChat: () => void;
   onSelectConversation: (id: string) => void;
   onRenameConversation: (id: string, title: string) => void;
@@ -25,6 +28,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   paramCount,
   backendConnected,
   checkpointLoaded,
+  developerMode,
+  developerModeBusy,
+  onToggleDeveloperMode,
   onNewChat,
   onSelectConversation,
   onRenameConversation,
@@ -55,7 +61,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
         />
         <span className="text-[15px] font-semibold tracking-tight text-white">Kodra</span>
-        <span className="text-[11px] text-slate-500">{paramCount} params</span>
+        {developerMode && (
+          <span className="text-[11px] text-slate-500">{paramCount} params</span>
+        )}
         {onClose && (
           <button
             onClick={onClose}
@@ -137,7 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           Tools
         </p>
         <ul className="space-y-0.5 pb-3">
-          {TOOLS.map((tool) => {
+          {visibleTools(developerMode).map((tool) => {
             const Icon = tool.icon;
             const active = activeView === tool.id;
             return (
@@ -150,7 +158,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? "text-cyan-400" : "text-slate-400"}`} />
                   <span className="min-w-0">
-                    <span className="block truncate">{tool.label}</span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate">{tool.label}</span>
+                      {tool.developerOnly && (
+                        <span className="shrink-0 rounded bg-cyan-500/15 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-cyan-300">
+                          Dev
+                        </span>
+                      )}
+                    </span>
                     <span className="block truncate text-[11px] text-slate-500">{tool.hint}</span>
                   </span>
                 </button>
@@ -160,14 +175,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </ul>
       </div>
 
-      {/* Status footer */}
-      <div className="border-t border-white/10 px-5 py-3 text-[11px] text-slate-500">
-        <span className="flex items-center gap-2">
-          <span className={`h-1.5 w-1.5 rounded-full ${backendConnected ? "bg-emerald-400" : "bg-slate-600"}`} />
-          Backend {backendConnected ? "connected" : "offline"}
-          <span className={`ml-2 h-1.5 w-1.5 rounded-full ${checkpointLoaded ? "bg-emerald-400" : "bg-slate-600"}`} />
-          Checkpoint {checkpointLoaded ? "loaded" : "not loaded"}
-        </span>
+      {/* Footer: Developer mode toggle; status only for developers */}
+      <div className="border-t border-white/10 px-3 py-2.5">
+        {developerMode && (
+          <p className="flex items-center gap-2 px-2 pb-2 text-[11px] text-slate-500">
+            <span className={`h-1.5 w-1.5 rounded-full ${backendConnected ? "bg-emerald-400" : "bg-slate-600"}`} />
+            Backend {backendConnected ? "connected" : "offline"}
+            <span className={`ml-2 h-1.5 w-1.5 rounded-full ${checkpointLoaded ? "bg-emerald-400" : "bg-slate-600"}`} />
+            Checkpoint {checkpointLoaded ? "loaded" : "not loaded"}
+          </p>
+        )}
+        <button
+          onClick={onToggleDeveloperMode}
+          disabled={developerModeBusy}
+          aria-pressed={developerMode}
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 transition-colors hover:bg-white/5 disabled:opacity-50"
+        >
+          <Code2 className={`h-[18px] w-[18px] shrink-0 ${developerMode ? "text-cyan-400" : "text-slate-500"}`} />
+          <span className="flex-1 text-left">
+            Developer mode
+            <span className="block text-[11px] text-slate-500">
+              {developerModeBusy
+                ? "Checking key…"
+                : developerMode
+                  ? "Developer tools visible"
+                  : "Admin only"}
+            </span>
+          </span>
+          <span
+            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+              developerMode ? "bg-cyan-500" : "bg-white/15"
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
+                developerMode ? "left-[18px]" : "left-0.5"
+              }`}
+            />
+          </span>
+        </button>
       </div>
     </div>
   );
