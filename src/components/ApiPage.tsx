@@ -2,7 +2,14 @@ import React, { useEffect, useRef, useState } from "react";
 import { friendlyError } from "../friendlyError";
 import { apiFetch } from "../api";
 import { planLabel, sessionHeaders, type KodraUser } from "../account";
-import { Check, Copy, KeyRound, Loader2 } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, KeyRound, Loader2 } from "lucide-react";
+import {
+  forgetSessionKey,
+  keyPrefixOf,
+  maskApiKey,
+  rememberSessionKey,
+  sessionKeyFor,
+} from "../sessionKeys";
 import type { BillingSection } from "../tools";
 
 interface ApiKeyRecord {
@@ -132,6 +139,12 @@ export const ApiPage: React.FC<ApiPageProps> = ({
   const [name, setName] = useState("");
   const [keys, setKeys] = useState<ApiKeyRecord[]>([]);
   const [newKey, setNewKey] = useState<string | null>(null);
+  // Reveal state for just-generated keys (masked by default) and for
+  // keys whose plaintext is still in this browser session.
+  const [showNewKey, setShowNewKey] = useState(false);
+  const [showPurchasedKey, setShowPurchasedKey] = useState(false);
+  const [revealedKeyIds, setRevealedKeyIds] = useState<ReadonlySet<string>>(new Set());
+  const [, setSessionKeysVersion] = useState(0);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -212,6 +225,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
       return;
     }
     setError(null);
+    setShowNewKey(false);
     setNewKey(null);
     setCopiedKey(null);
     if (!developerMode && !user) {
@@ -235,6 +249,9 @@ export const ApiPage: React.FC<ApiPageProps> = ({
           });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(friendlyError(data?.error?.message || `HTTP ${res.status}`));
+      rememberSessionKey(data.key, data.record?.id ?? data.id);
+      setSessionKeysVersion((v) => v + 1);
+      setShowNewKey(false);
       setNewKey(data.key);
       setName("");
       if (!developerMode) await onRefreshUser();
@@ -269,6 +286,13 @@ export const ApiPage: React.FC<ApiPageProps> = ({
           });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(friendlyError(data?.error?.message || `HTTP ${res.status}`));
+      // Revoked: drop any session plaintext for this key immediately.
+      forgetSessionKey({ id, key_prefix: removed?.key_prefix });
+      setSessionKeysVersion((v) => v + 1);
+      if (removed && newKey && keyPrefixOf(newKey) === removed.key_prefix) setNewKey(null);
+      if (removed && purchasedKey && keyPrefixOf(purchasedKey) === removed.key_prefix) {
+        setPurchasedKey(null);
+      }
       await onRefreshUser();
       await loadKeys();
     } catch (e: any) {
@@ -291,13 +315,72 @@ export const ApiPage: React.FC<ApiPageProps> = ({
 
   const copyKey = async (key: string) => {
     try {
-      await navigator.clipboard?.writeText(key);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(key);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = key;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 2000);
     } catch {
-      setError("Could not copy the key. Copy it manually before leaving this page.");
+      setError("Could not copy the key. Tap the eye to reveal it and copy it manually.");
     }
   };
+
+  const toggleRevealed = (id: string) =>
+    setRevealedKeyIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  // Masked-by-default key card with eye show/hide + copy again.
+  const generatedKeyCard = (
+    plaintext: string,
+    shown: boolean,
+    onToggle: () => void,
+    heading: string,
+  ) => (
+    <div className="rounded-2xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3.5">
+      <p className="text-sm font-semibold text-emerald-300">{heading}</p>
+      <p className="mt-1 text-xs leading-5 text-emerald-200/80">
+        Save it somewhere safe. You can reveal and copy it again in this
+        browser session only — after that it cannot be recovered, because
+        the server stores only a hash.
+      </p>
+      <div className="mt-2 flex items-center gap-2 rounded-xl bg-slate-950/70 px-3 py-2.5">
+        <p className="min-w-0 flex-1 break-all font-mono text-xs leading-5 text-emerald-200">
+          {shown ? plaintext : maskApiKey(plaintext)}
+        </p>
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-label={shown ? "Hide API key" : "Show API key"}
+          aria-pressed={shown}
+          title={shown ? "Hide API key" : "Show API key"}
+          className="shrink-0 rounded-lg p-2 text-emerald-200 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+        >
+          {shown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={() => copyKey(plaintext)}
+        className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-800/70 px-3 py-3 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-700/70 sm:w-auto sm:rounded-lg sm:py-2 sm:text-xs"
+      >
+        {copiedKey === plaintext ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+        {copiedKey === plaintext ? "Copied" : "Copy key"}
+      </button>
+    </div>
+  );
 
   const pollClaim = async (claimId: string, purpose: string) => {
     const setNote = purpose === "app" ? setBillingNote : setApiBillingNote;
@@ -317,6 +400,9 @@ export const ApiPage: React.FC<ApiPageProps> = ({
         return;
       }
       if (data?.status === "ready" && data.api_key) {
+        rememberSessionKey(data.api_key);
+        setSessionKeysVersion((v) => v + 1);
+        setShowPurchasedKey(false);
         setPurchasedKey(data.api_key);
         setNote(null);
         await onRefreshUser();
@@ -349,6 +435,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
 
   const subscribe = async (purpose: "app" | "api", planId: string) => {
     setError(null);
+    setShowPurchasedKey(false);
     setPurchasedKey(null);
     if (!user) {
       (purpose === "app" ? setBillingNote : setApiBillingNote)(
@@ -579,22 +666,15 @@ export const ApiPage: React.FC<ApiPageProps> = ({
           </p>
         )}
         {apiBillingNote && <p className="text-sm leading-6 text-cyan-300">{apiBillingNote}</p>}
-        {purchasedKey && (
-          <div className="rounded-2xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3.5">
-            <p className="text-sm font-semibold text-emerald-300">
-              API subscription active — copy your API key now. It is shown once.
-            </p>
-            <p className="mt-2 break-all rounded-xl bg-slate-950/70 px-3 py-2.5 font-mono text-xs leading-5 text-emerald-200">{purchasedKey}</p>
-            <button
-              onClick={() => copyKey(purchasedKey)}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-800/70 px-3 py-3 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-700/70 sm:w-auto sm:rounded-lg sm:py-2 sm:text-xs">
-              {copiedKey === purchasedKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {copiedKey === purchasedKey ? "Copied" : "Copy key"}
-            </button>
-          </div>
-        )}
+        {purchasedKey &&
+          generatedKeyCard(
+            purchasedKey,
+            showPurchasedKey,
+            () => setShowPurchasedKey((v) => !v),
+            "API subscription active — your API key is ready.",
+          )}
         <p className="text-xs leading-5 text-slate-500">
-          Payments are processed securely by Paddle. API keys are shown once and stored hashed.
+          Payments are processed securely by Paddle. API keys are stored hashed on the server; a new key can be revealed and copied again only in the browser session that created it.
         </p>
       </section>
 
@@ -660,20 +740,13 @@ export const ApiPage: React.FC<ApiPageProps> = ({
           {busy ? "Creating key…" : "Create key"}
         </button>
 
-        {newKey && (
-          <div className="rounded-2xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3.5">
-            <p className="text-sm font-semibold text-emerald-300">
-              Copy this key now — it is shown once.
-            </p>
-            <p className="mt-2 break-all rounded-xl bg-slate-950/70 px-3 py-2.5 font-mono text-xs leading-5 text-emerald-200">{newKey}</p>
-            <button
-              onClick={() => copyKey(newKey)}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-800/70 px-3 py-3 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-700/70 sm:w-auto sm:rounded-lg sm:py-2 sm:text-xs">
-              {copiedKey === newKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {copiedKey === newKey ? "Copied" : "Copy key"}
-            </button>
-          </div>
-        )}
+        {newKey &&
+          generatedKeyCard(
+            newKey,
+            showNewKey,
+            () => setShowNewKey((v) => !v),
+            "Your new API key is ready.",
+          )}
 
           </>
         )}
@@ -694,7 +767,10 @@ export const ApiPage: React.FC<ApiPageProps> = ({
           <div className="space-y-2.5 border-t border-slate-800/80 pt-4">
             <h4 className="text-sm font-bold text-white">Your keys</h4>
             <ul className="space-y-2">
-              {keys.map((k) => (
+              {keys.map((k) => {
+                const sessionPlaintext = sessionKeyFor(k);
+                const revealed = revealedKeyIds.has(k.id);
+                return (
                 <li key={k.id}
                   className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-950/55 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
                   <span className="min-w-0">
@@ -709,13 +785,47 @@ export const ApiPage: React.FC<ApiPageProps> = ({
                       {k.owner ? ` · ${k.owner}` : ""}
                     </span>
                   </span>
+                  {sessionPlaintext && (
+                    <span className="flex min-w-0 items-center gap-1.5 sm:order-none">
+                      <span className="min-w-0 flex-1 break-all font-mono text-[11px] leading-5 text-emerald-200">
+                        {revealed ? sessionPlaintext : maskApiKey(sessionPlaintext)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleRevealed(k.id)}
+                        aria-label={revealed ? `Hide API key ${k.name}` : `Show API key ${k.name}`}
+                        aria-pressed={revealed}
+                        title={revealed ? "Hide API key" : "Show API key"}
+                        className="shrink-0 rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                      >
+                        {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyKey(sessionPlaintext)}
+                        aria-label={`Copy API key ${k.name}`}
+                        title="Copy API key"
+                        className="flex shrink-0 items-center gap-1 rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                      >
+                        {copiedKey === sessionPlaintext ? (
+                          <Check className="h-4 w-4 text-emerald-300" />
+                        ) : (
+                          <Copy className="h-4 w-4" />
+                        )}
+                        {copiedKey === sessionPlaintext && (
+                          <span className="text-[11px] font-semibold text-emerald-300">Copied</span>
+                        )}
+                      </button>
+                    </span>
+                  )}
                   <button onClick={() => revokeKey(k.id)}
                       aria-label={`Revoke API key ${k.name}`}
                       className="w-full shrink-0 rounded-xl border border-red-900/70 px-3 py-2.5 text-sm font-semibold text-red-300 transition hover:border-red-700 hover:bg-red-950/50 hover:text-red-200 sm:w-auto sm:rounded-lg sm:px-2.5 sm:py-1.5 sm:text-xs">
                     Revoke
                   </button>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </div>
         )}

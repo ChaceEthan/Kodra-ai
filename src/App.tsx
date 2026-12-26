@@ -59,6 +59,28 @@ export default function App() {
     fetchMe().then(setUser).catch(() => setUser(null));
   }, []);
 
+  // Track the visual viewport (Android Chrome browser chrome + keyboard)
+  // so the shell — and the chat composer pinned to its bottom — always
+  // fills exactly what is visible, with no empty area below.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const apply = () => {
+      const height = vv?.height ?? window.innerHeight;
+      document.documentElement.style.setProperty("--kodra-vh", `${height}px`);
+    };
+    apply();
+    vv?.addEventListener("resize", apply);
+    vv?.addEventListener("scroll", apply);
+    window.addEventListener("resize", apply);
+    window.addEventListener("orientationchange", apply);
+    return () => {
+      vv?.removeEventListener("resize", apply);
+      vv?.removeEventListener("scroll", apply);
+      window.removeEventListener("resize", apply);
+      window.removeEventListener("orientationchange", apply);
+    };
+  }, []);
+
   const refreshUser = async () => {
     setUser(await fetchMe());
   };
@@ -290,7 +312,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-dvh bg-[#212121] font-sans text-slate-100 antialiased selection:bg-cyan-500/30">
+    <div className="kodra-app-shell flex h-dvh overflow-hidden bg-[#212121] font-sans text-slate-100 antialiased selection:bg-cyan-500/30">
       {/* Desktop sidebar */}
       <aside className="hidden shrink-0 lg:block">{sidebar}</aside>
 
@@ -306,7 +328,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Top bar */}
         <header className="flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
           <button

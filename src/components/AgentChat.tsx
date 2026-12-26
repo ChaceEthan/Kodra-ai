@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Check, GitPullRequest, Plus, ShieldAlert } from "lucide-react";
+import { ArrowUp, Check, GitPullRequest, Loader2, Plus, ShieldAlert } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
@@ -106,11 +106,23 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       ),
   );
   const [typedDone, setTypedDone] = useState<ReadonlySet<number>>(new Set());
+  const [summaryTypedDone, setSummaryTypedDone] = useState<ReadonlySet<number>>(new Set());
   // Auto-scroll follows the typing reveal only while the user is
   // already near the bottom; scrolling up to read pauses the follow.
   const stickToBottomRef = useRef(true);
 
   const fixRunning = entries.some((e) => isFixActive(e.githubFix));
+  // Busy until Kodra has fully finished: request in flight, a GitHub
+  // fix still polling, or the answer/summary still typing out.
+  const typingPending = entries.some(
+    (e, i) =>
+      i >= initialEntryCount &&
+      ((!!e.result && !typedDone.has(i)) ||
+        (!!e.githubFix?.summary?.trim() &&
+          !initialSummaryIndexes.has(i) &&
+          !summaryTypedDone.has(i))),
+  );
+  const busy = loading || fixRunning || typingPending;
 
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
@@ -130,6 +142,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
 
   const markTypedDone = useCallback((index: number) => {
     setTypedDone((prev) => {
+      if (prev.has(index)) return prev;
+      const next = new Set(prev);
+      next.add(index);
+      return next;
+    });
+  }, []);
+
+  const markSummaryTypedDone = useCallback((index: number) => {
+    setSummaryTypedDone((prev) => {
       if (prev.has(index)) return prev;
       const next = new Set(prev);
       next.add(index);
@@ -270,7 +291,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
 
   const send = (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || loading) return;
+    if (!trimmed || busy) return;
     if (fixAttached) {
       sendFix(trimmed);
       return;
@@ -317,9 +338,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     <div className="flex h-full min-h-0 flex-col">
       {/* Messages */}
       <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
+        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 sm:px-6">
           {empty ? (
-            <div className="flex min-h-[55vh] flex-col items-center justify-center py-10 text-center">
+            <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
               <KodraLogo className="mb-5 h-16 w-16" />
               <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
                 Hello! How can Kodra help?
@@ -377,6 +398,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                           developerMode={developerMode}
                           animateSummary={!initialSummaryIndexes.has(i)}
                           onReveal={scrollToBottom}
+                          onSummaryDone={() => markSummaryTypedDone(i)}
                         />
                       ) : entry.error ? (
                         <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-red-300">
@@ -440,7 +462,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       </div>
 
       {/* Composer */}
-      <div className="shrink-0 px-4 pb-4 pt-2 sm:px-6 sm:pb-6">
+      <div
+        className="shrink-0 px-4 pt-2 sm:px-6"
+        style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+      >
         <div className="mx-auto w-full max-w-3xl">
           {mode === "run" && !fixAttached && (
             <label className="mb-3 flex cursor-pointer items-start gap-2.5 rounded-2xl border border-amber-800/50 bg-amber-950/40 px-3.5 py-3">
@@ -560,7 +585,6 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                     send(task);
                   }
                 }}
-                disabled={loading}
                 rows={1}
                 maxLength={4000}
                 placeholder={
@@ -574,11 +598,19 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               />
               <button
                 onClick={() => send(task)}
-                disabled={loading || !task.trim()}
-                aria-label="Send"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-black transition-opacity hover:opacity-85 disabled:opacity-30"
+                disabled={busy || !task.trim()}
+                aria-label={busy ? "Kodra is working" : "Send"}
+                aria-busy={busy}
+                title={busy ? "Kodra is working…" : "Send"}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-black transition-opacity hover:opacity-85 ${
+                  busy ? "cursor-wait opacity-100" : "disabled:opacity-30"
+                }`}
               >
-                <ArrowUp className="h-5 w-5" />
+                {busy ? (
+                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ArrowUp className="h-5 w-5" aria-hidden="true" />
+                )}
               </button>
             </div>
           </div>
