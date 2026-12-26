@@ -14,7 +14,7 @@ from server.accounts import AccountStore, is_email_verified  # noqa: E402
 from server.billing import (  # noqa: E402
     CheckoutRateLimiter, ClaimStore, billing_config,
     create_checkout_session)
-from server.emailer import EmailSender  # noqa: E402
+from server.emailer import EmailError, EmailSender  # noqa: E402
 from server.public_api import ApiKeyStore, PublicApiError  # noqa: E402
 
 
@@ -188,6 +188,71 @@ class EmailAuthTest(unittest.TestCase):
         user = self.accounts.get_by_id(result["user"]["id"])
         resp = self.accounts.resend_verification(user, ip="1.2.3.4")
         self.assertTrue(resp["already_verified"])
+
+
+class FailingEmailer:
+    enabled = True
+
+    def send_verification(self, to, token):
+        raise EmailError("resend_http_403")
+
+    def send_password_reset(self, to, token):
+        raise EmailError("resend_http_403")
+
+
+class EmailDiagnosticsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.keys = ApiKeyStore(os.path.join(self.tmp.name, "keys.json"))
+        self.accounts = AccountStore(
+            os.path.join(self.tmp.name, "users.json"),
+            keys=self.keys, emailer=FailingEmailer())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_signup_failure_logged_without_secrets(self):
+        with self.assertLogs("kodra.accounts", level="WARNING") as logs:
+            self.accounts.signup("a@b.co", "password123", ip="1.2.3.4")
+        joined = "\n".join(logs.output)
+        self.assertIn("signup", joined)
+        self.assertIn("resend_http_403", joined)
+        self.assertNotIn("a@b.co", joined)
+
+    def test_forgot_failure_logged_same_response(self):
+        self.accounts.signup("a@b.co", "password123", ip="1.2.3.4")
+        with self.assertLogs("kodra.accounts", level="WARNING") as logs:
+            resp = self.accounts.forgot_password("a@b.co", ip="1.2.3.4")
+        self.assertTrue(resp["success"])  # enumeration-safe
+        joined = "\n".join(logs.output)
+        self.assertIn("forgot_password", joined)
+        self.assertIn("resend_http_403", joined)
+        self.assertNotIn("a@b.co", joined)
+
+    def test_forgot_not_configured_logged(self):
+        accounts = AccountStore(
+            os.path.join(self.tmp.name, "users2.json"),
+            keys=self.keys, emailer=EmailSender(api_key=""))
+        with self.assertLogs("kodra.accounts", level="WARNING") as logs:
+            resp = accounts.forgot_password("a@b.co", ip="1.2.3.4")
+        self.assertTrue(resp["success"])
+        self.assertIn("email_not_configured", "\n".join(logs.output))
+
+    def test_resend_failure_logged(self):
+        result = self.accounts.signup("a@b.co", "password123",
+                                      ip="1.2.3.4")
+        user = self.accounts.get_by_id(result["user"]["id"])
+        with self.assertLogs("kodra.accounts", level="WARNING") as logs:
+            with self.assertRaises(PublicApiError):
+                self.accounts.resend_verification(user, ip="1.2.3.4")
+        self.assertIn("resend_http_403", "\n".join(logs.output))
+
+    def test_api_key_whitespace_and_quotes_stripped(self):
+        self.assertTrue(EmailSender(api_key='  "re_test"  ').configured)
+        self.assertEqual(EmailSender(api_key=" 're_test'\n").api_key,
+                         "re_test")
+        self.assertFalse(EmailSender(api_key="   ").configured)
+        self.assertFalse(EmailSender(api_key="").configured)
 
 
 if __name__ == "__main__":

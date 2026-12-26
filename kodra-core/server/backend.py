@@ -351,6 +351,9 @@ def agent_status():
         mode_error = None
     except ProviderError as e:
         provider_mode, mode_error = "invalid", str(e)
+    from server.emailer import EmailSender
+    # Boolean only: is RESEND_API_KEY loaded in this process?
+    email_configured = EmailSender().configured
     gemini_configured = bool(os.environ.get("GEMINI_API_KEY"))
     groq_configured = bool(os.environ.get("GROQ_API_KEY"))
     openrouter_configured = bool(os.environ.get("OPENROUTER_API_KEY"))
@@ -377,6 +380,7 @@ def agent_status():
         "provider_mode": provider_mode,
         "provider_mode_error": mode_error,
         "last_brain_used": last_brain_used(),
+        "email_configured": email_configured,
         "gemini_configured": gemini_configured,
         "groq_configured": groq_configured,
         "openrouter_configured": openrouter_configured,

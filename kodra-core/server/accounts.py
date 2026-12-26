@@ -30,6 +30,7 @@ single-use, and invalidate all sessions.
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -38,7 +39,19 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from server.emailer import EmailError
 from server.public_api import PLANS, PublicApiError, public_record
+
+logger = logging.getLogger("kodra.accounts")
+
+
+def _log_email_failure(context: str, exc: Exception) -> None:
+    """Server-side diagnostic only: error type/code, never the API
+    key, token, recipient, or email body. EmailError messages are
+    safe codes (e.g. resend_http_403, email_not_configured)."""
+    code = str(exc) if isinstance(exc, EmailError) else ""
+    logger.warning("email send failed (%s): %s %s",
+                   context, type(exc).__name__, code)
 
 # Credits/spend caps: server/usage_meter.py (pricing safety).
 APP_PLANS: Dict[str, Dict[str, Any]] = {
@@ -238,7 +251,8 @@ class AccountStore:
                 "An account with this email already exists. Log in.")
         user = self.link_existing_keys(record)
         if self.emailer.enabled and not is_email_verified(user):
-            self._send_verification(user)  # best-effort, no lockout
+            # Best-effort, no lockout; failures are logged.
+            self._send_verification(user, context="signup")
         return self._start_session(user)
 
     def login(self, email: Any, password: Any, ip: str = "") -> Dict[str, Any]:
@@ -456,12 +470,14 @@ class AccountStore:
                f"{kind}_token_expires_at": time.time() + ttl})
         return token
 
-    def _send_verification(self, user: Dict[str, Any]) -> bool:
+    def _send_verification(self, user: Dict[str, Any],
+                           context: str = "resend") -> bool:
         try:
             token = self._issue_token(user, "verify")
             self.emailer.send_verification(user["email"], token)
             return True
-        except Exception:
+        except Exception as e:
+            _log_email_failure(context, e)
             return False
 
     def resend_verification(self, user: Optional[Dict[str, Any]],
@@ -526,14 +542,19 @@ class AccountStore:
             return response
         self.email_limiter.check(ip, email)
         if not self.emailer.enabled:
+            # Same response either way; log so a missing
+            # RESEND_API_KEY is visible in server logs.
+            logger.warning("email send skipped (forgot_password): "
+                           "email_not_configured")
             return response
         user = self._call(self.backend.user_get_by_email, email)
         if user:
             try:
                 token = self._issue_token(user, "reset")
                 self.emailer.send_password_reset(email, token)
-            except Exception:
-                pass  # same response either way
+            except Exception as e:
+                # Same response either way; failure logged server-side.
+                _log_email_failure("forgot_password", e)
         return response
 
     def reset_password(self, token: Any,

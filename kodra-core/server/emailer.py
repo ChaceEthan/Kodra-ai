@@ -39,13 +39,23 @@ class EmailSender:
 
     @property
     def api_key(self) -> str:
-        if self._api_key is not None:
-            return self._api_key
-        return os.environ.get("RESEND_API_KEY") or ""
+        raw = self._api_key if self._api_key is not None \
+            else (os.environ.get("RESEND_API_KEY") or "")
+        # Defensive: dashboard pastes sometimes add surrounding
+        # whitespace or quotes, which Resend would reject as a bad key.
+        key = raw.strip()
+        if len(key) >= 2 and key[0] == key[-1] and key[0] in "\"'":
+            key = key[1:-1].strip()
+        return key
 
     @property
     def enabled(self) -> bool:
-        return bool(self.api_key.strip())
+        return bool(self.api_key)
+
+    @property
+    def configured(self) -> bool:
+        """Boolean only, for status endpoints. Never expose the key."""
+        return self.enabled
 
     @property
     def sender(self) -> str:
