@@ -223,6 +223,10 @@ class JsonStorage:
     def user_get_by_app_subscription(self, subscription_id: str):
         return self._user_get("app_paddle_subscription_id", subscription_id)
 
+    def user_get_by_record_field(self, field: str, value: str):
+        # e.g. verify_token_hash / reset_token_hash lookup.
+        return self._user_get(field, value)
+
     def mutate_user(self, user_id: str, transition: Transition,
                     ) -> Tuple[Any, Optional[BaseException]]:
         with self._users_lock:
@@ -250,6 +254,13 @@ class JsonStorage:
         with self._sessions_lock:
             records = _load_json_records(self.sessions_path, "sessions")
             kept = [r for r in records if r.get("token_hash") != token_hash]
+            if len(kept) != len(records):
+                _save_json_records(self.sessions_path, "sessions", kept)
+
+    def session_delete_all(self, user_id: str) -> None:
+        with self._sessions_lock:
+            records = _load_json_records(self.sessions_path, "sessions")
+            kept = [r for r in records if r.get("user_id") != user_id]
             if len(kept) != len(records):
                 _save_json_records(self.sessions_path, "sessions", kept)
 
@@ -673,6 +684,18 @@ class PostgresStorage:
     def user_get_by_app_subscription(self, subscription_id: str):
         return self._user_get("app_paddle_subscription_id", subscription_id)
 
+    def user_get_by_record_field(self, field: str, value: str):
+        # Token hashes live in the JSONB record (no column needed).
+        if field not in ("verify_token_hash", "reset_token_hash"):
+            return None
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_users "
+                "WHERE record->>%s = %s", (field, value))
+            row = cursor.fetchone()
+            return _as_record(row[0]) if row else None
+        return self._run(work) if value else None
+
     def mutate_user(self, user_id: str, transition: Transition,
                     ) -> Tuple[Any, Optional[BaseException]]:
         def work(cursor):
@@ -714,6 +737,13 @@ class PostgresStorage:
             cursor.execute(
                 "DELETE FROM kodra_sessions WHERE token_hash = %s",
                 (token_hash,))
+        self._run(work)
+
+    def session_delete_all(self, user_id: str) -> None:
+        def work(cursor):
+            cursor.execute(
+                "DELETE FROM kodra_sessions WHERE user_id = %s",
+                (user_id,))
         self._run(work)
 
     def session_prune(self, now: float) -> None:

@@ -175,7 +175,6 @@ one real small purchase of each product.
   (tables `kodra_users`, `kodra_sessions`, `kodra_api_keys`,
   `kodra_billing_claims` auto-create). JSON fallback on Render
   free is ephemeral — never charge customers in that mode.
-- **Email verification + password reset** do not exist yet.
 - **GitHub Fix for other users** still uses the server
   `GITHUB_TOKEN` (Isaac's repos). Paid app users pass the
   entitlement gate, but per-user GitHub App/OAuth is required
@@ -184,3 +183,32 @@ one real small purchase of each product.
   free-tier provider keys will run out under paying load.
 - Cancellation downgrades immediately rather than at period end
   (v1 simplification).
+
+## Email verification + password reset (Resend)
+
+Signup sends a verification link (24h, single-use); password reset
+links expire in 1h, are single-use, and sign the user out
+everywhere. Tokens are stored only as SHA-256 hashes. Unverified
+users can log in and use Ask chat, but Paddle checkout and linking
+an API key bought with the same email require a verified email.
+Accounts created before this feature are grandfathered as verified.
+
+Setup (Isaac, once):
+
+1. Create a free account at resend.com (free tier: 3,000
+   emails/month, 100/day).
+2. Resend dashboard -> API Keys -> Create API Key.
+3. Render -> Kodra-ai -> Environment: add `RESEND_API_KEY` with
+   that key (Render only — never GitHub or chat), optionally
+   `EMAIL_FROM` and `APP_BASE_URL=https://kodra-ai.onrender.com`.
+   Save and wait for Live.
+4. Test: create a new Kodra account with your own email, click the
+   verification link; then log out and use Forgot password.
+
+**Important:** the default sender `onboarding@resend.dev` can only
+send to the Resend account owner's own email address. Before public
+launch, add and verify a custom domain in Resend (Domains -> Add
+Domain, DNS records) and set `EMAIL_FROM` to an address on it,
+e.g. `Kodra <hello@yourdomain.com>`. Without `RESEND_API_KEY`,
+email features are disabled and signup/login/checkout keep working
+(new accounts are marked verified) so nobody is locked out.

@@ -335,6 +335,10 @@ async function startServer() {
   app.post("/api/auth/signup", proxyToPy);
   app.post("/api/auth/login", proxyToPy);
   app.post("/api/auth/logout", proxyToPy);
+  app.post("/api/auth/verify-email", proxyToPy);
+  app.post("/api/auth/resend-verification", proxyToPy);
+  app.post("/api/auth/forgot-password", proxyToPy);
+  app.post("/api/auth/reset-password", proxyToPy);
   app.get("/api/auth/me", proxyToPy);
   app.get("/api/auth/keys", proxyToPy);
   app.post("/api/auth/keys", proxyToPy);

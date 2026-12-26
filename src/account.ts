@@ -19,6 +19,8 @@ export interface KodraUser {
   api_plan: "free" | "pro" | "team" | string;
   api_subscription_status: string | null;
   has_paid_app: boolean;
+  email_verified?: boolean;
+  email_verification_enabled?: boolean;
   credits?: {
     month: string;
     credits_total: number;
@@ -104,4 +106,20 @@ export async function fetchMe(): Promise<KodraUser | null> {
 export function planLabel(plan: string | undefined): string {
   if (!plan || plan === "free") return "Free";
   return plan.charAt(0).toUpperCase() + plan.slice(1);
+}
+
+export async function verifyEmail(token: string): Promise<any> {
+  return authRequest("/api/auth/verify-email", { token });
+}
+
+export async function resendVerification(): Promise<any> {
+  return authRequest("/api/auth/resend-verification", {});
+}
+
+export async function forgotPassword(email: string): Promise<any> {
+  return authRequest("/api/auth/forgot-password", { email });
+}
+
+export async function resetPassword(token: string, password: string): Promise<any> {
+  return authRequest("/api/auth/reset-password", { token, password });
 }

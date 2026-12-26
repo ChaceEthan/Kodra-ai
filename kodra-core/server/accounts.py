@@ -17,12 +17,15 @@ tokens are random, shown to the browser once at login, and stored
 only as SHA-256 hashes with an expiry. Storage is Postgres when
 DATABASE_URL is set, else JSON files (local dev; see DATABASE.md).
 
-Known v1 limitations (documented, not faked): no email verification
-and no password-reset email yet, so signup proves only that the
-person chose that email + password. Existing API keys bought with
-the same email are linked to the account on signup/login by
-owner_email; before public launch add email verification so that
-linking is proof-based.
+Email verification + password reset (server/emailer.py, Resend):
+new signups get a verification link (24h, single-use, hashed at
+rest) when RESEND_API_KEY is set; unverified users can log in and
+use Ask chat, but Paddle checkout and same-email API-key linking
+require a verified email. Accounts created before verification
+existed (no email_verified field) are grandfathered as verified,
+and when email is not configured new accounts are marked verified
+so nobody is locked out. Password reset links expire in 1h, are
+single-use, and invalidate all sessions.
 """
 import base64
 import hashlib
@@ -49,6 +52,15 @@ APP_PLANS: Dict[str, Dict[str, Any]] = {
 PAID_APP_PLANS = ("pro", "team")
 PLAN_RANK = {"free": 0, "pro": 1, "team": 2}
 SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
+VERIFY_TOKEN_TTL_SECONDS = 24 * 60 * 60
+RESET_TOKEN_TTL_SECONDS = 60 * 60
+
+
+def is_email_verified(user: Optional[Dict[str, Any]]) -> bool:
+    """Missing field = account predates verification (grandfathered)."""
+    if not user:
+        return False
+    return user.get("email_verified", True) is not False
 SESSION_PREFIX = "kodra_sess_"
 AUTH_RATE_LIMIT_PER_HOUR = 20
 MAX_ACTIVE_API_KEYS_PER_ACCOUNT = 5
@@ -161,7 +173,7 @@ class AccountStore:
     with the same email (owner_email)."""
 
     def __init__(self, path: Optional[str] = None, backend: Any = None,
-                 keys: Any = None):
+                 keys: Any = None, emailer: Any = None):
         if backend is None:
             from server.storage import JsonStorage
             backend = JsonStorage(users_path=path)
@@ -170,6 +182,12 @@ class AccountStore:
         self.keys = keys
         self.storage_kind = getattr(backend, "kind", "file")
         self.limiter = AuthRateLimiter()
+        if emailer is None:
+            from server.emailer import EmailSender
+            emailer = EmailSender()
+        self.emailer = emailer
+        # Verification resends / reset requests: tighter than login.
+        self.email_limiter = AuthRateLimiter(limit=5)
 
     def _call(self, fn, *args):
         from server.storage import StorageError
@@ -204,6 +222,14 @@ class AccountStore:
             "app_paddle_subscription_id": None,
             "api_plan": "free",
             "api_subscription_status": None,
+            # Grandfathered/no-email-configured accounts count as
+            # verified; with Resend configured, new signups must
+            # click the emailed link before checkout/key linking.
+            "email_verified": not self.emailer.enabled,
+            "verify_token_hash": None,
+            "verify_token_expires_at": None,
+            "reset_token_hash": None,
+            "reset_token_expires_at": None,
             "created_at": _now_iso(),
         }
         if not self._call(self.backend.user_insert, record):
@@ -211,6 +237,8 @@ class AccountStore:
                 409, "email_taken",
                 "An account with this email already exists. Log in.")
         user = self.link_existing_keys(record)
+        if self.emailer.enabled and not is_email_verified(user):
+            self._send_verification(user)  # best-effort, no lockout
         return self._start_session(user)
 
     def login(self, email: Any, password: Any, ip: str = "") -> Dict[str, Any]:
@@ -262,8 +290,10 @@ class AccountStore:
     def link_existing_keys(self, user: Dict[str, Any]) -> Dict[str, Any]:
         """Attach API keys bought before accounts existed (same
         owner_email, e.g. a sandbox Team key) and refresh api_plan.
-        Never touches app_plan: an API purchase is not app access."""
-        if self.keys is None:
+        Never touches app_plan: an API purchase is not app access.
+        Requires a verified email, so claiming someone else's key
+        by signing up with their email no longer works."""
+        if self.keys is None or not is_email_verified(user):
             return user
         best_plan, best_status = "free", None
         for key in self.keys.list_keys():
@@ -286,9 +316,10 @@ class AccountStore:
     def api_keys_for(self, user: Dict[str, Any]) -> List[Dict[str, Any]]:
         if self.keys is None:
             return []
+        verified = is_email_verified(user)
         return [k for k in self.keys.list_keys()
                 if k.get("user_id") == user["id"]
-                or (not k.get("user_id")
+                or (verified and not k.get("user_id")
                     and (k.get("owner_email") or "").lower()
                     == user["email"])]
 
@@ -403,6 +434,134 @@ class AccountStore:
         except Exception:
             return None
 
+
+    # -- email verification + password reset ---------------------------
+    def _set_fields(self, user_id: str, **fields: Any):
+        def transition(record):
+            if record is None:
+                return None, False, None
+            record.update(fields)
+            return dict(record), True, None
+        result, _ = self._call(self.backend.mutate_user, user_id,
+                               transition)
+        return result
+
+    def _issue_token(self, user: Dict[str, Any], kind: str) -> str:
+        token = secrets.token_urlsafe(32)
+        ttl = VERIFY_TOKEN_TTL_SECONDS if kind == "verify" \
+            else RESET_TOKEN_TTL_SECONDS
+        self._set_fields(
+            user["id"],
+            **{f"{kind}_token_hash": _hash_token(token),
+               f"{kind}_token_expires_at": time.time() + ttl})
+        return token
+
+    def _send_verification(self, user: Dict[str, Any]) -> bool:
+        try:
+            token = self._issue_token(user, "verify")
+            self.emailer.send_verification(user["email"], token)
+            return True
+        except Exception:
+            return False
+
+    def resend_verification(self, user: Optional[Dict[str, Any]],
+                            ip: str = "") -> Dict[str, Any]:
+        if not user:
+            raise PublicApiError(401, "login_required",
+                                 "Log in to Kodra first.")
+        if is_email_verified(user):
+            return {"success": True, "already_verified": True}
+        if not self.emailer.enabled:
+            raise PublicApiError(
+                503, "email_not_configured",
+                "Email is not set up on Kodra yet. "
+                "Please try again later.")
+        self.email_limiter.check(ip, user["email"])
+        if not self._send_verification(user):
+            raise PublicApiError(
+                502, "email_send_failed",
+                "Kodra could not send the verification email. "
+                "Try again in a minute.")
+        return {"success": True, "sent": True}
+
+    def _user_for_token(self, kind: str, token: Any):
+        token = str(token or "").strip()
+        if not token:
+            return None
+        digest = _hash_token(token)
+        user = self._call(self.backend.user_get_by_record_field,
+                          f"{kind}_token_hash", digest)
+        if not user or not hmac.compare_digest(
+                str(user.get(f"{kind}_token_hash") or ""), digest):
+            return None
+        if float(user.get(f"{kind}_token_expires_at") or 0) \
+                <= time.time():
+            return None
+        return user
+
+    def verify_email(self, token: Any) -> Dict[str, Any]:
+        user = self._user_for_token("verify", token)
+        if user is None:
+            raise PublicApiError(
+                400, "invalid_token",
+                "This verification link is invalid or has expired. "
+                "Log in and tap Resend verification email.")
+        user = self._set_fields(
+            user["id"], email_verified=True,
+            verify_token_hash=None, verify_token_expires_at=None) or user
+        user = self.link_existing_keys(user)
+        return {"success": True, "verified": True,
+                "user": self.public_user(user, include_keys=True)}
+
+    def forgot_password(self, email: Any,
+                        ip: str = "") -> Dict[str, Any]:
+        """Enumeration-safe: same response whether or not the
+        account exists; a reset email is sent only if it does."""
+        response = {"success": True, "message":
+                    "If an account exists for that email, a password "
+                    "reset link is on its way."}
+        try:
+            email = normalize_email(email)
+        except PublicApiError:
+            return response
+        self.email_limiter.check(ip, email)
+        if not self.emailer.enabled:
+            return response
+        user = self._call(self.backend.user_get_by_email, email)
+        if user:
+            try:
+                token = self._issue_token(user, "reset")
+                self.emailer.send_password_reset(email, token)
+            except Exception:
+                pass  # same response either way
+        return response
+
+    def reset_password(self, token: Any,
+                       password: Any) -> Dict[str, Any]:
+        password = str(password or "")
+        if len(password) < 8:
+            raise PublicApiError(
+                422, "weak_password",
+                "Use a password of at least 8 characters.")
+        if len(password) > 256:
+            raise PublicApiError(422, "weak_password",
+                                 "That password is too long.")
+        user = self._user_for_token("reset", token)
+        if user is None:
+            raise PublicApiError(
+                400, "invalid_token",
+                "This reset link is invalid or has expired. "
+                "Request a new one from Forgot password.")
+        self._set_fields(
+            user["id"], password_hash=hash_password(password),
+            reset_token_hash=None, reset_token_expires_at=None,
+            # Clicking the emailed link also proves the email.
+            email_verified=True,
+            verify_token_hash=None, verify_token_expires_at=None)
+        # Sign out everywhere: old sessions must not survive a reset.
+        self._call(self.backend.session_delete_all, user["id"])
+        return {"success": True, "reset": True}
+
     def public_user(self, user: Dict[str, Any],
                     include_keys: bool = False) -> Dict[str, Any]:
         body = {
@@ -414,6 +573,8 @@ class AccountStore:
             "api_plan": user.get("api_plan") or "free",
             "api_subscription_status": user.get("api_subscription_status"),
             "has_paid_app": has_paid_app(user),
+            "email_verified": is_email_verified(user),
+            "email_verification_enabled": bool(self.emailer.enabled),
             "created_at": user.get("created_at"),
             "credits": _credits_summary(user),
         }

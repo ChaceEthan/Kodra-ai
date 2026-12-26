@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const { SPA_PUBLIC_ROUTES, isSpaRoute } = await import("../server-utils.ts");
 
 test("public landing, app, pricing and legal routes use SPA fallback", () => {
-  for (const route of ["/", "/app", "/pricing", "/terms", "/privacy", "/refund", "/contact"]) {
+  for (const route of ["/", "/app", "/pricing", "/terms", "/privacy", "/refund", "/contact", "/verify-email", "/reset-password"]) {
     assert.equal(isSpaRoute(route), true, route);
     assert.ok(SPA_PUBLIC_ROUTES.includes(route));
   }
