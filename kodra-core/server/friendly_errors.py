@@ -19,7 +19,8 @@ FIX_FAILED = "Kodra couldn't finish that fix. Try a smaller, more specific task.
 _INTERNAL = re.compile(
     r"gemini|groq|openrouter|llama|fallback|kodragpt|provider|finishreason|malformed|quota|"
     r"token|window|api[_ ]?key|github_token|traceback|http \d{3}|"
-    r"render|checkpoint|brain|local step|empty response|rate.?limit",
+    r"render|checkpoint|brain|local step|empty response|rate.?limit|"
+    r"--max-steps|max_steps|stopped after \d+ steps",
     re.IGNORECASE,
 )
 
@@ -36,7 +37,8 @@ def friendly_error(raw: object = "", *, context: str = "agent") -> str:
         return "That took too long. Try a smaller, more specific task."
     if any(k in low for k in ("context", "window", "too large",
                               "too long", "exceeds", "max_tokens",
-                              "max steps", "max_steps", "narrower",
+                              "max steps", "max_steps", "--max-steps",
+                              "stopped after", "narrower",
                               "narrow the")):
         return SMALLER
     if any(k in low for k in ("unauthorized", "invalid api key",
