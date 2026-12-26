@@ -18,7 +18,7 @@ interface ApiKeyRecord {
 }
 
 const inputClass =
-  "w-full rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-3 text-sm text-slate-100 placeholder:text-slate-500 shadow-inner shadow-black/20 transition focus:outline-none focus:border-cyan-500/70 focus:ring-4 focus:ring-cyan-500/10";
+  "w-full min-w-0 rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-3 text-base sm:text-sm text-slate-100 placeholder:text-slate-500 shadow-inner shadow-black/20 transition focus:outline-none focus:border-cyan-500/70 focus:ring-4 focus:ring-cyan-500/10";
 
 const cardClass =
   "space-y-4 rounded-2xl border border-slate-800/90 bg-slate-900/45 p-4 shadow-lg shadow-black/10 sm:p-5";
@@ -272,9 +272,9 @@ export const ApiPage: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-5 pb-10">
-      <header className="flex items-start gap-3.5">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/25 bg-cyan-500/10 shadow-lg shadow-cyan-950/20">
+    <div className="mx-auto w-full min-w-0 max-w-3xl space-y-4 pb-10 sm:space-y-5">
+      <header className="flex items-start gap-3 sm:gap-3.5">
+        <div className="flex h-10 w-10 shrink-0 sm:h-11 sm:w-11 items-center justify-center rounded-2xl border border-cyan-500/25 bg-cyan-500/10 shadow-lg shadow-cyan-950/20">
           <KeyRound className="h-5 w-5 text-cyan-400" />
         </div>
         <div className="min-w-0">
@@ -307,31 +307,31 @@ export const ApiPage: React.FC = () => {
             autoCapitalize="off" autoComplete="email" />
         </div>
 
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-3 sm:gap-3">
           {PLANS.map((p) => (
             <div key={p.id}
-              className={`relative flex min-w-0 flex-col rounded-2xl border p-3 text-center sm:p-4 ${
+              className={`relative flex min-w-0 flex-col rounded-2xl border p-5 text-left sm:p-4 sm:text-center ${
                 p.id === "pro"
                   ? "border-cyan-500/40 bg-cyan-500/[0.06] shadow-lg shadow-cyan-950/20"
                   : "border-slate-800 bg-slate-950/45"
               }`}>
               {p.id === "pro" && (
-                <span className="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-cyan-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-950">
+                <span className="absolute -top-2.5 right-4 whitespace-nowrap rounded-full bg-cyan-500 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-950 shadow-lg shadow-cyan-950/30 sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
                   Popular
                 </span>
               )}
-              <p className="mt-1 text-sm font-bold text-white">{p.label}</p>
-              <p className="mt-1 text-base font-bold tracking-tight text-cyan-300 sm:text-lg">{p.price}</p>
-              <p className="mt-2 text-[11px] leading-4 text-slate-400">{p.quota}</p>
-              <p className="text-[11px] leading-4 text-slate-500">{p.rate}</p>
+              <p className="text-base font-bold text-white sm:mt-1 sm:text-sm">{p.label}</p>
+              <p className="mt-1 text-2xl font-bold tracking-tight text-cyan-300 sm:text-lg">{p.price}</p>
+              <p className="mt-3 text-sm leading-6 text-slate-300 sm:mt-2 sm:text-[11px] sm:leading-4 sm:text-slate-400">{p.quota}</p>
+              <p className="text-sm leading-6 text-slate-400 sm:text-[11px] sm:leading-4 sm:mb-3 sm:text-slate-500">{p.rate} rate limit</p>
               {p.id !== "free" ? (
                 <button onClick={() => subscribe(p.id)} disabled={subscribing !== null}
-                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-cyan-600 px-2 py-2 text-xs font-semibold text-white transition hover:bg-cyan-500 focus:outline-none focus:ring-4 focus:ring-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50">
+                  className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-cyan-500 focus:outline-none focus:ring-4 focus:ring-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50 sm:mt-auto sm:rounded-lg sm:px-2 sm:py-2 sm:text-xs">
                   {subscribing === p.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   Subscribe
                 </button>
               ) : (
-                <p className="mt-3 rounded-lg border border-slate-800 px-2 py-2 text-xs font-semibold text-slate-400">
+                <p className="mt-4 rounded-xl border border-slate-800 px-4 py-3 text-center text-sm font-semibold text-slate-400 sm:mt-auto sm:rounded-lg sm:px-2 sm:py-2 sm:text-xs">
                   Included
                 </p>
               )}
@@ -353,7 +353,7 @@ export const ApiPage: React.FC = () => {
             <p className="mt-2 break-all rounded-xl bg-slate-950/70 px-3 py-2.5 font-mono text-xs leading-5 text-emerald-200">{purchasedKey}</p>
             <button
               onClick={() => copyKey(purchasedKey)}
-              className="mt-3 flex items-center gap-1.5 rounded-lg bg-emerald-800/70 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-700/70">
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-800/70 px-3 py-3 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-700/70 sm:w-auto sm:rounded-lg sm:py-2 sm:text-xs">
               {copiedKey === purchasedKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
               {copiedKey === purchasedKey ? "Copied" : "Copy key"}
             </button>
@@ -370,14 +370,14 @@ export const ApiPage: React.FC = () => {
             <h3 id="kodra-api-quick-start" className="text-base font-bold tracking-tight text-white">Quick start</h3>
             <p className="mt-1 text-sm leading-6 text-slate-400">Send your first request with your API key.</p>
           </div>
-          <div className="flex rounded-xl border border-slate-800 bg-slate-950/60 p-1" role="tablist" aria-label="Code example language">
+          <div className="grid w-full grid-cols-3 rounded-xl border border-slate-800 bg-slate-950/60 p-1 sm:flex sm:w-auto" role="tablist" aria-label="Code example language">
             {(Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[]).map((lang) => (
               <button
                 key={lang}
                 role="tab"
                 aria-selected={example === lang}
                 onClick={() => setExample(lang)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`min-w-0 rounded-lg px-2 py-2 text-xs font-semibold transition sm:px-3 sm:py-1.5 ${
                   example === lang
                     ? "bg-cyan-500/15 text-cyan-300 shadow-inner shadow-cyan-950/30"
                     : "text-slate-400 hover:text-slate-100"
@@ -388,7 +388,7 @@ export const ApiPage: React.FC = () => {
             ))}
           </div>
         </div>
-        <pre className="overflow-x-auto whitespace-pre rounded-2xl border border-slate-800 bg-slate-950 p-4 font-mono text-[11px] leading-6 text-slate-300 shadow-inner shadow-black/30">
+        <pre className="max-w-full overflow-x-auto whitespace-pre rounded-2xl border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] leading-6 text-slate-300 shadow-inner shadow-black/30 sm:p-4">
           {EXAMPLES[example]}
         </pre>
         <p className="break-all font-mono text-[11px] leading-5 text-slate-500">
@@ -426,7 +426,7 @@ export const ApiPage: React.FC = () => {
             <p className="mt-2 break-all rounded-xl bg-slate-950/70 px-3 py-2.5 font-mono text-xs leading-5 text-emerald-200">{newKey}</p>
             <button
               onClick={() => copyKey(newKey)}
-              className="mt-3 flex items-center gap-1.5 rounded-lg bg-emerald-800/70 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-700/70">
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-800/70 px-3 py-3 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-700/70 sm:w-auto sm:rounded-lg sm:py-2 sm:text-xs">
               {copiedKey === newKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
               {copiedKey === newKey ? "Copied" : "Copy key"}
             </button>
@@ -439,9 +439,9 @@ export const ApiPage: React.FC = () => {
             <ul className="space-y-2">
               {keys.map((k) => (
                 <li key={k.id}
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/55 px-3.5 py-3">
+                  className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-950/55 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
                   <span className="min-w-0">
-                    <span className="flex min-w-0 items-center gap-2">
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
                       <span className="truncate text-sm font-semibold text-slate-100">{k.name}</span>
                       <span className="shrink-0 rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-cyan-300">
                         {k.plan}
@@ -459,7 +459,7 @@ export const ApiPage: React.FC = () => {
                   </span>
                   {!k.revoked_at && (
                     <button onClick={() => revokeKey(k.id)}
-                      className="shrink-0 rounded-lg border border-red-900/70 px-2.5 py-1.5 text-xs font-semibold text-red-300 transition hover:border-red-700 hover:bg-red-950/50 hover:text-red-200">
+                      className="w-full shrink-0 rounded-xl border border-red-900/70 px-3 py-2.5 text-sm font-semibold text-red-300 transition hover:border-red-700 hover:bg-red-950/50 hover:text-red-200 sm:w-auto sm:rounded-lg sm:px-2.5 sm:py-1.5 sm:text-xs">
                       Revoke
                     </button>
                   )}
@@ -491,20 +491,20 @@ export const ApiPage: React.FC = () => {
           Load usage
         </button>
         {usage && (
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/55 px-2 py-3">
+          <div className="grid grid-cols-1 gap-2 text-center min-[420px]:grid-cols-3">
+            <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-950/55 px-3 py-3.5">
               <p className="text-base font-bold text-white">{Number(usage.requests_used ?? 0).toLocaleString()}</p>
               <p className="mt-0.5 text-[11px] leading-4 text-slate-500">Used</p>
             </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/55 px-2 py-3">
+            <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-950/55 px-3 py-3.5">
               <p className="text-base font-bold text-white">{Number(usage.requests_remaining ?? 0).toLocaleString()}</p>
               <p className="mt-0.5 text-[11px] leading-4 text-slate-500">Remaining</p>
             </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/55 px-2 py-3">
+            <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-950/55 px-3 py-3.5">
               <p className="text-base font-bold text-white">{Number(usage.monthly_quota ?? 0).toLocaleString()}</p>
               <p className="mt-0.5 text-[11px] leading-4 text-slate-500">Monthly quota</p>
             </div>
-            <p className="col-span-3 text-xs leading-5 text-slate-500">
+            <p className="text-xs leading-5 text-slate-500 min-[420px]:col-span-3">
               {Number(usage.total_tokens ?? 0).toLocaleString()} tokens used this month (estimated).
             </p>
           </div>
