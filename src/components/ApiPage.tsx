@@ -20,10 +20,31 @@ interface ApiKeyRecord {
 const inputClass =
   "w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500";
 
+declare global {
+  interface Window {
+    Paddle?: any;
+  }
+}
+
+let paddleScriptPromise: Promise<void> | null = null;
+function loadPaddleJs(): Promise<void> {
+  if (window.Paddle) return Promise.resolve();
+  if (!paddleScriptPromise) {
+    paddleScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://cdn.paddle.com/paddle/v2/paddle.js";
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("Could not load checkout."));
+      document.head.appendChild(script);
+    });
+  }
+  return paddleScriptPromise;
+}
+
 const PLANS = [
   { id: "free", label: "Free", price: "$0", quota: "100 requests/mo", rate: "5/min" },
-  { id: "pro", label: "Pro", price: "$19/mo*", quota: "5,000 requests/mo", rate: "30/min" },
-  { id: "team", label: "Team", price: "$49/mo*", quota: "25,000 requests/mo", rate: "120/min" },
+  { id: "pro", label: "Pro", price: "$19/mo", quota: "5,000 requests/mo", rate: "30/min" },
+  { id: "team", label: "Team", price: "$49/mo", quota: "25,000 requests/mo", rate: "120/min" },
 ];
 
 const EXAMPLES: Record<string, string> = {
@@ -79,6 +100,11 @@ export const ApiPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [usageKey, setUsageKey] = useState("");
   const [usage, setUsage] = useState<any>(null);
+  const [billing, setBilling] = useState<any>(null);
+  const [billingEmail, setBillingEmail] = useState("");
+  const [subscribing, setSubscribing] = useState<string | null>(null);
+  const [billingNote, setBillingNote] = useState<string | null>(null);
+  const [purchasedKey, setPurchasedKey] = useState<string | null>(null);
 
   const loadKeys = async () => {
     try {
@@ -92,6 +118,10 @@ export const ApiPage: React.FC = () => {
   };
 
   useEffect(() => {
+    fetch("/api/billing/config")
+      .then((r) => r.json())
+      .then(setBilling)
+      .catch(() => setBilling({ enabled: false }));
     loadKeys();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -134,6 +164,78 @@ export const ApiPage: React.FC = () => {
     }
   };
 
+
+  const pollClaim = async (claimId: string) => {
+    setBillingNote("Payment received — preparing your API key…");
+    for (let attempt = 0; attempt < 45; attempt++) {
+      const res = await fetch(`/api/billing/claim/${encodeURIComponent(claimId)}`);
+      const data = await res.json().catch(() => null);
+      if (data?.status === "ready" && data.api_key) {
+        setPurchasedKey(data.api_key);
+        setBillingNote(null);
+        return;
+      }
+      if (data?.status === "claimed") {
+        setBillingNote("Your key was already shown. Contact support if you lost it.");
+        return;
+      }
+      if (!res.ok && res.status !== 404) {
+        throw new Error(friendlyError(data?.error?.message || "Could not fetch your key."));
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    setBillingNote(
+      "Payment is taking a while to confirm. Keep this page open a bit longer, or contact support with your email."
+    );
+  };
+
+  const subscribe = async (planId: string) => {
+    setError(null);
+    setPurchasedKey(null);
+    if (!billing?.enabled) {
+      setBillingNote("Billing is not set up yet.");
+      return;
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(billingEmail.trim())) {
+      setError("Enter your email first — your API key is issued to it.");
+      return;
+    }
+    setSubscribing(planId);
+    try {
+      const res = await fetch("/api/billing/checkout-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: billingEmail.trim(), plan: planId }),
+      });
+      const session = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(friendlyError(session?.error?.message || "Billing is not set up yet."));
+      }
+      await loadPaddleJs();
+      if (session.environment === "sandbox") {
+        window.Paddle.Environment.set("sandbox");
+      }
+      window.Paddle.Initialize({ token: session.client_token });
+      window.Paddle.Checkout.open({
+        items: [{ priceId: session.price_id, quantity: 1 }],
+        customer: { email: session.email },
+        customData: { claim_id: session.claim_id, plan: planId, email: session.email },
+        settings: { displayMode: "overlay" },
+        eventCallback: (event: any) => {
+          if (event?.name === "checkout.completed") {
+            pollClaim(session.claim_id).catch((e: any) =>
+              setError(e?.message || "Could not fetch your key.")
+            );
+          }
+        },
+      });
+    } catch (e: any) {
+      setError(e?.message || "Could not start checkout.");
+    } finally {
+      setSubscribing(null);
+    }
+  };
+
   const checkUsage = async () => {
     setError(null);
     setUsage(null);
@@ -164,20 +266,49 @@ export const ApiPage: React.FC = () => {
         </p>
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
-        {PLANS.map((p) => (
-          <div key={p.id} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3 text-center">
-            <p className="text-sm font-bold text-white">{p.label}</p>
-            <p className="text-cyan-300 font-semibold">{p.price}</p>
-            <p className="text-[11px] text-slate-400 mt-1">{p.quota}</p>
-            <p className="text-[11px] text-slate-500">{p.rate}</p>
+      <div className="space-y-2">
+        <input className={inputClass} placeholder="Your email for billing" type="email"
+          value={billingEmail} onChange={(e) => setBillingEmail(e.target.value)}
+          autoCapitalize="off" autoComplete="email" />
+        <div className="grid grid-cols-3 gap-2">
+          {PLANS.map((p) => (
+            <div key={p.id} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3 text-center flex flex-col">
+              <p className="text-sm font-bold text-white">{p.label}</p>
+              <p className="text-cyan-300 font-semibold">{p.price}</p>
+              <p className="text-[11px] text-slate-400 mt-1">{p.quota}</p>
+              <p className="text-[11px] text-slate-500">{p.rate}</p>
+              {p.id !== "free" && (
+                <button onClick={() => subscribe(p.id)} disabled={subscribing !== null}
+                  className="mt-2 w-full rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-semibold py-1.5 text-xs flex items-center justify-center gap-1">
+                  {subscribing === p.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                  Subscribe
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+        {billing && !billing.enabled && (
+          <p className="text-[11px] text-slate-500">Billing is not set up yet.</p>
+        )}
+        {billingNote && <p className="text-xs text-cyan-300">{billingNote}</p>}
+        {purchasedKey && (
+          <div className="rounded-lg bg-emerald-950/50 border border-emerald-800/60 px-3 py-2">
+            <p className="text-xs text-emerald-300 font-semibold">
+              Subscription active — copy your API key now, it is shown once:
+            </p>
+            <p className="font-mono text-xs text-emerald-200 break-all mt-1">{purchasedKey}</p>
+            <button
+              onClick={() => navigator.clipboard?.writeText(purchasedKey)}
+              className="mt-2 rounded-lg bg-emerald-800/60 hover:bg-emerald-700/60 text-emerald-100 font-semibold px-3 py-1.5 text-xs">
+              Copy key
+            </button>
           </div>
-        ))}
+        )}
       </div>
       <p className="text-[11px] text-slate-500">
-        * Placeholder pricing — billing (Stripe) is not wired up yet. Keys are stored hashed;
-        on Render's free plan the disk is ephemeral, so move storage to Postgres/Supabase
-        before selling access.
+        Payments are processed by Paddle (merchant of record; taxes handled by Paddle).
+        Keys are stored hashed; on Render's free plan the disk is ephemeral, so move
+        storage to Postgres/Supabase before selling access for real.
       </p>
 
       <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">

@@ -52,3 +52,15 @@ services:
       # until moved to Postgres/Supabase.
       - key: KODRA_PUBLIC_API_MODE
         value: agent
+      # Paddle billing (BILLING.md): merchant-of-record subscriptions.
+      # Sandbox first; set values in Render -> Environment only.
+      - key: PADDLE_ENVIRONMENT
+        value: sandbox
+      - key: PADDLE_CLIENT_TOKEN
+        sync: false
+      - key: PADDLE_WEBHOOK_SECRET
+        sync: false
+      - key: PADDLE_PRICE_PRO
+        sync: false
+      - key: PADDLE_PRICE_TEAM
+        sync: false
