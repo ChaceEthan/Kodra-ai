@@ -13,6 +13,7 @@ import { TestRunner } from "./components/TestRunner";
 import { AgentChat, type AgentMode, type EntriesUpdate } from "./components/AgentChat";
 import { ApiPage } from "./components/ApiPage";
 import { AccountModal } from "./components/AccountModal";
+import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, TermsPage, type PublicRoute } from "./components/PublicPages";
 import { fetchMe, logout, planLabel, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
 import {
@@ -48,7 +49,10 @@ export default function App() {
   const [developerMode, setDeveloperMode] = useState<boolean>(() => loadDeveloperMode());
   const [developerModeBusy, setDeveloperModeBusy] = useState(false);
   const [user, setUser] = useState<KodraUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [accountMode, setAccountMode] = useState<"login" | "signup">("login");
+  const [path, setPath] = useState(() => window.location.pathname.replace(/\/+$/, "") || "/");
   // Billing & API page section targeting: Billing -> app section,
   // API -> API billing section. The signal re-scrolls on every tap,
   // even when the page is already open.
@@ -56,8 +60,42 @@ export default function App() {
   const [billingScrollSignal, setBillingScrollSignal] = useState(0);
 
   useEffect(() => {
-    fetchMe().then(setUser).catch(() => setUser(null));
+    fetchMe()
+      .then(setUser)
+      .catch(() => setUser(null))
+      .finally(() => setAuthChecked(true));
   }, []);
+
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname.replace(/\/+$/, "") || "/");
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const navigate = (next: string) => {
+    if (next !== path) window.history.pushState({}, "", next);
+    setPath(next);
+    setSidebarOpen(false);
+  };
+
+  const openAccount = (mode: "login" | "signup" = "login") => {
+    setAccountMode(mode);
+    setSidebarOpen(false);
+    setAccountOpen(true);
+  };
+
+  useEffect(() => {
+    const titles: Record<string, string> = {
+      "/": "Kodra — AI Coding Agent",
+      "/app": "Kodra — AI Coding Agent",
+      "/pricing": "Pricing — Kodra",
+      "/terms": "Terms of Service — Kodra",
+      "/privacy": "Privacy Policy — Kodra",
+      "/refund": "Refund & Cancellation — Kodra",
+      "/contact": "Contact — Kodra",
+    };
+    document.title = titles[path] ?? titles["/"];
+  }, [path]);
 
   // Track the visual viewport (Android Chrome browser chrome + keyboard)
   // so the shell — and the chat composer pinned to its bottom — always
@@ -180,6 +218,7 @@ export default function App() {
     conversations.find((c) => c.id === activeConversationId) ?? conversations[0] ?? null;
 
   const startNewChat = () => {
+    navigate("/app");
     setView("chat");
     setSidebarOpen(false);
     // Reuse the current chat if it is still empty instead of piling up blanks.
@@ -190,6 +229,7 @@ export default function App() {
   };
 
   const selectConversation = (id: string) => {
+    navigate("/app");
     setActiveConversationId(id);
     setView("chat");
     setSidebarOpen(false);
@@ -209,6 +249,7 @@ export default function App() {
     });
 
   const openBilling = (section: BillingSection) => {
+    navigate("/app");
     setBillingSection(section);
     setBillingScrollSignal((n) => n + 1);
     setView(section === "app" ? "billing" : "api");
@@ -219,12 +260,14 @@ export default function App() {
     if (!developerMode && isDeveloperTool(id)) return;
     if (id === "billing") return openBilling("app");
     if (id === "api") return openBilling("api");
+    navigate("/app");
     setView(id);
     setSidebarOpen(false);
   };
 
   // GitHub Fix has no page of its own: it attaches to the chat composer.
   const openFixRepo = () => {
+    navigate("/app");
     setView("chat");
     setSidebarOpen(false);
     setAttachFixSignal((n) => n + 1);
@@ -302,14 +345,56 @@ export default function App() {
       onFixRepo={openFixRepo}
       onOpenBilling={openBilling}
       user={user}
-      onOpenAccount={() => {
-        setSidebarOpen(false);
-        setAccountOpen(true);
-      }}
+      onOpenAccount={() => openAccount("login")}
+      onNavigate={navigate}
       onLogout={handleLogout}
       onClose={() => setSidebarOpen(false)}
     />
   );
+
+  const publicProps = {
+    user,
+    onNavigate: navigate,
+    onOpenAccount: openAccount,
+    onOpenBilling: openBilling,
+  };
+  const publicRoute = (["/pricing", "/terms", "/privacy", "/refund", "/contact"] as PublicRoute[]).includes(path as PublicRoute)
+    ? (path as PublicRoute)
+    : null;
+  const showLanding = path === "/" && authChecked && !user;
+  const showPublic = showLanding || publicRoute !== null;
+
+  if (path === "/" && !authChecked) {
+    return (
+      <div className="kodra-app-shell flex items-center justify-center bg-[#161616] text-slate-300">
+        <div className="flex items-center gap-3"><KodraLogo className="h-9 w-9" /><span className="font-semibold text-white">Kodra</span></div>
+      </div>
+    );
+  }
+
+  if (showPublic) {
+    return (
+      <div className="kodra-app-shell overflow-hidden bg-[#161616] font-sans antialiased selection:bg-cyan-500/30">
+        {showLanding && <LandingPage {...publicProps} />}
+        {publicRoute === "/pricing" && <PricingPage {...publicProps} />}
+        {publicRoute === "/terms" && <TermsPage {...publicProps} />}
+        {publicRoute === "/privacy" && <PrivacyPage {...publicProps} />}
+        {publicRoute === "/refund" && <RefundPage {...publicProps} />}
+        {publicRoute === "/contact" && <ContactPage {...publicProps} />}
+        {accountOpen && (
+          <AccountModal
+            initialMode={accountMode}
+            onClose={() => setAccountOpen(false)}
+            onAuthenticated={(u) => {
+              setUser(u);
+              refreshUser();
+              navigate("/app");
+            }}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="kodra-app-shell flex h-dvh overflow-hidden bg-[#212121] font-sans text-slate-100 antialiased selection:bg-cyan-500/30">
@@ -360,7 +445,7 @@ export default function App() {
                 </button>
               ) : (
                 <button
-                  onClick={() => setAccountOpen(true)}
+                  onClick={() => openAccount("login")}
                   className="ml-auto shrink-0 rounded-full bg-cyan-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-cyan-500"
                 >
                   Log in
@@ -428,7 +513,7 @@ export default function App() {
                     developerMode={developerMode}
                     section={billingSection}
                     scrollSignal={billingScrollSignal}
-                    onOpenAccount={() => setAccountOpen(true)}
+                    onOpenAccount={() => openAccount("login")}
                     onRefreshUser={refreshUser}
                   />
                 )}
@@ -441,6 +526,7 @@ export default function App() {
 
       {accountOpen && (
         <AccountModal
+          initialMode={accountMode}
           onClose={() => setAccountOpen(false)}
           onAuthenticated={(u) => {
             setUser(u);

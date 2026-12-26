@@ -26,6 +26,7 @@ interface SidebarProps {
   onOpenBilling: (section: BillingSection) => void;
   user: KodraUser | null;
   onOpenAccount: () => void;
+  onNavigate?: (path: string) => void;
   onLogout: () => void;
   onClose?: () => void; // mobile drawer
 }
@@ -49,6 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenBilling,
   user,
   onOpenAccount,
+  onNavigate,
   onLogout,
   onClose,
 }) => {
@@ -238,6 +240,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         )}
       </div>
+
+      <nav aria-label="Kodra pages" className="flex flex-wrap gap-x-3 gap-y-1 border-t border-white/10 px-4 py-2.5 text-[11px] text-slate-500">
+        {[["Pricing", "/pricing"], ["Terms", "/terms"], ["Privacy", "/privacy"], ["Refunds", "/refund"], ["Contact", "/contact"]].map(([label, href]) => (
+          <a
+            key={href}
+            href={href}
+            onClick={(e) => {
+              if (!onNavigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              onNavigate(href);
+            }}
+            className="hover:text-slate-200"
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
 
       {/* Footer: Developer mode toggle; status only for developers */}
       <div className="border-t border-white/10 px-3 py-2.5">

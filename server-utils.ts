@@ -147,3 +147,20 @@ export function createRateLimiter(limit: number, windowMs: number) {
     },
   };
 }
+
+/** Public marketing/legal routes served by the SPA. Direct refresh on
+ * these paths must return index.html, while API and asset paths must not. */
+export const SPA_PUBLIC_ROUTES = [
+  "/",
+  "/app",
+  "/pricing",
+  "/terms",
+  "/privacy",
+  "/refund",
+  "/contact",
+] as const;
+
+export function isSpaRoute(pathname: string): boolean {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  return (SPA_PUBLIC_ROUTES as readonly string[]).includes(normalized);
+}

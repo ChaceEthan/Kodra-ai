@@ -4,13 +4,14 @@ import { KodraLogo } from "./KodraLogo";
 import { login, signup, type KodraUser } from "../account";
 
 interface Props {
+  initialMode?: "login" | "signup";
   onClose: () => void;
   onAuthenticated: (user: KodraUser) => void;
 }
 
 /** Mobile-first login / create-account sheet. */
-export const AccountModal: React.FC<Props> = ({ onClose, onAuthenticated }) => {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+export const AccountModal: React.FC<Props> = ({ initialMode = "login", onClose, onAuthenticated }) => {
+  const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -119,6 +120,12 @@ export const AccountModal: React.FC<Props> = ({ onClose, onAuthenticated }) => {
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}
             {mode === "signup" ? "Create account" : "Log in"}
           </button>
+          <p className="text-center text-xs leading-5 text-slate-500">
+            By continuing, you agree to Kodra&apos;s{" "}
+            <a href="/terms" className="font-medium text-cyan-300 hover:text-cyan-200">Terms</a>{" "}
+            and{" "}
+            <a href="/privacy" className="font-medium text-cyan-300 hover:text-cyan-200">Privacy Policy</a>.
+          </p>
           <p className="text-center text-xs leading-5 text-slate-500">
             Bought a Kodra API plan before? Create the account with the same
             email and your API key will be linked to it.
