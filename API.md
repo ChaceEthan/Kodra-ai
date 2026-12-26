@@ -1,0 +1,213 @@
+# Kodra API v1
+
+OpenAI-compatible-ish chat API for external developers. Model: **`kodra-1`**.
+
+> **Status: early / experimental.** KodraGPT is a small (~5.85M parameter)
+> model with a 256-token local context, fine-tuned for instruction answers
+> and tool-calling format. In production the API runs the **hybrid agent**
+> in read-only Ask mode: KodraGPT first, Gemini fallback. Expect a coding
+> assistant that can read the server workspace — not a frontier model.
+> Pricing below is a placeholder; **billing is not wired up yet** (Stripe
+> is the next step), and key storage must move to Postgres/Supabase before
+> selling access (see [Storage warning](#storage-warning-read-before-selling)).
+
+Base URL (production): `https://kodra-ai.onrender.com`
+Local: `http://localhost:3000`
+
+## Authentication
+
+Every `/v1` request needs a per-user key:
+
+```
+Authorization: Bearer kodra_live_...
+```
+
+(`X-API-Key: kodra_live_...` also works.) Keys are created by the admin
+(see below), shown **once**, and stored only as SHA-256 hashes. Each key
+has scopes (`chat`, `models`, `usage`), a plan, a monthly request quota,
+and a per-minute rate limit.
+
+## Endpoints
+
+### POST /v1/chat/completions
+
+Scope: `chat`. Counts against the monthly quota and rate limit.
+
+```bash
+curl https://kodra-ai.onrender.com/v1/chat/completions \
+  -H "Authorization: Bearer kodra_live_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "kodra-1",
+    "messages": [
+      {"role": "system", "content": "Be brief."},
+      {"role": "user", "content": "Write a Python function that reverses a string."}
+    ],
+    "max_tokens": 256,
+    "temperature": 0.7
+  }'
+```
+
+Request fields:
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `model` | string | `kodra-1` | Only `kodra-1` exists today |
+| `messages` | array | — | 1–50 items, roles `system`/`user`/`assistant`, ≤32k chars total, ≥1 user message |
+| `max_tokens` | int | 256 | 1–1024 |
+| `temperature` | number | 0.7 | 0–2 |
+| `stream` | bool | false | Streaming is **not** supported yet (`400`) |
+
+Response (OpenAI-shaped, plus an `x_kodra` extra saying which brain
+actually answered — `kodra`, `gemini`, or `null` for greetings):
+
+```json
+{
+  "id": "chatcmpl-…",
+  "object": "chat.completion",
+  "created": 1766700000,
+  "model": "kodra-1",
+  "choices": [{
+    "index": 0,
+    "message": {"role": "assistant", "content": "def reverse(s):\n    return s[::-1]"},
+    "finish_reason": "stop"
+  }],
+  "usage": {"prompt_tokens": 21, "completion_tokens": 12, "total_tokens": 33},
+  "x_kodra": {"brain": "gemini", "provider_mode": "hybrid"}
+}
+```
+
+Token counts are estimates (~4 chars/token) — do not bill on them alone.
+In agent mode `max_tokens`/`temperature` are validated and accounted, but
+the agent loop decides the actual answer length; set
+`KODRA_PUBLIC_API_MODE=generate` on the server for direct KodraGPT
+generation that honors them exactly (experimental, small model).
+
+JavaScript:
+
+```js
+const res = await fetch("https://kodra-ai.onrender.com/v1/chat/completions", {
+  method: "POST",
+  headers: {
+    Authorization: "Bearer kodra_live_...",
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    model: "kodra-1",
+    messages: [{ role: "user", content: "Write a Python function that reverses a string." }],
+    max_tokens: 256,
+    temperature: 0.7,
+  }),
+});
+const data = await res.json();
+console.log(data.choices[0].message.content);
+```
+
+Python:
+
+```python
+import requests
+
+res = requests.post(
+    "https://kodra-ai.onrender.com/v1/chat/completions",
+    headers={"Authorization": "Bearer kodra_live_..."},
+    json={
+        "model": "kodra-1",
+        "messages": [{"role": "user",
+                      "content": "Write a Python function that reverses a string."}],
+        "max_tokens": 256,
+        "temperature": 0.7,
+    },
+    timeout=300,  # agent runs can take a while; one at a time per server
+)
+print(res.json()["choices"][0]["message"]["content"])
+```
+
+### GET /v1/models
+
+Scope: `models`. Returns the OpenAI-style model list (`kodra-1`).
+
+### GET /v1/usage
+
+Scope: `usage`. This key's plan, monthly quota, requests used/remaining
+this calendar month (UTC), and estimated token totals.
+
+### Admin: key management
+
+Protected by the server admin key **`KODRA_API_KEY`** (Bearer or
+X-API-Key). If `KODRA_API_KEY` is not set on the server, these return
+`503 admin_not_configured` — key creation is never left open. The
+dashboard **API** tab wraps these endpoints.
+
+```bash
+# Create (plaintext key returned once, in "key")
+curl -X POST https://kodra-ai.onrender.com/v1/admin/keys \
+  -H "Authorization: Bearer $KODRA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Acme app", "owner": "dev@acme.example", "plan": "pro"}'
+
+# List (metadata only, never hashes or plaintext)
+curl https://kodra-ai.onrender.com/v1/admin/keys \
+  -H "Authorization: Bearer $KODRA_API_KEY"
+
+# Revoke (idempotent)
+curl -X DELETE https://kodra-ai.onrender.com/v1/admin/keys/key_0123456789abcdef \
+  -H "Authorization: Bearer $KODRA_API_KEY"
+```
+
+Create fields: `name` (required), `owner`, `plan`
+(`free`|`pro`|`team`), `scopes` (subset of `chat,models,usage`; default
+all), `monthly_quota` and `rate_limit_per_minute` (optional overrides of
+the plan defaults).
+
+## Plans (placeholder pricing)
+
+| Plan | Price | Monthly quota | Rate limit |
+|---|---|---|---|
+| Free | $0 | 100 requests | 5/min |
+| Pro | $19/mo* | 5,000 requests | 30/min |
+| Team | $49/mo* | 25,000 requests | 120/min |
+
+\* Not chargeable yet: no Stripe/checkout, no self-serve signup. Today the
+admin creates keys manually (dashboard API tab) and assigns plans by hand.
+
+## Errors
+
+OpenAI-shaped: `{"error": {"message": "…", "type": "…", "code": "…"}}`.
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `invalid_messages` / `invalid_max_tokens` / `invalid_temperature` / `streaming_not_supported` | Fix the request |
+| 401 | `missing_api_key` / `invalid_api_key` / `revoked_api_key` | Key problem |
+| 403 | `insufficient_scope` | Key lacks the needed scope |
+| 404 | `model_not_found` / `key_not_found` | Unknown model or key id |
+| 409 | `agent_busy` / `generation_busy` | One run at a time; retry shortly |
+| 429 | `rate_limit_exceeded` | Per-minute limit; see `Retry-After` header |
+| 429 | `quota_exceeded` | Monthly quota used up; resets on the 1st (UTC) |
+| 502 | `agent_failed` / `empty_completion` | Brain failed; retry or narrow the ask |
+| 503 | `provider_not_configured` / `admin_not_configured` | Server setup missing a key |
+
+## Server configuration
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `KODRA_API_KEY` | — | Admin key for `/v1/admin/keys` (required there) |
+| `KODRA_API_KEYS_FILE` | `kodra-core/api_keys.json` | Hashed key + usage store |
+| `KODRA_PUBLIC_API_MODE` | `agent` | `agent` = hybrid Ask mode; `generate` = direct KodraGPT |
+| `KODRA_AGENT_PROVIDER` | `gemini` | Agent brain: `gemini` \| `kodra` \| `hybrid` (production: `hybrid`) |
+
+## Storage warning (read before selling)
+
+Keys and usage counters live in one JSON file. On Render's free plan the
+disk is **ephemeral**: a restart/redeploy wipes every customer key and
+counter. That is acceptable for demos and your own testing only.
+
+Before charging anyone:
+
+1. Move `ApiKeyStore` (`kodra-core/server/public_api.py`) to
+   Postgres/Supabase — the class interface is the seam.
+2. Add billing (Stripe checkout + webhooks that create/upgrade/revoke
+   keys) and self-serve signup.
+3. Run on a paid instance (the free plan sleeps and allows one agent run
+   at a time), and consider per-key concurrency + real tokenizer-based
+   usage before token-based pricing.

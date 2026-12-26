@@ -89,7 +89,7 @@ async function startServer() {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Access-Control-Allow-Credentials", "true");
     }
-    res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key");
     if (req.method === "OPTIONS") {
       res.sendStatus(204);
@@ -225,6 +225,8 @@ async function startServer() {
         // or plain-text traceback) - surface it without leaking internals.
         data = { success: false, error: "Backend returned a non-JSON response" };
       }
+      const retryAfter = pyRes.headers.get("retry-after");
+      if (retryAfter) res.setHeader("Retry-After", retryAfter);
       res.status(pyRes.status).json(data);
     } catch (err: any) {
       const timedOut = err?.name === "AbortError";
@@ -304,6 +306,18 @@ async function startServer() {
   app.post("/api/agent/run", agentRunGate, (req, res) =>
     proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS)
   );
+  // Public API v1 (see API.md): per-user kodra_live_ keys are validated
+  // by the backend (scopes/quota/rate limit), NOT by the gateway admin
+  // key - so these proxy without requireApiKey. Admin key management
+  // stays behind KODRA_API_KEY at both layers.
+  app.post("/v1/chat/completions", (req, res) =>
+    proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS)
+  );
+  app.get("/v1/models", proxyToPy);
+  app.get("/v1/usage", proxyToPy);
+  app.post("/v1/admin/keys", requireApiKey, proxyToPy);
+  app.get("/v1/admin/keys", requireApiKey, proxyToPy);
+  app.delete("/v1/admin/keys/:keyId", requireApiKey, proxyToPy);
   // Gateway path differs from the backend's /api/health, so pass it
   // explicitly instead of proxying the request path (which 404s upstream).
   app.get("/api/backend-health", (req, res) => proxyRequest(req, res, "/api/health"));

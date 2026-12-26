@@ -10,6 +10,7 @@ import { GenerationPlayground } from "./components/GenerationPlayground";
 import { TestRunner } from "./components/TestRunner";
 import { AgentChat } from "./components/AgentChat";
 import { GitHubFix } from "./components/GitHubFix";
+import { ApiPage } from "./components/ApiPage";
 import { ModelConfigUI, SystemStatusIndicators } from "./types";
 
 export default function App() {
@@ -92,6 +93,7 @@ export default function App() {
         {activeTab === "generation" && <GenerationPlayground />}
         {activeTab === "agent" && <AgentChat />}
         {activeTab === "github-fix" && <GitHubFix />}
+        {activeTab === "api" && <ApiPage />}
         {activeTab === "tests" && <TestRunner />}
       </main>
 
