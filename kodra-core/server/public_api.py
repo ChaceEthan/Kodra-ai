@@ -225,8 +225,9 @@ class ApiKeyStore:
         for key in self.list_keys():
             if key["id"] == key_id and (
                     key.get("user_id") == user_id
-                    or (key.get("owner_email") or "").lower()
-                    == (email or "").lower()):
+                    or (not key.get("user_id")
+                        and (key.get("owner_email") or "").lower()
+                        == (email or "").lower())):
                 return self.revoke_key(key_id)
         raise PublicApiError(404, "key_not_found", "No such API key.")
 

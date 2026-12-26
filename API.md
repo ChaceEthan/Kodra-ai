@@ -177,6 +177,17 @@ only — it does not unlock Run mode/GitHub Fix in the app. The
 Paddle product; see BILLING.md. The admin can still create keys
 manually and assign plans by hand.
 
+Logged-in users can also create their own keys on the Plans & API
+page (Key name + Create key only; `POST /api/auth/keys`, list via
+`GET /api/auth/keys`). The key is linked to the account
+(`user_id` + `owner_email`), its plan/quota follow the account's
+current `api_plan`, and the plaintext is shown once. At most **5
+active keys per account** (revoke one to make room) so creating
+keys cannot multiply quota without bound. Anonymous users cannot
+create keys. Keys with no `owner_email` (old admin-created keys)
+are never auto-linked to an account; they remain visible in the
+admin/developer key list only.
+
 ## Errors
 
 OpenAI-shaped: `{"error": {"message": "…", "type": "…", "code": "…"}}`.

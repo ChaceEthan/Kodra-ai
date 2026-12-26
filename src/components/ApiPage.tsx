@@ -134,17 +134,27 @@ export const ApiPage: React.FC<ApiPageProps> = ({
   const [purchasedKey, setPurchasedKey] = useState<string | null>(null);
 
   const loadKeys = async () => {
-    if (!developerMode) {
-      setKeys(Array.isArray(user?.api_keys) ? user.api_keys : []);
+    // Always ask the server: the user object from signup/login may not
+    // carry api_keys yet, and a key bought before signup (linked by
+    // owner_email) must show up reliably after login/refresh.
+    if (!developerMode && !user) {
+      setKeys([]);
       return;
     }
     try {
-      const res = await apiFetch("/v1/admin/keys");
+      const res = developerMode
+        ? await apiFetch("/v1/admin/keys")
+        : await fetch("/api/auth/keys", { headers: { ...sessionHeaders() } });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(friendlyError(data?.error?.message || data?.detail || `HTTP ${res.status}`));
       setKeys(Array.isArray(data?.data) ? data.data : []);
     } catch (e: any) {
-      setError(e?.message || "Could not load API keys.");
+      // Fall back to keys already on the user object, if any.
+      if (!developerMode && Array.isArray(user?.api_keys)) {
+        setKeys(user.api_keys);
+      } else {
+        setError(e?.message || "Could not load API keys.");
+      }
     }
   };
 
@@ -155,7 +165,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
       .catch(() => setBilling({ enabled: false }));
     loadKeys();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [developerMode, user?.id, user?.api_plan]);
+  }, [developerMode, user?.id, user?.api_plan, user?.api_keys?.length]);
 
   const createKey = async () => {
     if (!name.trim()) {
@@ -165,17 +175,30 @@ export const ApiPage: React.FC<ApiPageProps> = ({
     setError(null);
     setNewKey(null);
     setCopiedKey(null);
+    if (!developerMode && !user) {
+      onOpenAccount();
+      return;
+    }
     setBusy(true);
     try {
-      const res = await apiFetch("/v1/admin/keys", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), plan: "free" }),
-      });
+      // Developer mode: admin key (Free). Normal logged-in user: own
+      // key linked to the account, plan follows their api_plan.
+      const res = developerMode
+        ? await apiFetch("/v1/admin/keys", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: name.trim(), plan: "free" }),
+          })
+        : await fetch("/api/auth/keys", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...sessionHeaders() },
+            body: JSON.stringify({ name: name.trim() }),
+          });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(friendlyError(data?.error?.message || `HTTP ${res.status}`));
       setNewKey(data.key);
       setName("");
+      if (!developerMode) await onRefreshUser();
       await loadKeys();
     } catch (e: any) {
       setError(e?.message || "Could not create the key.");
@@ -233,6 +256,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
         setPurchasedKey(data.api_key);
         setBillingNote(null);
         await onRefreshUser();
+        await loadKeys();
         return;
       }
       if (data?.status === "claimed") {
@@ -509,17 +533,17 @@ export const ApiPage: React.FC<ApiPageProps> = ({
       <section className={cardClass} aria-labelledby="kodra-create-api-key">
         <div>
           <h3 id="kodra-create-api-key" className="text-base font-bold tracking-tight text-white">
-            {developerMode ? "Create an API key" : "Your API keys"}
+            {developerMode || user ? "Create an API key" : "Your API keys"}
           </h3>
           <p className="mt-1 text-sm leading-6 text-slate-400">
             {developerMode
               ? "Give the key a name you will recognize. New keys start on the Free plan."
               : user
-                ? "Keys linked to your account. A Kodra API subscription issues its key here."
+                ? `Give the key a name you will recognize. New keys use your current Kodra API ${planLabel(user.api_plan)} plan and are linked to your account.`
                 : "Log in to see the API keys linked to your account."}
           </p>
         </div>
-        {developerMode && (
+        {(developerMode || user) && (
           <>
 
         <div className="space-y-2">
@@ -556,8 +580,8 @@ export const ApiPage: React.FC<ApiPageProps> = ({
 
         {!developerMode && user && keys.length === 0 && (
           <p className="rounded-xl border border-slate-800 bg-slate-950/45 px-3.5 py-2.5 text-xs leading-5 text-slate-400">
-            No API key yet. Subscribe to Kodra API above to get one — it is
-            separate from the Kodra subscription.
+            No API key yet. Create one above with a key name — it will
+            use your current Kodra API {planLabel(user.api_plan)} plan.
           </p>
         )}
         {!user && !developerMode && (

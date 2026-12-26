@@ -22,7 +22,11 @@ tokens are stored only as hashes and expire after 30 days. The
 account email is used for checkout — there is no billing-email
 field. API keys bought before accounts existed are linked to an
 account created with the same `owner_email`, so their plan shows
-as `api_plan` (app access is unaffected).
+as `api_plan` (app access is unaffected) and the key itself is
+listed under "Your API keys" after signup/login/refresh.
+Logged-in users can create additional keys themselves (Key name +
+Create key); plan follows `api_plan`, max 5 active keys per
+account. Keys with a blank `owner_email` are not auto-linked.
 
 Known v1 limitations: **no email verification and no password
 reset yet** — add both before public launch, since same-email key

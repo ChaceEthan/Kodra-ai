@@ -335,6 +335,8 @@ async function startServer() {
   app.post("/api/auth/login", proxyToPy);
   app.post("/api/auth/logout", proxyToPy);
   app.get("/api/auth/me", proxyToPy);
+  app.get("/api/auth/keys", proxyToPy);
+  app.post("/api/auth/keys", proxyToPy);
   app.delete("/api/auth/keys/:keyId", proxyToPy);
   app.post("/api/agent/run", agentRunGate, (req, res) =>
     proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS)
