@@ -7,7 +7,7 @@ import threading
 import subprocess
 import torch
 from typing import Optional, List, Dict, Any
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -520,6 +520,226 @@ def github_fix_status(job_id: str):
     if job is None:
         raise HTTPException(status_code=404, detail="Unknown job id")
     return job
+
+# --- Public API v1 (per-user keys; see API.md) ---
+# Logic (auth/scopes/quota/rate/usage, OpenAI-shaped bodies) lives in
+# server/public_api.py; these routes are thin wrappers. Keys are stored
+# hashed in KODRA_API_KEYS_FILE - ephemeral on Render free, so move to
+# Postgres/Supabase before selling access (see API.md).
+_api_key_store = None
+
+
+def _get_api_key_store():
+    global _api_key_store
+    if _api_key_store is None:
+        from server.public_api import ApiKeyStore
+
+        path = os.environ.get("KODRA_API_KEYS_FILE") or os.path.join(
+            SYS_DIR, "api_keys.json")
+        _api_key_store = ApiKeyStore(path)
+    return _api_key_store
+
+
+def _public_error(e) -> JSONResponse:
+    headers = {}
+    if getattr(e, "retry_after", None):
+        headers["Retry-After"] = str(e.retry_after)
+    return JSONResponse(status_code=e.status, content=e.body(), headers=headers)
+
+
+def _admin_denied(authorization, x_api_key) -> Optional[JSONResponse]:
+    """Admin key management requires KODRA_API_KEY to be set AND match.
+    Unlike require_api_key (no-op when unset for local dev), an unset
+    admin key must never leave key creation open on a public URL."""
+    from server.public_api import PublicApiError
+
+    if not RUNTIME.api_key:
+        return _public_error(PublicApiError(
+            503, "admin_not_configured",
+            "KODRA_API_KEY is not set on the server; admin key "
+            "management is disabled until it is."))
+    if not is_authorized(authorization, x_api_key, RUNTIME.api_key):
+        return _public_error(PublicApiError(
+            401, "invalid_admin_key",
+            "Admin endpoints require KODRA_API_KEY as Bearer or X-API-Key."))
+    return None
+
+
+def _public_api_completer(messages, max_tokens, temperature):
+    """kodra-1 completion. Default (KODRA_PUBLIC_API_MODE=agent): the
+    hybrid agent in read-only Ask mode - KodraGPT first, Gemini fallback,
+    tools can read the server workspace but never mutate. Mode=generate:
+    direct KodraGPT SFT-format generation honoring max_tokens/temperature
+    (small model, 256-token context - experimental)."""
+    from server.agent_api import greeting_reply
+    from server.public_api import PublicApiError
+
+    last_user = next((m["content"] for m in reversed(messages)
+                      if m["role"] == "user"), "")
+    if len(messages) == 1:
+        reply = greeting_reply(last_user)
+        if reply is not None:
+            return {"content": reply, "brain": None, "provider_mode": "greeting"}
+
+    if os.environ.get("KODRA_PUBLIC_API_MODE", "agent").strip().lower() == "generate":
+        with state._state_lock:
+            if state.training_running:
+                raise PublicApiError(409, "training_running",
+                                     "Training is running; generation is unavailable.")
+        if not state._generate_lock.acquire(blocking=False):
+            raise PublicApiError(409, "generation_busy",
+                                 "A generation is already running; retry shortly.")
+        try:
+            if state.has_compatible_checkpoint() and not state.trained_checkpoint_loaded:
+                state.trainer.load_checkpoint(LATEST_CKPT_PATH)
+                state.trained_checkpoint_loaded = True
+            instruction = "\n".join(
+                f"{m['role']}: {m['content']}" for m in messages)[-1200:]
+            prompt = f"### Instruction:\n{instruction}\n\n### Response:\n"
+            full = state.generator.generate(
+                prompt=prompt, max_new_tokens=max_tokens,
+                temperature=max(temperature, 0.01), top_k=40)
+        finally:
+            state._generate_lock.release()
+        decoded_prompt = state.tokenizer.decode(state.tokenizer.encode(prompt))
+        text = full[len(decoded_prompt):] if full.startswith(decoded_prompt) else full
+        text = text.split("<|endoftext|>")[0].split("### Instruction:")[0].strip()
+        return {"content": text, "brain": "kodra", "provider_mode": "generate"}
+
+    from agent.providers import ProviderError, build_provider
+    from server.agent_api import AgentBusyError, run_agent_task
+
+    try:
+        provider = build_provider()  # KODRA_AGENT_PROVIDER (hybrid in prod)
+    except ProviderError as e:
+        raise PublicApiError(503, "provider_not_configured", str(e))
+    transcript = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
+    task = (
+        "Answer the last user message as Kodra, a coding assistant. "
+        "Conversation so far:\n" + transcript[-3500:]
+    )
+    workspace = os.path.abspath(os.path.join(SYS_DIR, ".."))
+    try:
+        result = run_agent_task(
+            task, "ask", False, 4, provider, workspace,
+            trained_checkpoint_loaded=state.trained_checkpoint_loaded)
+    except AgentBusyError as e:
+        raise PublicApiError(409, "agent_busy", str(e))
+    content = (result.get("final_answer") or result.get("message") or "").strip()
+    if result.get("status") != "completed" or not content:
+        raise PublicApiError(
+            502, "agent_failed",
+            (content or "The Kodra agent could not complete this request.")[:500])
+    return {"content": content, "brain": result.get("last_brain"),
+            "provider_mode": result.get("provider_mode")}
+
+
+@app.post("/v1/chat/completions")
+def v1_chat_completions(
+    payload: Dict[str, Any] = Body(...),
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    """OpenAI-compatible-ish chat. Auth: per-user kodra_live_ key."""
+    from server.public_api import PublicApiError, chat_completion, extract_api_key
+
+    try:
+        return chat_completion(
+            _get_api_key_store(), extract_api_key(authorization, x_api_key),
+            payload, _public_api_completer)
+    except PublicApiError as e:
+        return _public_error(e)
+
+
+@app.get("/v1/models")
+def v1_models(
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    from server.public_api import PublicApiError, extract_api_key, models_body
+
+    store = _get_api_key_store()
+    try:
+        record = store.authenticate(extract_api_key(authorization, x_api_key))
+        store.require_scope(record, "models")
+    except PublicApiError as e:
+        return _public_error(e)
+    return models_body()
+
+
+@app.get("/v1/usage")
+def v1_usage(
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    from server.public_api import PublicApiError, extract_api_key, usage_body
+
+    store = _get_api_key_store()
+    try:
+        record = store.authenticate(extract_api_key(authorization, x_api_key))
+        store.require_scope(record, "usage")
+    except PublicApiError as e:
+        return _public_error(e)
+    return usage_body(store, record)
+
+
+@app.post("/v1/admin/keys")
+def v1_admin_create_key(
+    payload: Dict[str, Any] = Body(default={}),
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    """Create a per-user key. The plaintext is returned once, here only."""
+    from server.public_api import PublicApiError
+
+    denied = _admin_denied(authorization, x_api_key)
+    if denied is not None:
+        return denied
+    try:
+        record, plaintext = _get_api_key_store().create_key(
+            name=str(payload.get("name") or ""),
+            owner=str(payload.get("owner") or ""),
+            plan=str(payload.get("plan") or "free"),
+            scopes=payload.get("scopes"),
+            monthly_quota=payload.get("monthly_quota"),
+            rate_limit_per_minute=payload.get("rate_limit_per_minute"),
+        )
+    except PublicApiError as e:
+        return _public_error(e)
+    return JSONResponse(status_code=201, content={
+        **record,
+        "key": plaintext,
+        "warning": "Copy this key now - it is shown once and stored only as a hash.",
+    })
+
+
+@app.get("/v1/admin/keys")
+def v1_admin_list_keys(
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    denied = _admin_denied(authorization, x_api_key)
+    if denied is not None:
+        return denied
+    return {"object": "list", "data": _get_api_key_store().list_keys()}
+
+
+@app.delete("/v1/admin/keys/{key_id}")
+def v1_admin_revoke_key(
+    key_id: str,
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    from server.public_api import PublicApiError
+
+    denied = _admin_denied(authorization, x_api_key)
+    if denied is not None:
+        return denied
+    try:
+        return _get_api_key_store().revoke_key(key_id)
+    except PublicApiError as e:
+        return _public_error(e)
+
 
 @app.get("/api/model-info")
 def get_model_info():

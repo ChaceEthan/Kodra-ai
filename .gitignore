@@ -48,6 +48,10 @@ kodra-core/tokenizer/vocab_bpe_fresh.json
 kodra-core/tokenizer/vocab_fresh.json
 kodra-core/checkpoints/fresh_training/
 
+# Public API key store (SHA-256 hashes + usage; still never commit)
+kodra-core/api_keys.json
+api_keys.json
+
 # SSH / credentials - never commit
 *.pem
 id_rsa

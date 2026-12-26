@@ -1,5 +1,5 @@
 import React from "react";
-import { Cpu, Code2, Sparkles, Terminal, FileCode, CheckCircle2, Bot, GitPullRequest } from "lucide-react";
+import { Cpu, Code2, Sparkles, Terminal, FileCode, CheckCircle2, Bot, GitPullRequest, KeyRound } from "lucide-react";
 import { SystemStatusIndicators } from "../types";
 
 interface HeaderProps {
@@ -20,6 +20,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, paramCo
     { id: "generation", label: "Code Completion", icon: Code2 },
     { id: "agent", label: "Agent Chat", icon: Bot },
     { id: "github-fix", label: "GitHub Fix", icon: GitPullRequest },
+    { id: "api", label: "API", icon: KeyRound },
     { id: "tests", label: "Unit Test Suite", icon: CheckCircle2 },
   ];
 

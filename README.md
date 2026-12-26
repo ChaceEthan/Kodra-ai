@@ -147,6 +147,12 @@ python -m agent.github_fix --repo owner/name --issue 42
 
 See [GITHUB_FIX.md](GITHUB_FIX.md) for token permissions and safety notes.
 
+External developers can call Kodra over a versioned, OpenAI-compatible-ish
+**public API** (`POST /v1/chat/completions`, model `kodra-1`, per-user
+`kodra_live_…` keys with scopes, monthly quota, and rate limits; admin key
+management in the dashboard **API** tab). See [API.md](API.md) — including
+the storage/billing warnings before selling access.
+
 The dashboard also has an **Agent Chat** tab (`POST /api/agent/run`,
 API-key protected) that runs the same loop server-side with the
 server's provider (`KODRA_AGENT_PROVIDER`; Gemini by default) — this is
