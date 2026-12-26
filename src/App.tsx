@@ -19,7 +19,6 @@ import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, TermsPa
 import { fetchMe, logout, planLabel, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
 import {
-  loadActiveConversationId,
   loadConversations,
   ownerForUser,
   type ConversationOwner,
@@ -141,8 +140,14 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>(() =>
     loadConversations("anon"),
   );
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(() =>
-    loadActiveConversationId("anon"),
+  // The chat area always opens clean: a fresh draft conversation that
+  // only joins history once the first message is sent. Old chats live
+  // in the sidebar history, never restored into view on entry/login.
+  const [draftConversation, setDraftConversation] = useState<Conversation>(() =>
+    newConversation(),
+  );
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(
+    () => draftConversation.id,
   );
 
   // Switch chat namespace whenever the logged-in account changes
@@ -154,7 +159,9 @@ export default function App() {
     ownerRef.current = owner;
     setConversationOwner(owner);
     setConversations(loadConversations(owner));
-    setActiveConversationId(loadActiveConversationId(owner));
+    const fresh = newConversation();
+    setDraftConversation(fresh);
+    setActiveConversationId(fresh.id);
     setView("chat");
   }, [authChecked, user?.id]);
 
@@ -170,17 +177,46 @@ export default function App() {
   });
   const [backendStatus, setBackendStatus] = useState<any>(null);
 
-  // Ensure there is always an active conversation to chat in.
+  // Pull-to-refresh (mobile): pulling down while the messages area is
+  // scrolled to the top reloads the app, landing on a clean chat with
+  // the session preserved. Only engages at scrollTop 0 so it never
+  // fights normal chat scrolling.
+  const [pullDistance, setPullDistance] = useState(0);
+  const pullRef = useRef<{ startY: number; active: boolean }>({ startY: 0, active: false });
   useEffect(() => {
-    if (conversations.length === 0) {
-      const fresh = newConversation();
-      setConversations([fresh]);
-      setActiveConversationId(fresh.id);
-    } else if (!conversations.some((c) => c.id === activeConversationId)) {
-      setActiveConversationId(conversations[0].id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversations.length]);
+    const PULL_THRESHOLD = 72;
+    const onTouchStart = (e: TouchEvent) => {
+      const scroller = document.querySelector<HTMLElement>("[data-kodra-scroll]");
+      pullRef.current = {
+        startY: e.touches[0].clientY,
+        active: !!scroller && scroller.scrollTop <= 0,
+      };
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pullRef.current.active) return;
+      const dy = e.touches[0].clientY - pullRef.current.startY;
+      if (dy > 8) {
+        e.preventDefault();
+        setPullDistance(Math.min(dy, 110));
+      }
+    };
+    const onTouchEnd = () => {
+      const shouldRefresh = pullRef.current.active && pullDistance >= PULL_THRESHOLD;
+      pullRef.current.active = false;
+      setPullDistance(0);
+      if (shouldRefresh) window.location.reload();
+    };
+    document.addEventListener("touchstart", onTouchStart, { passive: true });
+    document.addEventListener("touchmove", onTouchMove, { passive: false });
+    document.addEventListener("touchend", onTouchEnd, { passive: true });
+    document.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    return () => {
+      document.removeEventListener("touchstart", onTouchStart);
+      document.removeEventListener("touchmove", onTouchMove);
+      document.removeEventListener("touchend", onTouchEnd);
+      document.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, [pullDistance]);
 
   useEffect(() => saveConversations(ownerRef.current, conversations), [conversations]);
   useEffect(() => saveActiveConversationId(ownerRef.current, activeConversationId), [activeConversationId]);
@@ -240,16 +276,18 @@ export default function App() {
   const formattedParamCount = `${(totalParams / 1e6).toFixed(2)}M`;
 
   const activeConversation =
-    conversations.find((c) => c.id === activeConversationId) ?? conversations[0] ?? null;
+    activeConversationId === draftConversation.id
+      ? draftConversation
+      : conversations.find((c) => c.id === activeConversationId) ?? draftConversation;
 
   const startNewChat = () => {
     navigate("/app");
     setView("chat");
     setSidebarOpen(false);
-    // Reuse the current chat if it is still empty instead of piling up blanks.
+    // Fresh draft; it joins history only after the first message.
     if (activeConversation && activeConversation.entries.length === 0) return;
     const fresh = newConversation();
-    setConversations((prev) => [fresh, ...prev]);
+    setDraftConversation(fresh);
     setActiveConversationId(fresh.id);
   };
 
@@ -267,7 +305,9 @@ export default function App() {
     setConversations((prev) => {
       const next = prev.filter((c) => c.id !== id);
       if (id === activeConversationId) {
-        setActiveConversationId(next[0]?.id ?? null);
+        const fresh = newConversation();
+        setDraftConversation(fresh);
+        setActiveConversationId(fresh.id);
         setView("chat");
       }
       return next;
@@ -338,8 +378,21 @@ export default function App() {
   const updateEntries = (update: EntriesUpdate) => {
     if (!activeConversation) return;
     const id = activeConversation.id;
-    setConversations((prev) =>
-      prev.map((c) => {
+    setConversations((prev) => {
+      if (!prev.some((c) => c.id === id)) {
+        const entries = typeof update === "function" ? update([]) : update;
+        if (entries.length === 0) return prev;
+        return [
+          {
+            ...draftConversation,
+            entries,
+            title: titleFromTask(entries[0].task),
+            updatedAt: Date.now(),
+          },
+          ...prev,
+        ];
+      }
+      return prev.map((c) => {
         if (c.id !== id) return c;
         const entries = typeof update === "function" ? update(c.entries) : update;
         return {
@@ -351,8 +404,8 @@ export default function App() {
               : c.title,
           updatedAt: Date.now(),
         };
-      }),
-    );
+      });
+    });
   };
 
   const activeTool = TOOLS.find((t) => t.id === view);
@@ -525,6 +578,17 @@ export default function App() {
           )}
         </header>
 
+
+        {pullDistance > 8 && (
+          <div
+            aria-hidden
+            className="pointer-events-none fixed left-1/2 top-3 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-[#2a2a2a] px-3 py-1.5 text-xs text-slate-300 shadow-xl"
+            style={{ opacity: Math.min(pullDistance / 72, 1) }}
+          >
+            <span className={`h-3.5 w-3.5 rounded-full border-2 border-cyan-400 border-t-transparent ${pullDistance >= 72 ? "animate-spin" : ""}`} />
+            {pullDistance >= 72 ? "Release to refresh" : "Pull to refresh"}
+          </div>
+        )}
 
         {/* Main */}
         <main className="min-h-0 flex-1">

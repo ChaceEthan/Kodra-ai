@@ -58,8 +58,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
 }) => {
   const [query, setQuery] = useState("");
-  const visible = conversations.filter((c) =>
-    c.title.toLowerCase().includes(query.trim().toLowerCase()),
+  const visible = conversations.filter(
+    (c) => c.entries.length > 0 && c.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
 
   const rename = (c: Conversation) => {
