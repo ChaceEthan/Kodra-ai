@@ -30,11 +30,11 @@ services:
       - key: OPENROUTER_API_KEY
         sync: false
       # Optional model overrides (defaults: llama-3.3-70b-versatile /
-      # meta-llama/llama-3.3-70b-instruct:free).
+      # openrouter/free).
       # - key: GROQ_MODEL
       #   value: llama-3.3-70b-versatile
       # - key: OPENROUTER_MODEL
-      #   value: meta-llama/llama-3.3-70b-instruct:free
+      #   value: openrouter/free
       - key: KODRA_AGENT_MODEL
         value: gemini-3.5-flash-lite
       # Agent brain: gemini (default) | kodra (experimental local

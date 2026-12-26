@@ -80,7 +80,7 @@ moves on to Groq/OpenRouter instead of failing the task. Free keys:
 [console.groq.com](https://console.groq.com) (`GROQ_API_KEY`, default
 model `llama-3.3-70b-versatile`, override `GROQ_MODEL`) and
 [openrouter.ai](https://openrouter.ai) (`OPENROUTER_API_KEY`, default
-model `meta-llama/llama-3.3-70b-instruct:free`, override
+model `openrouter/free`, override
 `OPENROUTER_MODEL`). On Render, add them under **Environment** (never
 in git). `GEMINI_API_KEY` is not needed to train, evaluate, or
 generate with KodraGPT itself. `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`

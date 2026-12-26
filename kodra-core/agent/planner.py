@@ -127,6 +127,14 @@ def build_system_prompt(tools: Optional[List[ToolDefinition]] = None, read_only:
         "Rules:",
         "- Read/search before editing; never invent file contents, paths, "
         "or test results - use the tools to check.",
+        "- EXPLORE BRIEFLY, THEN EDIT: you have a limited step budget. "
+        "After a few reads/searches, make the smallest useful edit with "
+        "apply_patch or edit_file - do not keep exploring for a perfect "
+        "understanding. A small safe change now beats no change.",
+        "- Never repeat the same tool call with the same arguments, and "
+        "do not re-read a file you already read - its contents are in "
+        "the conversation. If a search found nothing, change the query "
+        "or move on to editing.",
         "- Prefer apply_patch for edits to existing files; use create_file "
         "only for new files; edit_file replaces the whole file.",
         "- After changing code, run the relevant tests (run_tests) before "
