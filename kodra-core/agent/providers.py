@@ -792,14 +792,24 @@ class FallbackChainProvider(ModelProvider):
 
     def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
         failures: List[Tuple[str, str]] = []
-        for index, (name, factory) in enumerate(self._entries):
+        entries = list(self._entries)
+        if "READ-ONLY" in (system_prompt or "") and len(entries) > 1:
+            # Ask mode reliability: KodraGPT (256-token context) often
+            # emits VALID JSON tool calls, so hybrid fallback never
+            # engages while it burns the small Ask step budget reading
+            # the wrong files, then the run fails generically. In
+            # read-only Ask, external brains go first and KodraGPT is
+            # the last resort; Run/GitHub Fix keep KodraGPT first.
+            entries = ([e for e in entries if e[0] != "kodra"]
+                       + [e for e in entries if e[0] == "kodra"])
+        for index, (name, factory) in enumerate(entries):
             try:
                 provider = self._get(name, factory)
                 text = provider.complete(system_prompt, messages)
             except ProviderError as e:
                 failures.append((name, str(e)))
                 self.last_fallback_reason = str(e)
-                if index < len(self._entries) - 1:
+                if index < len(entries) - 1:
                     self.fallback_count += 1
                 continue
             if name == "kodra":

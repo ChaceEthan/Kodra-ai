@@ -61,6 +61,11 @@ _SMALL_TALK = {
     "see you", "who are you", "what is your name",
     "what can you do",
 }
+_VAGUE = {
+    "what", "why", "how", "when", "where", "who", "which", "huh",
+    "ok", "okay", "yes", "no", "yeah", "yep", "nope", "hmm", "eh",
+    "and", "so", "then", "really", "seriously",
+}
 _GREETING_PREFIX = re.compile(
     r"^(hi|hello|hey|muraho|bwakeye|mwiriwe|good morning|"
     r"good afternoon|good evening)[ ,]+(.+)$")
@@ -77,6 +82,15 @@ def greeting_reply(task: str) -> Optional[str]:
         return None
     normalized = re.sub(r"[^a-zà-ÿ ]", "", task.lower()).strip()
     normalized = re.sub(r"\s+", " ", normalized)
+    if normalized in _VAGUE:
+        # "What" / "why" / "ok" alone: clarify instantly instead of
+        # sending a content-free task to the agent, which used tools
+        # and answered with meta commentary about the prompt.
+        return (
+            "Could you say a bit more? Ask me about the code — for "
+            "example: \"How does training work in this project?\" — "
+            "or switch to Run mode to give me a task."
+        )
     prefixed = _GREETING_PREFIX.match(normalized)
     core = prefixed.group(2) if prefixed else normalized
     if normalized in _GREETINGS_RW or normalized in _GREETINGS_EN:

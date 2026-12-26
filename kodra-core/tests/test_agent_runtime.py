@@ -281,6 +281,59 @@ class TestAgentLoop(unittest.TestCase):
         self.assertEqual(result.status, "completed")
         self.assertTrue(any(s.get("status") == "error" for s in result.steps))
 
+    def test_ask_prose_reply_is_final_answer(self):
+        prose = ("Training runs in kodra-core/training/train.py: it "
+                 "tokenizes the corpus, then optimizes KodraGPT with "
+                 "AdamW and saves checkpoints each epoch.")
+        provider = ScriptedProvider([prose])
+        result = self._runtime().run_task(
+            "How does training work?", provider, read_only=True)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.final_answer, prose)
+
+    def test_ask_provider_error_after_read_synthesizes_final(self):
+        provider = ScriptedProvider([
+            '{"tool": "read_file", "args": {"relative_path": "a.txt"}}',
+            # next loop step: provider exhausted -> ProviderError,
+            # synthesis call consumes the final scripted reply
+        ])
+        # ScriptedProvider raises when empty; give synthesis a reply by
+        # failing once via a wrapper instead.
+        from agent.providers import ProviderError
+
+        class Flaky(ScriptedProvider):
+            def __init__(self, responses):
+                super().__init__(responses)
+                self.failed = False
+
+            def complete(self, system_prompt, messages):
+                if len(self.calls) == 1 and not self.failed:
+                    self.failed = True
+                    self.calls.append({"system_prompt": system_prompt,
+                                       "messages": messages})
+                    raise ProviderError("quota 429")
+                return super().complete(system_prompt, messages)
+
+        provider = Flaky([
+            '{"tool": "read_file", "args": {"relative_path": "a.txt"}}',
+            '{"final": "a.txt says hello, from observations"}',
+        ])
+        result = self._runtime().run_task(
+            "what is in a.txt?", provider, read_only=True)
+        self.assertEqual(result.status, "completed")
+        self.assertIn("hello", result.final_answer)
+
+    def test_ask_max_steps_synthesizes_final(self):
+        provider = ScriptedProvider([
+            '{"tool": "read_file", "args": {"relative_path": "a.txt"}}',
+            '{"tool": "search_code", "args": {"pattern": "hello"}}',
+            '{"final": "synthesized answer"}',
+        ])
+        result = self._runtime().run_task(
+            "what is in a.txt?", provider, max_steps=2, read_only=True)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.final_answer, "synthesized answer")
+
     def test_read_only_mode_denies_mutation_even_with_approval_callback(self):
         provider = ScriptedProvider([
             '{"tool": "create_file", "args": {"relative_path": "y.py", "content": "y=1"}}',

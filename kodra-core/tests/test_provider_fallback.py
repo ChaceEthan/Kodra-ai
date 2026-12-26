@@ -204,6 +204,32 @@ class TestFallbackChain(unittest.TestCase):
         self.assertEqual(provider.last_brain, "groq")
         self.assertEqual(provider.fallback_count, 2)
 
+    def test_read_only_ask_tries_external_before_kodra(self):
+        calls = []
+
+        def make(name, text):
+            def factory():
+                class P:
+                    last_brain = name
+
+                    def complete(self, system_prompt, messages):
+                        calls.append(name)
+                        return text
+                return P()
+            return factory
+
+        chain = FallbackChainProvider(
+            [("kodra", make("kodra", '{"tool": "read_file", "args": {}}')),
+             ("gemini", make("gemini", '{"final": "external answer"}'))],
+            mode_name="hybrid")
+        out = chain.complete("READ-ONLY MODE", TASK)
+        self.assertEqual(calls, ["gemini"])
+        self.assertIn("external answer", out)
+        # Run mode keeps KodraGPT first.
+        calls.clear()
+        chain.complete("normal prompt", TASK)
+        self.assertEqual(calls, ["kodra"])
+
     def test_all_fail_reports_each_brain(self):
         def fail(name):
             def factory():
