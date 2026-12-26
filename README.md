@@ -157,14 +157,19 @@ python -m agent.github_fix --repo owner/name --issue 42
 
 See [GITHUB_FIX.md](GITHUB_FIX.md) for token permissions and safety notes.
 
-External developers can call Kodra over a versioned, OpenAI-compatible-ish
-**public API** (`POST /v1/chat/completions`, model `kodra-1`, per-user
-`kodra_live_…` keys with scopes, monthly quota, and rate limits; admin key
-management in the dashboard **API** tab). Paid plans are sold through
-**Paddle** subscriptions (checkout on the API page, keys issued by
-webhook). Keys, usage, and billing claims persist in **Postgres when
-`DATABASE_URL` is set** (JSON-file fallback for local dev). See
-[API.md](API.md), [BILLING.md](BILLING.md), and [DATABASE.md](DATABASE.md).
+Kodra has user accounts (email + password, scrypt-hashed; session
+tokens hashed at rest) with **two separate Paddle subscriptions**:
+the **Kodra subscription** grants monthly access to use Kodra
+itself (chat, Run mode, GitHub Fix; `app_plan`, no API key), and
+the **Kodra API** subscription grants a developer API key + quota
+(`api_plan`, no Run/GitHub Fix). Buying one never grants the other.
+External developers call the versioned, OpenAI-compatible-ish
+**public API** (`POST /v1/chat/completions`, model `kodra-1`,
+per-user `kodra_live_…` keys with scopes, monthly quota, and rate
+limits). Accounts, sessions, keys, usage, and billing claims
+persist in **Postgres when `DATABASE_URL` is set** (JSON-file
+fallback for local dev). See [API.md](API.md),
+[BILLING.md](BILLING.md), and [DATABASE.md](DATABASE.md).
 
 The dashboard also has an **Agent Chat** tab (`POST /api/agent/run`,
 API-key protected) that runs the same loop server-side with the

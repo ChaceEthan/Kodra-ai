@@ -148,6 +148,7 @@ class ApiKeyStore:
                    paddle_subscription_id: Optional[str] = None,
                    subscription_status: Optional[str] = None,
                    current_period_end: Optional[str] = None,
+                   user_id: Optional[str] = None,
                    ) -> Tuple[Dict[str, Any], str]:
         """Returns (public record, plaintext key). Plaintext is returned
         here once and never stored; only its SHA-256 hash is kept."""
@@ -187,6 +188,7 @@ class ApiKeyStore:
             "monthly_quota": quota,
             "rate_limit_per_minute": rate,
             "owner_email": (owner_email or "").strip().lower(),
+            "user_id": user_id,
             "paddle_customer_id": paddle_customer_id,
             "paddle_subscription_id": paddle_subscription_id,
             "subscription_status": subscription_status,
@@ -216,6 +218,18 @@ class ApiKeyStore:
             raise error
         return result
 
+    def revoke_own_key(self, key_id: str, user_id: str,
+                       email: str) -> Dict[str, Any]:
+        """Revoke only if the key belongs to this account (by user_id
+        or by the owner_email it was bought with)."""
+        for key in self.list_keys():
+            if key["id"] == key_id and (
+                    key.get("user_id") == user_id
+                    or (key.get("owner_email") or "").lower()
+                    == (email or "").lower()):
+                return self.revoke_key(key_id)
+        raise PublicApiError(404, "key_not_found", "No such API key.")
+
     # -- billing (Paddle; see server/billing.py) -----------------------
     def find_by_subscription(self, subscription_id: Optional[str],
                              ) -> Optional[Dict[str, Any]]:
@@ -228,9 +242,9 @@ class ApiKeyStore:
     def update_key(self, key_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         """Update billing fields on a key. Changing plan also resets
         quota/rate to that plan's defaults. Unknown fields are ignored."""
-        allowed = {"plan", "owner_email", "paddle_customer_id",
-                   "paddle_subscription_id", "subscription_status",
-                   "current_period_end"}
+        allowed = {"plan", "owner_email", "user_id",
+                   "paddle_customer_id", "paddle_subscription_id",
+                   "subscription_status", "current_period_end"}
 
         def transition(record):
             if record is None:
@@ -347,6 +361,7 @@ def public_record(record: Dict[str, Any]) -> Dict[str, Any]:
         "revoked_at": record.get("revoked_at"),
         "last_used_at": record.get("last_used_at"),
         "owner_email": record.get("owner_email", ""),
+        "user_id": record.get("user_id"),
         "paddle_customer_id": record.get("paddle_customer_id"),
         "paddle_subscription_id": record.get("paddle_subscription_id"),
         "subscription_status": record.get("subscription_status"),

@@ -74,3 +74,7 @@ _archive_isaac-code-ai_obsolete/
 
 kodra-core/billing_claims.json
 billing_claims.json
+
+# Local account/session JSON fallback (password + session hashes)
+kodra-core/users.json
+kodra-core/users.json.sessions.json

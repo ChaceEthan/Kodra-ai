@@ -12,6 +12,8 @@ import { GenerationPlayground } from "./components/GenerationPlayground";
 import { TestRunner } from "./components/TestRunner";
 import { AgentChat, type AgentMode, type EntriesUpdate } from "./components/AgentChat";
 import { ApiPage } from "./components/ApiPage";
+import { AccountModal } from "./components/AccountModal";
+import { fetchMe, logout, planLabel, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool } from "./tools";
 import {
   loadActiveConversationId,
@@ -45,6 +47,21 @@ export default function App() {
   // hidden until Developer mode is enabled with the KODRA_API_KEY.
   const [developerMode, setDeveloperMode] = useState<boolean>(() => loadDeveloperMode());
   const [developerModeBusy, setDeveloperModeBusy] = useState(false);
+  const [user, setUser] = useState<KodraUser | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
+
+  useEffect(() => {
+    fetchMe().then(setUser).catch(() => setUser(null));
+  }, []);
+
+  const refreshUser = async () => {
+    setUser(await fetchMe());
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    setUser(null);
+  };
 
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations());
   const [activeConversationId, setActiveConversationId] = useState<string | null>(() =>
@@ -247,6 +264,12 @@ export default function App() {
       onDeleteConversation={deleteConversation}
       onOpenTool={openTool}
       onFixRepo={openFixRepo}
+      user={user}
+      onOpenAccount={() => {
+        setSidebarOpen(false);
+        setAccountOpen(true);
+      }}
+      onLogout={handleLogout}
       onClose={() => setSidebarOpen(false)}
     />
   );
@@ -288,8 +311,20 @@ export default function App() {
                   {activeConversation?.title !== "New chat" ? activeConversation?.title : ""}
                 </span>
               </span>
+              {user ? (
+                <span className="ml-auto hidden shrink-0 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 min-[420px]:inline">
+                  Kodra {planLabel(user.app_plan)}
+                </span>
+              ) : (
+                <button
+                  onClick={() => setAccountOpen(true)}
+                  className="ml-auto shrink-0 rounded-full bg-cyan-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-cyan-500"
+                >
+                  Log in
+                </button>
+              )}
               {/* Ask / Run */}
-              <div className="ml-auto flex shrink-0 rounded-full border border-white/10 bg-white/5 p-1">
+              <div className="flex shrink-0 rounded-full border border-white/10 bg-white/5 p-1">
                 {(["ask", "run"] as AgentMode[]).map((m) => (
                   <button
                     key={m}
@@ -344,13 +379,30 @@ export default function App() {
                 {developerMode && view === "attention" && <AttentionVisualizer />}
                 {developerMode && view === "training" && <TrainingDashboard />}
                 {view === "generation" && <GenerationPlayground />}
-                {view === "api" && <ApiPage />}
+                {view === "api" && (
+                  <ApiPage
+                    user={user}
+                    developerMode={developerMode}
+                    onOpenAccount={() => setAccountOpen(true)}
+                    onRefreshUser={refreshUser}
+                  />
+                )}
                 {developerMode && view === "tests" && <TestRunner />}
               </div>
             </div>
           )}
         </main>
       </div>
+
+      {accountOpen && (
+        <AccountModal
+          onClose={() => setAccountOpen(false)}
+          onAuthenticated={(u) => {
+            setUser(u);
+            refreshUser();
+          }}
+        />
+      )}
     </div>
   );
 }

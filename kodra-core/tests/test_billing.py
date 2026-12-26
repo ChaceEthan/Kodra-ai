@@ -21,7 +21,10 @@ from server.billing import (  # noqa: E402
     handle_webhook,
     verify_paddle_signature,
 )
+from server.accounts import AccountStore  # noqa: E402
 from server.public_api import ApiKeyStore, PublicApiError  # noqa: E402
+
+USER = {"id": "usr_buyer", "email": "buyer@example.com"}
 
 ENV = {
     "PADDLE_ENVIRONMENT": "sandbox",
@@ -29,6 +32,8 @@ ENV = {
     "PADDLE_WEBHOOK_SECRET": "whsec_test",
     "PADDLE_PRICE_PRO": "pri_pro",
     "PADDLE_PRICE_TEAM": "pri_team",
+    "PADDLE_PRICE_APP_PRO": "pri_app_pro",
+    "PADDLE_PRICE_APP_TEAM": "pri_app_team",
 }
 
 
@@ -41,7 +46,8 @@ def signed(body: bytes, secret="whsec_test", ts=None):
 
 def subscription_event(event_type="subscription.activated", claim_id=None,
                        price_id="pri_pro", status="active",
-                       sub_id="sub_1", email="buyer@example.com"):
+                       sub_id="sub_1", email="buyer@example.com",
+                       purpose=None, user_id=None):
     return json.dumps({
         "event_type": event_type,
         "data": {
@@ -50,7 +56,8 @@ def subscription_event(event_type="subscription.activated", claim_id=None,
             "status": status,
             "items": [{"price": {"id": price_id}}],
             "custom_data": {"claim_id": claim_id, "plan": "pro",
-                            "email": email},
+                            "email": email, "purpose": purpose,
+                            "user_id": user_id},
             "current_billing_period": {"ends_at": "2027-01-26T00:00:00Z"},
         },
     }).encode()
@@ -61,20 +68,26 @@ class BillingTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.keys = ApiKeyStore(os.path.join(self.tmp.name, "keys.json"))
         self.claims = ClaimStore(os.path.join(self.tmp.name, "claims.json"))
+        self.accounts = AccountStore(
+            os.path.join(self.tmp.name, "users.json"), keys=self.keys)
+        self.user = self.accounts.signup(
+            "buyer@example.com", "password123")["user"]
         self.config = billing_config(ENV)
         self.limiter = CheckoutRateLimiter()
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def checkout(self, email="buyer@example.com", plan="pro"):
-        return create_checkout_session(self.config, self.claims,
-                                       self.limiter, "1.2.3.4",
-                                       {"email": email, "plan": plan})
+    def checkout(self, email="buyer@example.com", plan="pro",
+                 purpose="api", user=None):
+        return create_checkout_session(
+            self.config, self.claims, self.limiter, "1.2.3.4",
+            {"email": email, "plan": plan, "purpose": purpose},
+            user=self.user if user is None else user)
 
     def webhook(self, body):
         return handle_webhook(self.config, self.keys, self.claims, body,
-                              signed(body))
+                              signed(body), accounts=self.accounts)
 
     def test_config_disabled_without_env(self):
         config = billing_config({})
@@ -85,7 +98,8 @@ class BillingTest(unittest.TestCase):
         with self.assertRaises(PublicApiError) as ctx:
             create_checkout_session(config, self.claims, self.limiter,
                                     "1.2.3.4",
-                                    {"email": "a@b.co", "plan": "pro"})
+                                    {"email": "a@b.co", "plan": "pro"},
+                                    user=USER)
         self.assertEqual(ctx.exception.status, 503)
 
     def test_checkout_validation(self):
@@ -183,6 +197,81 @@ class BillingTest(unittest.TestCase):
         self.assertEqual(self.keys.list_keys(), [])
         self.assertEqual(
             self.claims.claim_once(session["claim_id"])["status"], "pending")
+
+
+    def test_checkout_requires_login_and_purpose_prices(self):
+        with self.assertRaises(PublicApiError) as ctx:
+            create_checkout_session(self.config, self.claims, self.limiter,
+                                    "1.2.3.4", {"plan": "pro"}, user=None)
+        self.assertEqual(ctx.exception.status, 401)
+        api = self.checkout(purpose="api")
+        self.assertEqual(api["price_id"], "pri_pro")
+        self.assertEqual(api["custom_data"]["purpose"], "api")
+        app = self.checkout(purpose="app")
+        self.assertEqual(app["price_id"], "pri_app_pro")
+        self.assertEqual(app["custom_data"]["purpose"], "app")
+        self.assertEqual(app["custom_data"]["user_id"], self.user["id"])
+        # Account email wins over any payload email.
+        self.assertEqual(app["email"], "buyer@example.com")
+        with self.assertRaises(PublicApiError):
+            self.checkout(purpose="everything")
+
+    def test_app_webhook_grants_app_access_no_api_key(self):
+        session = self.checkout(purpose="app")
+        result = self.webhook(subscription_event(
+            claim_id=session["claim_id"], price_id="pri_app_pro",
+            sub_id="sub_app_1", purpose="app",
+            user_id=self.user["id"]))
+        self.assertEqual(result["action"], "app_activated")
+        user = self.accounts.get_by_id(self.user["id"])
+        self.assertEqual(user["app_plan"], "pro")
+        self.assertEqual(user["app_subscription_status"], "active")
+        self.assertEqual(user["api_plan"], "free")
+        self.assertEqual(self.keys.list_keys(), [])  # NO API key issued
+        claimed = self.claims.claim_once(session["claim_id"])
+        self.assertEqual(claimed["status"], "ready")
+        self.assertEqual(claimed["purpose"], "app")
+        self.assertNotIn("api_key", claimed)
+        # Cancel downgrades app only.
+        result = self.webhook(subscription_event(
+            event_type="subscription.canceled", status="canceled",
+            price_id="pri_app_pro", sub_id="sub_app_1", purpose="app",
+            user_id=self.user["id"]))
+        self.assertEqual(result["action"], "app_downgraded")
+        user = self.accounts.get_by_id(self.user["id"])
+        self.assertEqual(user["app_plan"], "free")
+
+    def test_api_webhook_grants_key_no_app_access(self):
+        session = self.checkout(purpose="api")
+        result = self.webhook(subscription_event(
+            claim_id=session["claim_id"], price_id="pri_pro",
+            sub_id="sub_api_1", purpose="api",
+            user_id=self.user["id"]))
+        self.assertEqual(result["action"], "key_created")
+        user = self.accounts.get_by_id(self.user["id"])
+        self.assertEqual(user["api_plan"], "pro")
+        self.assertEqual(user["app_plan"], "free")  # no app access
+        key = self.keys.list_keys()[0]
+        self.assertEqual(key["user_id"], self.user["id"])
+
+    def test_price_purpose_beats_custom_data(self):
+        # App price with lying custom_data purpose=api still grants
+        # app access only, never an API key.
+        session = self.checkout(purpose="app")
+        result = self.webhook(subscription_event(
+            claim_id=session["claim_id"], price_id="pri_app_team",
+            sub_id="sub_app_2", purpose="api",
+            user_id=self.user["id"]))
+        self.assertEqual(result["action"], "app_activated")
+        self.assertEqual(self.keys.list_keys(), [])
+        self.assertEqual(
+            self.accounts.get_by_id(self.user["id"])["app_plan"], "team")
+
+    def test_config_body_separates_products(self):
+        body = config_body(self.config)
+        self.assertTrue(body["products"]["app"]["plans"]["pro"]["available"])
+        self.assertTrue(body["products"]["api"]["plans"]["pro"]["available"])
+        self.assertEqual(body["plans"]["pro"]["monthly_quota"], 5000)
 
     def test_claim_expiry_and_unknown(self):
         claim_id = self.claims.create("a@b.co", "pro", now=1000.0)

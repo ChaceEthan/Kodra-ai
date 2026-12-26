@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from server.accounts import AccountStore  # noqa: E402
 from server.billing import ClaimStore  # noqa: E402
 from server.public_api import ApiKeyStore, PublicApiError  # noqa: E402
 from server.storage import (  # noqa: E402
@@ -37,12 +38,57 @@ class FakeCursor:
         self._rows = []
         self.rowcount = 0
         keys, claims = self.state["keys"], self.state["claims"]
+        users = self.state.setdefault("users", {})
+        sessions = self.state.setdefault("sessions", {})
         if sql.startswith("CREATE TABLE") or sql.startswith("CREATE INDEX"):
             return
         if sql == "SELECT COUNT(*) FROM kodra_api_keys":
             self._rows = [(len(keys),)]
         elif sql == "SELECT COUNT(*) FROM kodra_billing_claims":
             self._rows = [(len(claims),)]
+        elif sql == "SELECT COUNT(*) FROM kodra_users":
+            self._rows = [(len(users),)]
+        elif sql == "SELECT COUNT(*) FROM kodra_sessions":
+            self._rows = [(len(sessions),)]
+        elif sql.startswith("INSERT INTO kodra_users"):
+            record = json.loads(params[3])
+            if "ON CONFLICT" in sql and (record["id"] in users or any(
+                    r["email"] == record["email"] for r in users.values())):
+                return
+            users[record["id"]] = record
+            self.rowcount = 1
+        elif sql.startswith("INSERT INTO kodra_sessions"):
+            record = json.loads(params[3])
+            if "ON CONFLICT" in sql and record["token_hash"] in sessions:
+                return
+            sessions[record["token_hash"]] = record
+            self.rowcount = 1
+        elif sql.startswith("SELECT record FROM kodra_users"):
+            rows = list(users.values())
+            for column, field in (("id", "id"), ("email", "email"),
+                                  ("app_paddle_subscription_id",
+                                   "app_paddle_subscription_id")):
+                if f"WHERE {column} = %s" in sql:
+                    rows = [r for r in rows if r.get(field) == params[0]]
+            self._rows = [(dict(r),) for r in rows]
+        elif sql.startswith("UPDATE kodra_users"):
+            record = json.loads(params[2])
+            if params[3] in users:
+                users[params[3]] = record
+                self.rowcount = 1
+        elif sql.startswith("SELECT record FROM kodra_sessions"):
+            record = sessions.get(params[0])
+            self._rows = [(dict(record),)] if record else []
+        elif sql.startswith("DELETE FROM kodra_sessions WHERE token_hash"):
+            if sessions.pop(params[0], None) is not None:
+                self.rowcount = 1
+        elif sql.startswith("DELETE FROM kodra_sessions"):
+            now = params[0]
+            doomed = [h for h, r in sessions.items()
+                      if float(r.get("expires_at") or 0) <= now]
+            for h in doomed:
+                del sessions[h]
+            self.rowcount = len(doomed)
         elif sql.startswith("INSERT INTO kodra_api_keys"):
             record = json.loads(params[6])
             if "ON CONFLICT" in sql and (record["id"] in keys or any(
@@ -226,6 +272,25 @@ class PostgresStoreTest(unittest.TestCase):
             self.assertEqual(len(ApiKeyStore(backend=backend2).list_keys()),
                              1)
             self.assertEqual(len(state["claims"]), 1)
+
+    def test_user_session_lifecycle_postgres(self):
+        accounts = AccountStore(backend=self.backend, keys=self.keys)
+        result = accounts.signup("pg@example.com", "password123")
+        self.assertEqual(
+            accounts.authenticate(result["token"])["email"],
+            "pg@example.com")
+        with self.assertRaises(PublicApiError):
+            accounts.signup("pg@example.com", "password123")
+        updated = accounts.update_user(
+            result["user"]["id"], app_plan="pro",
+            app_subscription_status="active",
+            app_paddle_subscription_id="sub_app_pg")
+        self.assertEqual(updated["app_plan"], "pro")
+        self.assertEqual(
+            accounts.find_by_app_subscription("sub_app_pg")["email"],
+            "pg@example.com")
+        accounts.logout(result["token"])
+        self.assertIsNone(accounts.authenticate(result["token"]))
 
     def test_unreachable_postgres_fails_loudly_without_secret(self):
         def boom(url):

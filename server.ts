@@ -99,7 +99,7 @@ async function startServer() {
       res.setHeader("Access-Control-Allow-Credentials", "true");
     }
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, X-Session-Token");
     if (req.method === "OPTIONS") {
       res.sendStatus(204);
       return;
@@ -171,7 +171,11 @@ async function startServer() {
   function agentRunGate(req: express.Request, res: express.Response, next: express.NextFunction) {
     const mode = (req.body as any)?.mode;
     if (agentRunRequiresApiKey(mode)) {
-      requireApiKey(req, res, next);
+      // Run mode: backend enforces admin KODRA_API_KEY OR a paid Kodra
+      // app subscription session (app_plan pro/team). The gateway
+      // cannot validate sessions, so it forwards credentials and the
+      // backend decides. Ask stays public + rate-limited below.
+      next();
       return;
     }
     const decision = askRateLimiter.check(req.ip || req.socket.remoteAddress || "unknown");
@@ -215,6 +219,8 @@ async function startServer() {
       if (req.headers.authorization) headers["Authorization"] = req.headers.authorization;
       const xApiKey = req.headers["x-api-key"];
       if (typeof xApiKey === "string") headers["X-API-Key"] = xApiKey;
+      const sessionToken = req.headers["x-session-token"];
+      if (typeof sessionToken === "string") headers["X-Session-Token"] = sessionToken;
       // Paddle webhook auth is its HMAC signature header (no admin key).
       const paddleSignature = req.headers["paddle-signature"];
       if (typeof paddleSignature === "string") headers["Paddle-Signature"] = paddleSignature;
@@ -317,12 +323,19 @@ async function startServer() {
   app.post("/api/tests/run", requireApiKey, proxyToPy);
   app.get("/api/agent/status", proxyToPy);
   // GitHub Fix: can push branches/open PRs with the server-side
-  // GITHUB_TOKEN, so both starting and polling require the API key
-  // (backend enforces it too; proxy forwards the credentials).
-  app.get("/api/github/repos", requireApiKey, proxyToPy);
-  app.get("/api/github/issues", requireApiKey, proxyToPy);
-  app.post("/api/github/fix", requireApiKey, proxyToPy);
-  app.get("/api/github/fix/:jobId", requireApiKey, proxyToPy);
+  // GITHUB_TOKEN. Backend enforces admin KODRA_API_KEY OR a paid
+  // Kodra app subscription session; gateway forwards credentials.
+  app.get("/api/github/repos", proxyToPy);
+  app.get("/api/github/issues", proxyToPy);
+  app.post("/api/github/fix", proxyToPy);
+  app.get("/api/github/fix/:jobId", proxyToPy);
+  // User accounts: signup/login/logout/me (backend validates the
+  // session token; passwords are hashed server-side with scrypt).
+  app.post("/api/auth/signup", proxyToPy);
+  app.post("/api/auth/login", proxyToPy);
+  app.post("/api/auth/logout", proxyToPy);
+  app.get("/api/auth/me", proxyToPy);
+  app.delete("/api/auth/keys/:keyId", proxyToPy);
   app.post("/api/agent/run", agentRunGate, (req, res) =>
     proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS)
   );
@@ -340,8 +353,9 @@ async function startServer() {
   app.delete("/v1/admin/keys/:keyId", requireApiKey, proxyToPy);
   // Gateway path differs from the backend's /api/health, so pass it
   // explicitly instead of proxying the request path (which 404s upstream).
-  // Paddle billing (BILLING.md): public by design - claim_id is a random
-  // secret, webhook is HMAC-signature authenticated at the backend.
+  // Paddle billing (BILLING.md): checkout-session requires a logged-in
+  // account (backend checks the session); claim_id is a random secret;
+  // webhook is HMAC-signature authenticated at the backend.
   app.get("/api/billing/config", proxyToPy);
   app.post("/api/billing/checkout-session", proxyToPy);
   app.get("/api/billing/claim/:claimId", proxyToPy);
