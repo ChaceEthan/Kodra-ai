@@ -29,7 +29,7 @@ def friendly_error(raw: object = "", *, context: str = "agent") -> str:
     text = str(raw or "")
     low = text.lower()
     if any(k in low for k in ("already running", "already in progress",
-                              "busy", "429", "quota", "rate limit",
+                              "busy", "429", "503", "quota", "rate limit", "resource_exhausted", "resource exhausted", "unavailable", "overloaded", "capacity",
                               "rate_limit", "too many requests")):
         return BUSY
     if any(k in low for k in ("timeout", "timed out", "taking longer")):

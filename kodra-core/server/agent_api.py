@@ -99,6 +99,10 @@ def greeting_reply(task: str) -> Optional[str]:
             "codebase — for example: \"How does training work in this "
             "project?\" — or switch to Run mode to give me a task."
         )
+    if re.fullmatch(r"what (ca|can|could|do) you do( for me)?", core) or core in ("what do you do", "your capabilities", "help me"):
+        return ("I'm Kodra, an AI coding partner. I can explain this "
+                "codebase in Ask mode, do tasks in Run mode, and fix "
+                "GitHub repos from the + menu.")
     if core in _SMALL_TALK or normalized in _SMALL_TALK:
         if core.startswith(("thank", "murakoze")):
             return "You're welcome! Ask me anything about the code, or switch to Run mode to give me a task."
@@ -167,8 +171,18 @@ def run_agent_task(
         else:
             # Detailed diagnostics stay in server logs; users get a
             # short friendly message with no provider internals.
-            message = log_and_friendly(
-                f"status={result.status}: {result.message}")
+            if result.status == "provider_error":
+                # All brains failed (quota/busy/timeout): say so
+                # honestly instead of blaming the task size.
+                import logging
+                logging.getLogger("kodra.accounts").warning(
+                    "kodra provider_error type=%s detail=%s",
+                    type(result.message).__name__,
+                    str(result.message)[:500])
+                message = "Kodra is busy right now. Try again in a minute."
+            else:
+                message = log_and_friendly(
+                    f"status={result.status}: {result.message}")
             final_answer = message
         return {
             "success": result.status == "completed",
