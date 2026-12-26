@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { friendlyError } from "../friendlyError";
 import { apiFetch } from "../api";
 import { GitPullRequest, Loader2 } from "lucide-react";
 import { CompactSelect } from "./CompactSelect";
@@ -65,7 +66,7 @@ export const GitHubFix: React.FC = () => {
       const res = await apiFetch("/api/github/repos");
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.detail || data?.error || `HTTP ${res.status}`);
+        throw new Error(friendlyError(data?.detail || data?.error || `HTTP ${res.status}`));
       }
       const list: RepoOption[] = Array.isArray(data?.repos) ? data.repos : [];
       setRepos(list);
@@ -95,7 +96,7 @@ export const GitHubFix: React.FC = () => {
       );
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.detail || data?.error || `HTTP ${res.status}`);
+        throw new Error(friendlyError(data?.detail || data?.error || `HTTP ${res.status}`));
       }
       if (issuesReqRef.current !== reqId) return; // repo changed meanwhile
       setIssues(Array.isArray(data?.issues) ? data.issues : []);
@@ -131,7 +132,7 @@ export const GitHubFix: React.FC = () => {
       try {
         const res = await apiFetch(`/api/github/fix/${jobId}`);
         const data = await res.json().catch(() => null);
-        if (!res.ok) throw new Error(data?.detail || data?.error || `HTTP ${res.status}`);
+        if (!res.ok) throw new Error(friendlyError(data?.detail || data?.error || `HTTP ${res.status}`));
         setJob(data);
         if (data.status === "done" || data.status === "error") {
           if (pollRef.current) window.clearInterval(pollRef.current);
@@ -176,7 +177,7 @@ export const GitHubFix: React.FC = () => {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.detail || data?.error || `Request failed (HTTP ${res.status})`);
+        throw new Error(friendlyError(data?.detail || data?.error || `Request failed (HTTP ${res.status})`));
       }
       setJob(data);
       poll(data.job_id);
@@ -381,7 +382,7 @@ export const GitHubFix: React.FC = () => {
               {job.pr_url}
             </a>
           )}
-          {job.summary && <p className="text-slate-400 break-words">{job.summary}</p>}
+          {job.summary && <p className="text-slate-400 break-words">{friendlyError(job.summary)}</p>}
           {job.changed_files.length > 0 && (
             <div>
               <p className="text-xs font-semibold text-slate-300">Changed files</p>
@@ -392,7 +393,7 @@ export const GitHubFix: React.FC = () => {
               </ul>
             </div>
           )}
-          {job.error && <p className="text-red-400 break-words">{job.error}</p>}
+          {job.error && <p className="text-red-400 break-words">{friendlyError(job.error)}</p>}
           {job.log.length > 0 && (
             <details>
               <summary className="text-xs text-slate-500 cursor-pointer">Log</summary>

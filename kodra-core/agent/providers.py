@@ -21,6 +21,7 @@ whether a tool may run is agent/permissions.py's job.
 """
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 import threading
@@ -219,6 +220,41 @@ class GeminiProvider(ModelProvider):
                     bits.append(f"{key}={usage[key]}")
         return "; ".join(bits)
 
+
+    @staticmethod
+    def _extract_malformed_call(payload: Dict[str, Any]) -> Optional[str]:
+        """Gemini sometimes returns finishReason=MALFORMED_FUNCTION_CALL
+        with the intended planner JSON embedded in finishMessage as
+        ``call:{...}``. Recover it when it is a valid planner step."""
+        candidates = payload.get("candidates") or []
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            texts = [str(candidate.get("finishMessage") or "")]
+            parts = ((candidate.get("content") or {}).get("parts") or [])
+            texts += [str(part.get("text", "")) for part in parts
+                      if isinstance(part, dict)]
+            for text in texts:
+                for match in re.finditer(r"call:\s*(\{)", text):
+                    try:
+                        obj, _ = json.JSONDecoder().raw_decode(
+                            text[match.start(1):])
+                    except ValueError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    if isinstance(obj.get("final"), str) and obj["final"].strip():
+                        return json.dumps({"final": obj["final"]})
+                    tool = obj.get("tool")
+                    args = obj.get("args", {})
+                    if isinstance(tool, str) and tool and isinstance(args, dict):
+                        rationale = obj.get("rationale", "")
+                        return json.dumps({
+                            "tool": tool, "args": args,
+                            "rationale": rationale if isinstance(rationale, str) else "",
+                        })
+        return None
+
     @classmethod
     def _parse_response(cls, payload: Dict[str, Any]) -> str:
         if not isinstance(payload, dict):
@@ -242,6 +278,9 @@ class GeminiProvider(ModelProvider):
                 raise _EmptyGeminiResponse(
                     f"Gemini response was truncated before completing{suffix}.")
             return text
+        recovered = cls._extract_malformed_call(payload)
+        if recovered:
+            return recovered
         finish = ""
         if candidates and isinstance(candidates[0], dict):
             finish = str(candidates[0].get("finishReason") or "")

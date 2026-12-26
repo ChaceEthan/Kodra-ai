@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, Optional
 from agent.context import AgentContext
 from agent.providers import ModelProvider
 from agent.runtime import AgentRuntime
+from server.friendly_errors import log_and_friendly, sanitize_steps
 
 _run_lock = threading.Lock()
 
@@ -61,13 +62,7 @@ def greeting_reply(task: str) -> Optional[str]:
         return None
     normalized = re.sub(r"[^a-zà-ÿ ]", "", task.lower()).strip()
     normalized = re.sub(r"\s+", " ", normalized)
-    if normalized in _GREETINGS_RW:
-        return (
-            "Muraho! Ndi Kodra, AI ifasha abakora porogaramu. "
-            "Mbaza ikibazo kijyanye na code cyangwa iyi project, "
-            "urugero: \"How does training work in this project?\""
-        )
-    if normalized in _GREETINGS_EN:
+    if normalized in _GREETINGS_RW or normalized in _GREETINGS_EN:
         return (
             "Hi! I'm Kodra, an AI coding partner. Ask me about this "
             "codebase — for example: \"How does training work in this "
@@ -119,15 +114,25 @@ def run_agent_task(
             max_steps=effective_max_steps(mode, max_steps),
             read_only=(mode == "ask"),
         )
+        if result.status == "completed":
+            message = result.message
+            final_answer = result.final_answer
+        else:
+            # Detailed diagnostics stay in server logs; users get a
+            # short friendly message with no provider internals.
+            message = log_and_friendly(
+                f"status={result.status}: {result.message}")
+            final_answer = message
         return {
             "success": result.status == "completed",
             "status": result.status,
-            "message": result.message,
-            "final_answer": result.final_answer,
-            "steps": result.steps,
+            "message": message,
+            "final_answer": final_answer,
+            "steps": sanitize_steps(result.steps),
             "mode": mode,
-            "provider_mode": result.provider_mode or provider.provider_mode,
-            "last_brain": result.last_brain or provider.last_brain,
+            # Never tell users which internal model answered.
+            "provider_mode": "kodra",
+            "last_brain": None,
         }
     finally:
         _run_lock.release()

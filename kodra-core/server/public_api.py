@@ -430,9 +430,9 @@ def chat_completion(store: ApiKeyStore, plaintext_key: Optional[str],
     else:
         content, brain, provider_mode = str(result or ""), None, None
     if not content.strip():
-        raise PublicApiError(502, "empty_completion",
-                             "Kodra returned an empty completion. Try again "
-                             "or narrow the request.")
+        raise PublicApiError(502, "could_not_complete",
+                             "Kodra couldn't complete that. Try a smaller, "
+                             "more specific request.")
 
     prompt_tokens = sum(estimate_tokens(m["content"]) for m in messages)
     completion_tokens = min(max_tokens, estimate_tokens(content))
@@ -452,6 +452,6 @@ def chat_completion(store: ApiKeyStore, plaintext_key: Optional[str],
             "completion_tokens": completion_tokens,
             "total_tokens": prompt_tokens + completion_tokens,
         },
-        # Non-OpenAI extras: which brain actually answered.
-        "x_kodra": {"brain": brain, "provider_mode": provider_mode},
+        # Non-OpenAI extra; never reveal internal model routing.
+        "x_kodra": {"brain": "kodra"},
     }
