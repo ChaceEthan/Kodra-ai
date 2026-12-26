@@ -47,7 +47,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ config, setC
           <div className="flex items-start gap-4">
             <div className="p-3 bg-slate-950 border border-slate-800 rounded-2xl shrink-0 shadow-lg">
               <img
-                src="/public/branding/kodra_logo.svg"
+                src="/branding/kodra_logo.svg"
                 alt="Kodra AI"
                 className="h-12 w-auto object-contain"
                 onError={(e) => {

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Code2, MessageSquarePlus, Pencil, Search, Trash2, X } from "lucide-react";
 import { visibleTools } from "../tools";
+import { KodraLogo } from "./KodraLogo";
 import type { Conversation } from "../conversations";
 
 interface SidebarProps {
@@ -52,14 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <div className="flex h-full w-72 flex-col bg-[#171717] text-slate-200">
       {/* Brand */}
       <div className="flex items-center gap-2.5 px-4 pt-4 pb-2">
-        <img
-          src="/public/branding/kodra_logo_icon.svg"
-          alt=""
-          className="h-7 w-7 object-contain"
-          onError={(e) => {
-            e.currentTarget.style.display = "none";
-          }}
-        />
+        <KodraLogo className="h-7 w-7" />
         <span className="text-[15px] font-semibold tracking-tight text-white">Kodra</span>
         {developerMode && (
           <span className="text-[11px] text-slate-500">{paramCount} params</span>

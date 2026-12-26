@@ -54,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, paramCo
           <div className="flex items-center space-x-3">
             <div className="flex items-center justify-center p-1.5 bg-slate-950 rounded-xl border border-slate-800 shadow-md">
               <img
-                src="/public/branding/kodra_logo_icon.svg"
+                src="/branding/kodra_logo_icon.svg"
                 alt="Kodra AI Logo"
                 className="w-8 h-8 object-contain"
                 onError={(e) => {

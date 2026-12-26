@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Menu } from "lucide-react";
 import { apiFetch, storedApiKey, storeApiKey, validateAdminKey } from "./api";
 import { Sidebar } from "./components/Sidebar";
+import { KodraLogo } from "./components/KodraLogo";
 import { ArchitectureView } from "./components/ArchitectureView";
 import { FileExplorer } from "./components/FileExplorer";
 import { TokenizerWorkbench } from "./components/TokenizerWorkbench";
@@ -271,6 +272,7 @@ export default function App() {
 
           {view === "chat" ? (
             <>
+              <KodraLogo className="h-6 w-6 lg:hidden" />
               <span className="truncate text-[15px] font-medium text-slate-200">
                 Kodra
                 <span className="ml-2 hidden text-xs font-normal text-slate-500 sm:inline">
