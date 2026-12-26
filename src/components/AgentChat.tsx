@@ -1,14 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { Bot, Send, ShieldAlert } from "lucide-react";
+import { ArrowUp, Bot, Plus, ShieldAlert } from "lucide-react";
+import { TOOLS } from "../tools";
 
-type AgentMode = "ask" | "run";
+export type AgentMode = "ask" | "run";
 
 interface AgentStep {
   type: string;
   tool?: string;
   status?: string;
   rationale?: string;
+  brain?: string;
 }
 
 interface AgentRunResponse {
@@ -18,37 +20,59 @@ interface AgentRunResponse {
   final_answer: string | null;
   steps: AgentStep[];
   mode: AgentMode;
+  provider_mode?: string;
+  last_brain?: string | null;
 }
 
-interface ChatEntry {
+export interface ChatEntry {
   task: string;
   mode: AgentMode;
   result?: AgentRunResponse;
   error?: string;
 }
 
+interface AgentChatProps {
+  entries: ChatEntry[];
+  onEntriesChange: (entries: ChatEntry[]) => void;
+  mode: AgentMode;
+  onOpenTool: (id: string) => void;
+}
+
 const EXAMPLES = [
   "How does training work in this project?",
   "Explain the agent loop architecture",
   "Where is the tokenizer implemented?",
+  "Fix the most important bug you find",
 ];
 
 function toolsUsed(steps: AgentStep[]): string[] {
   return steps.filter((s) => s.type === "tool_request" && s.tool).map((s) => s.tool as string);
 }
 
-export const AgentChat: React.FC = () => {
+export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, mode, onOpenTool }) => {
   const [task, setTask] = useState("");
-  const [mode, setMode] = useState<AgentMode>("ask");
   const [approveMutations, setApproveMutations] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [entries, setEntries] = useState<ChatEntry[]>([]);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // Latest entries for async appends (props may change while a request runs).
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
 
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [entries, loading]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [task]);
+
+  const append = (entry: ChatEntry) => onEntriesChange([...entriesRef.current, entry]);
 
   const send = (text: string) => {
     const trimmed = text.trim();
@@ -56,6 +80,7 @@ export const AgentChat: React.FC = () => {
     const entryMode = mode;
     setLoading(true);
     setTask("");
+    setToolsOpen(false);
     apiFetch("/api/agent/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -68,18 +93,18 @@ export const AgentChat: React.FC = () => {
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          const detail =
-            data?.detail || data?.error || `Request failed (HTTP ${res.status})`;
-          setEntries((prev) => [...prev, { task: trimmed, mode: entryMode, error: detail }]);
+          const detail = data?.detail || data?.error || `Request failed (HTTP ${res.status})`;
+          append({ task: trimmed, mode: entryMode, error: detail });
           return;
         }
-        setEntries((prev) => [...prev, { task: trimmed, mode: entryMode, result: data }]);
+        append({ task: trimmed, mode: entryMode, result: data });
       })
       .catch(() => {
-        setEntries((prev) => [
-          ...prev,
-          { task: trimmed, mode: entryMode, error: "Could not reach the Kodra backend. Please try again." },
-        ]);
+        append({
+          task: trimmed,
+          mode: entryMode,
+          error: "Could not reach the Kodra backend. Please try again.",
+        });
       })
       .finally(() => {
         setLoading(false);
@@ -87,170 +112,212 @@ export const AgentChat: React.FC = () => {
       });
   };
 
+  const empty = entries.length === 0 && !loading;
+
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-3xl shadow-xl flex flex-col overflow-hidden max-w-3xl mx-auto w-full">
-      {/* Compact header */}
-      <div className="flex items-center gap-3 px-5 py-4 border-b border-slate-800">
-        <div className="w-9 h-9 rounded-full bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
-          <Bot className="w-5 h-5 text-cyan-400" />
-        </div>
-        <div className="min-w-0">
-          <h3 className="text-base font-bold text-white leading-tight">Kodra Agent</h3>
-          <p className="text-xs text-slate-400 truncate">Ask about the code, or give it a task</p>
-        </div>
-        {/* Segmented mode toggle */}
-        <div className="ml-auto flex bg-slate-950 border border-slate-800 rounded-full p-1 shrink-0">
-          {(["ask", "run"] as AgentMode[]).map((m) => (
-            <button
-              key={m}
-              onClick={() => setMode(m)}
-              disabled={loading}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold capitalize transition-all ${
-                mode === m ? "bg-cyan-500 text-slate-950" : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-      </div>
-
+    <div className="flex h-full min-h-0 flex-col">
       {/* Messages */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 sm:px-5 py-5 space-y-4 min-h-[320px] max-h-[60vh]">
-        {entries.length === 0 && !loading && (
-          <div className="h-full flex flex-col items-center justify-center text-center py-10 space-y-4">
-            <div className="w-14 h-14 rounded-full bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center">
-              <Bot className="w-7 h-7 text-cyan-400" />
-            </div>
-            <p className="text-sm text-slate-300 font-medium">Muraho! How can Kodra help?</p>
-            <div className="flex flex-col sm:flex-row flex-wrap justify-center gap-2">
-              {EXAMPLES.map((ex) => (
-                <button
-                  key={ex}
-                  onClick={() => send(ex)}
-                  className="text-xs text-slate-300 bg-slate-950 border border-slate-800 hover:border-cyan-500/40 hover:text-cyan-300 rounded-full px-3.5 py-2 transition-all"
-                >
-                  {ex}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {entries.map((entry, i) => (
-          <div key={i} className="space-y-2.5">
-            {/* User bubble */}
-            <div className="flex justify-end">
-              <div className="max-w-[85%] sm:max-w-[75%] bg-cyan-600 text-white rounded-2xl rounded-br-md px-4 py-2.5">
-                <p className="text-sm whitespace-pre-wrap break-words">{entry.task}</p>
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
+          {empty ? (
+            <div className="flex min-h-[55vh] flex-col items-center justify-center py-10 text-center">
+              <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10">
+                <Bot className="h-7 w-7 text-cyan-400" />
+              </div>
+              <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+                Muraho! How can Kodra help?
+              </h2>
+              <p className="mt-2 max-w-md text-sm text-slate-400">
+                Ask about the code, or switch to Run and give Kodra a task.
+                Tools live in the sidebar and the + menu.
+              </p>
+              <div className="mt-7 flex flex-wrap justify-center gap-2">
+                {EXAMPLES.map((ex) => (
+                  <button
+                    key={ex}
+                    onClick={() => send(ex)}
+                    className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[13px] text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-300"
+                  >
+                    {ex}
+                  </button>
+                ))}
               </div>
             </div>
-            {/* Agent bubble */}
-            <div className="flex justify-start">
-              <div
-                className={`max-w-[88%] sm:max-w-[78%] rounded-2xl rounded-bl-md px-4 py-3 border ${
-                  entry.error
-                    ? "bg-red-950/50 border-red-800/50 text-red-200"
-                    : "bg-slate-950 border-slate-800 text-slate-200"
-                }`}
-              >
-                {entry.error ? (
-                  <p className="text-sm whitespace-pre-wrap break-words">{entry.error}</p>
-                ) : (
-                  <>
-                    <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
-                      {entry.result?.final_answer || entry.result?.message}
-                    </p>
-                    {entry.result && toolsUsed(entry.result.steps).length > 0 && (
-                      <details className="mt-2.5">
-                        <summary className="text-[11px] text-slate-500 cursor-pointer hover:text-slate-300 select-none">
-                          Tools used: {toolsUsed(entry.result.steps).join(", ")}
-                        </summary>
-                        <ul className="mt-1.5 space-y-1">
-                          {entry.result.steps
-                            .filter((s) => s.type === "tool_request")
-                            .map((s, j) => (
-                              <li key={j} className="text-[11px] font-mono text-slate-500">
-                                {s.tool}
-                                {s.rationale ? ` — ${s.rationale}` : ""}
-                              </li>
-                            ))}
-                        </ul>
-                      </details>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        ))}
-
-        {loading && (
-          <div className="flex justify-start">
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl rounded-bl-md px-4 py-3 flex items-center gap-1.5">
-              {[0, 1, 2].map((d) => (
-                <span
-                  key={d}
-                  className="w-2 h-2 rounded-full bg-cyan-400 animate-bounce"
-                  style={{ animationDelay: `${d * 0.15}s` }}
-                />
+          ) : (
+            <div className="space-y-7 py-8">
+              {entries.map((entry, i) => (
+                <div key={i} className="space-y-5">
+                  {/* User message */}
+                  <div className="flex justify-end">
+                    <div className="max-w-[85%] rounded-3xl bg-[#2f2f2f] px-4 py-2.5 text-white sm:max-w-[75%]">
+                      <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{entry.task}</p>
+                    </div>
+                  </div>
+                  {/* Kodra message: plain text, no bubble */}
+                  <div className="flex gap-3">
+                    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10">
+                      <Bot className="h-4 w-4 text-cyan-400" />
+                    </div>
+                    <div className="min-w-0 flex-1 pt-0.5">
+                      {entry.error ? (
+                        <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-red-300">
+                          {entry.error}
+                        </p>
+                      ) : (
+                        <>
+                          <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-slate-100">
+                            {entry.result?.final_answer || entry.result?.message}
+                          </p>
+                          {entry.result && toolsUsed(entry.result.steps).length > 0 && (
+                            <details className="mt-3">
+                              <summary className="cursor-pointer select-none text-xs text-slate-500 hover:text-slate-300">
+                                Tools used: {toolsUsed(entry.result.steps).join(", ")}
+                                {entry.result.last_brain ? ` · brain: ${entry.result.last_brain}` : ""}
+                              </summary>
+                              <ul className="mt-1.5 space-y-1">
+                                {entry.result.steps
+                                  .filter((s) => s.type === "tool_request")
+                                  .map((s, j) => (
+                                    <li key={j} className="font-mono text-[11px] text-slate-500">
+                                      {s.tool}
+                                      {s.rationale ? ` — ${s.rationale}` : ""}
+                                    </li>
+                                  ))}
+                              </ul>
+                            </details>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
               ))}
+
+              {loading && (
+                <div className="flex gap-3">
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10">
+                    <Bot className="h-4 w-4 text-cyan-400" />
+                  </div>
+                  <div className="flex items-center gap-1.5 pt-2">
+                    {[0, 1, 2].map((d) => (
+                      <span
+                        key={d}
+                        className="h-2 w-2 animate-bounce rounded-full bg-slate-400"
+                        style={{ animationDelay: `${d * 0.15}s` }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Composer */}
-      <div className="border-t border-slate-800 px-4 sm:px-5 py-4 space-y-3">
-        {mode === "run" && (
-          <label className="flex items-start gap-2.5 bg-amber-950/40 border border-amber-800/50 rounded-2xl px-3.5 py-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={approveMutations}
-              onChange={(e) => setApproveMutations(e.target.checked)}
-              disabled={loading}
-              className="mt-0.5 accent-cyan-500 shrink-0"
-            />
-            <span className="text-xs text-amber-200 leading-relaxed">
-              <span className="font-semibold inline-flex items-center gap-1">
-                <ShieldAlert className="w-3.5 h-3.5" /> Approve file changes for this task.
-              </span>{" "}
-              Changes live on the server and reset on redeploy. Terminal stays disabled.
-            </span>
-          </label>
-        )}
+      <div className="shrink-0 px-4 pb-4 pt-2 sm:px-6 sm:pb-6">
+        <div className="mx-auto w-full max-w-3xl">
+          {mode === "run" && (
+            <label className="mb-3 flex cursor-pointer items-start gap-2.5 rounded-2xl border border-amber-800/50 bg-amber-950/40 px-3.5 py-3">
+              <input
+                type="checkbox"
+                checked={approveMutations}
+                onChange={(e) => setApproveMutations(e.target.checked)}
+                disabled={loading}
+                className="mt-0.5 shrink-0 accent-cyan-500"
+              />
+              <span className="text-xs leading-relaxed text-amber-200">
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  <ShieldAlert className="h-3.5 w-3.5" /> Approve file changes for this task.
+                </span>{" "}
+                Changes live on the server and reset on redeploy. Terminal stays disabled.
+              </span>
+            </label>
+          )}
 
-        <div className="flex items-end gap-2">
-          <textarea
-            value={task}
-            onChange={(e) => setTask(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                send(task);
-              }
-            }}
-            disabled={loading}
-            rows={1}
-            maxLength={4000}
-            placeholder={mode === "ask" ? "Ask Kodra…" : "Describe the task…"}
-            className="flex-1 bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60 resize-none max-h-32"
-          />
-          <button
-            onClick={() => send(task)}
-            disabled={loading || !task.trim()}
-            aria-label="Send"
-            className="w-11 h-11 shrink-0 rounded-full bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 flex items-center justify-center transition-all"
-          >
-            <Send className="w-5 h-5" />
-          </button>
+          <div className="relative">
+            {toolsOpen && (
+              <>
+                <button
+                  aria-label="Close tools menu"
+                  className="fixed inset-0 z-10 cursor-default"
+                  onClick={() => setToolsOpen(false)}
+                />
+                <div className="absolute bottom-full left-0 z-20 mb-2 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-white/10 bg-[#2a2a2a] shadow-2xl">
+                  <p className="px-4 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Tools
+                  </p>
+                  <ul className="max-h-[50vh] overflow-y-auto pb-2">
+                    {TOOLS.map((tool) => {
+                      const Icon = tool.icon;
+                      return (
+                        <li key={tool.id}>
+                          <button
+                            onClick={() => {
+                              setToolsOpen(false);
+                              onOpenTool(tool.id);
+                            }}
+                            className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/5"
+                          >
+                            <Icon className="h-[18px] w-[18px] shrink-0 text-slate-300" />
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm text-white">{tool.label}</span>
+                              <span className="block truncate text-[11px] text-slate-500">{tool.hint}</span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              </>
+            )}
+
+            <div className="flex items-end gap-1.5 rounded-[28px] border border-white/10 bg-[#2f2f2f] p-2 shadow-lg focus-within:border-white/20">
+              <button
+                onClick={() => setToolsOpen((v) => !v)}
+                aria-label="Open tools menu"
+                aria-expanded={toolsOpen}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/10 hover:text-white ${
+                  toolsOpen ? "rotate-45 bg-white/10" : ""
+                }`}
+              >
+                <Plus className="h-5 w-5 transition-transform" />
+              </button>
+              <textarea
+                ref={textareaRef}
+                value={task}
+                onChange={(e) => setTask(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    send(task);
+                  }
+                }}
+                disabled={loading}
+                rows={1}
+                maxLength={4000}
+                placeholder={mode === "ask" ? "Ask Kodra…" : "Describe the task…"}
+                className="max-h-40 flex-1 resize-none bg-transparent px-1.5 py-2 text-[15px] text-white placeholder:text-slate-500 focus:outline-none"
+              />
+              <button
+                onClick={() => send(task)}
+                disabled={loading || !task.trim()}
+                aria-label="Send"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-black transition-opacity hover:opacity-85 disabled:opacity-30"
+              >
+                <ArrowUp className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+
+          <p className="mt-2.5 text-center text-[11px] text-slate-500">
+            {mode === "ask"
+              ? "Ask is read-only and needs no key."
+              : "Run can change server files and asks for your API key."}{" "}
+            Kodra can make mistakes — check important code.
+          </p>
         </div>
-        <p className="text-[11px] text-slate-500 text-center">
-          {mode === "ask"
-            ? "Ask is read-only and needs no key."
-            : "Run can change server files and asks for your API key."}{" "}
-          Brain: Gemini until KodraGPT is instruction-tuned.
-        </p>
       </div>
     </div>
   );
