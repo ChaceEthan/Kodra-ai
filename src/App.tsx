@@ -10,8 +10,7 @@ import { AttentionVisualizer } from "./components/AttentionVisualizer";
 import { TrainingDashboard } from "./components/TrainingDashboard";
 import { GenerationPlayground } from "./components/GenerationPlayground";
 import { TestRunner } from "./components/TestRunner";
-import { AgentChat, type AgentMode, type ChatEntry } from "./components/AgentChat";
-import { GitHubFix } from "./components/GitHubFix";
+import { AgentChat, type AgentMode, type EntriesUpdate } from "./components/AgentChat";
 import { ApiPage } from "./components/ApiPage";
 import { TOOLS, isDeveloperTool } from "./tools";
 import {
@@ -39,6 +38,8 @@ export default function App() {
   // Chat is the home screen; tools open on demand from the sidebar / + menu.
   const [view, setView] = useState<string>("chat");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Bumped to attach the GitHub repo picker inside the chat composer.
+  const [attachFixSignal, setAttachFixSignal] = useState(0);
   const [mode, setMode] = useState<AgentMode>("ask");
   // Developer tools (architecture, training, tokenizer, ...) are admin-only:
   // hidden until Developer mode is enabled with the KODRA_API_KEY.
@@ -169,6 +170,13 @@ export default function App() {
     setSidebarOpen(false);
   };
 
+  // GitHub Fix has no page of its own: it attaches to the chat composer.
+  const openFixRepo = () => {
+    setView("chat");
+    setSidebarOpen(false);
+    setAttachFixSignal((n) => n + 1);
+  };
+
   const toggleDeveloperMode = async () => {
     if (developerMode) {
       setDeveloperMode(false);
@@ -200,23 +208,23 @@ export default function App() {
     }
   };
 
-  const updateEntries = (entries: ChatEntry[]) => {
+  const updateEntries = (update: EntriesUpdate) => {
     if (!activeConversation) return;
     const id = activeConversation.id;
     setConversations((prev) =>
-      prev.map((c) =>
-        c.id === id
-          ? {
-              ...c,
-              entries,
-              title:
-                c.entries.length === 0 && entries.length > 0
-                  ? titleFromTask(entries[0].task)
-                  : c.title,
-              updatedAt: Date.now(),
-            }
-          : c,
-      ),
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const entries = typeof update === "function" ? update(c.entries) : update;
+        return {
+          ...c,
+          entries,
+          title:
+            c.entries.length === 0 && entries.length > 0
+              ? titleFromTask(entries[0].task)
+              : c.title,
+          updatedAt: Date.now(),
+        };
+      }),
     );
   };
 
@@ -238,6 +246,7 @@ export default function App() {
       onRenameConversation={renameConversation}
       onDeleteConversation={deleteConversation}
       onOpenTool={openTool}
+      onFixRepo={openFixRepo}
       onClose={() => setSidebarOpen(false)}
     />
   );
@@ -320,6 +329,8 @@ export default function App() {
                 mode={mode}
                 developerMode={developerMode}
                 onOpenTool={openTool}
+                attachFixSignal={attachFixSignal}
+                onAttachFixConsumed={() => setAttachFixSignal(0)}
               />
             )
           ) : (
@@ -333,7 +344,6 @@ export default function App() {
                 {developerMode && view === "attention" && <AttentionVisualizer />}
                 {developerMode && view === "training" && <TrainingDashboard />}
                 {view === "generation" && <GenerationPlayground />}
-                {view === "github-fix" && <GitHubFix />}
                 {view === "api" && <ApiPage />}
                 {developerMode && view === "tests" && <TestRunner />}
               </div>

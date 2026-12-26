@@ -1,10 +1,25 @@
-import React, { useEffect, useRef, useState } from "react";
-import { friendlyError } from "../friendlyError";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  ExternalLink,
+  Eye,
+  GitPullRequest,
+  Loader2,
+  X,
+  XCircle,
+} from "lucide-react";
 import { apiFetch } from "../api";
-import { GitPullRequest, Loader2 } from "lucide-react";
+import { friendlyError, hasInternals } from "../friendlyError";
 import { CompactSelect } from "./CompactSelect";
 
-interface FixJob {
+/**
+ * GitHub Fix lives inside the chat (no separate page):
+ * - RepoAttachBar: the repo picker chip attached above the composer.
+ * - GitHubFixMessage: live job progress rendered as a Kodra message.
+ * The backend endpoints are unchanged (POST/GET /api/github/fix).
+ */
+
+export interface FixJob {
   job_id: string;
   status: "queued" | "running" | "done" | "error";
   repo: string;
@@ -26,41 +41,68 @@ interface RepoOption {
   updated_at: string | null;
 }
 
-interface IssueOption {
-  number: number;
-  title: string;
-  updated_at: string | null;
+/** Persisted on the chat entry so history keeps job id/status/PR link. */
+export interface GitHubFixState {
+  jobId?: string;
+  repo: string;
+  dryRun: boolean;
+  status: "starting" | "queued" | "running" | "done" | "error";
+  prUrl?: string | null;
+  changedFiles?: string[];
+  branch?: string | null;
+  summary?: string | null;
+  error?: string | null;
+  log?: string[];
 }
 
-const inputClass =
-  "w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500";
+export function fixStateFromJob(job: FixJob): GitHubFixState {
+  return {
+    jobId: job.job_id,
+    repo: job.repo,
+    dryRun: job.dry_run,
+    status: job.status,
+    prUrl: job.pr_url,
+    changedFiles: job.changed_files ?? [],
+    branch: job.branch,
+    summary: job.summary,
+    error: job.error,
+    log: job.log ?? [],
+  };
+}
 
-export const GitHubFix: React.FC = () => {
-  const [repo, setRepo] = useState("");
+export function isFixActive(fix?: GitHubFixState): boolean {
+  return !!fix && (fix.status === "starting" || fix.status === "queued" || fix.status === "running");
+}
+
+/* ------------------------------------------------------------------ */
+/* Repo picker chip attached above the composer                        */
+/* ------------------------------------------------------------------ */
+
+interface RepoAttachBarProps {
+  repo: string;
+  onRepoChange: (repo: string) => void;
+  dryRun: boolean;
+  onDryRunChange: (dryRun: boolean) => void;
+  onRemove: () => void;
+  disabled?: boolean;
+}
+
+export const RepoAttachBar: React.FC<RepoAttachBarProps> = ({
+  repo,
+  onRepoChange,
+  dryRun,
+  onDryRunChange,
+  onRemove,
+  disabled,
+}) => {
   const [repos, setRepos] = useState<RepoOption[]>([]);
-  const [reposLoading, setReposLoading] = useState(true);
-  const [reposError, setReposError] = useState<string | null>(null);
-  const [manualRepo, setManualRepo] = useState(false);
-  const [issue, setIssue] = useState("");
-  const [issues, setIssues] = useState<IssueOption[]>([]);
-  const [issuesLoading, setIssuesLoading] = useState(false);
-  const [issuesError, setIssuesError] = useState<string | null>(null);
-  const [task, setTask] = useState("");
-  const [dryRun, setDryRun] = useState(true);
-  const [job, setJob] = useState<FixJob | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
-  const pollRef = useRef<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [manual, setManual] = useState(false);
 
-  const busy = starting || job?.status === "queued" || job?.status === "running";
-
-  useEffect(() => () => {
-    if (pollRef.current) window.clearInterval(pollRef.current);
-  }, []);
-
-  const loadRepos = async () => {
-    setReposLoading(true);
-    setReposError(null);
+  const loadRepos = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     try {
       // apiFetch prompts for KODRA_API_KEY once on 401 and retries.
       const res = await apiFetch("/api/github/repos");
@@ -70,339 +112,209 @@ export const GitHubFix: React.FC = () => {
       }
       const list: RepoOption[] = Array.isArray(data?.repos) ? data.repos : [];
       setRepos(list);
-      if (list.length === 0) setManualRepo(true);
+      if (list.length === 0) setManual(true);
     } catch (e: any) {
-      setReposError(e?.message || "Could not load your repositories.");
-      setManualRepo(true);
+      setLoadError(e?.message || "Could not load your repositories.");
+      setManual(true);
     } finally {
-      setReposLoading(false);
+      setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadRepos();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const issuesReqRef = useRef(0);
-
-  const loadIssues = async (forRepo: string) => {
-    const reqId = ++issuesReqRef.current;
-    setIssuesLoading(true);
-    setIssuesError(null);
-    try {
-      const res = await apiFetch(
-        `/api/github/issues?repo=${encodeURIComponent(forRepo)}`
-      );
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        throw new Error(friendlyError(data?.detail || data?.error || `HTTP ${res.status}`));
-      }
-      if (issuesReqRef.current !== reqId) return; // repo changed meanwhile
-      setIssues(Array.isArray(data?.issues) ? data.issues : []);
-    } catch (e: any) {
-      if (issuesReqRef.current !== reqId) return;
-      setIssues([]);
-      setIssuesError(e?.message || "Could not load issues.");
-    } finally {
-      if (issuesReqRef.current === reqId) setIssuesLoading(false);
-    }
-  };
-
-  // Load open issues whenever a valid owner/name repo is chosen
-  // (debounced so manual typing doesn't fire per keystroke).
-  useEffect(() => {
-    setIssue("");
-    const trimmed = repo.trim();
-    if (!/^[\w.-]+\/[\w.-]+$/.test(trimmed)) {
-      issuesReqRef.current++;
-      setIssues([]);
-      setIssuesError(null);
-      setIssuesLoading(false);
-      return;
-    }
-    const t = window.setTimeout(() => loadIssues(trimmed), 500);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repo]);
-
-  const poll = (jobId: string) => {
-    if (pollRef.current) window.clearInterval(pollRef.current);
-    pollRef.current = window.setInterval(async () => {
-      try {
-        const res = await apiFetch(`/api/github/fix/${jobId}`);
-        const data = await res.json().catch(() => null);
-        if (!res.ok) throw new Error(friendlyError(data?.detail || data?.error || `HTTP ${res.status}`));
-        setJob(data);
-        if (data.status === "done" || data.status === "error") {
-          if (pollRef.current) window.clearInterval(pollRef.current);
-        }
-      } catch (e: any) {
-        if (pollRef.current) window.clearInterval(pollRef.current);
-        setError(e?.message || "Lost contact with the job. Check GitHub for the PR.");
-      }
-    }, 3000);
-  };
-
-  const start = async () => {
-    const trimmedRepo = repo.trim();
-    const issueNum = issue.trim() ? Number(issue.trim()) : null;
-    const trimmedTask = task.trim() || null;
-    if (!trimmedRepo.includes("/")) {
-      setError("Repo must look like owner/name, e.g. ChaceEthan/Kodra-ai");
-      return;
-    }
-    if ((issueNum === null) === (trimmedTask === null)) {
-      setError("Describe the task, or pick an open issue (not both).");
-      return;
-    }
-    if (issueNum !== null && (!Number.isInteger(issueNum) || issueNum < 1)) {
-      setError("Issue number must be a positive whole number.");
-      return;
-    }
-    setError(null);
-    setJob(null);
-    setStarting(true);
-    try {
-      // apiFetch prompts for KODRA_API_KEY once on 401 and retries.
-      const res = await apiFetch("/api/github/fix", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          repo: trimmedRepo,
-          issue: issueNum,
-          task: trimmedTask,
-          dry_run: dryRun,
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        throw new Error(friendlyError(data?.detail || data?.error || `Request failed (HTTP ${res.status})`));
-      }
-      setJob(data);
-      poll(data.job_id);
-    } catch (e: any) {
-      setError(e?.message || "Could not start the fix job.");
-    } finally {
-      setStarting(false);
-    }
-  };
+  }, [loadRepos]);
 
   return (
-    <div className="max-w-2xl mx-auto space-y-4">
-      <div>
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <GitPullRequest className="w-5 h-5 text-cyan-400" /> GitHub Fix
-        </h2>
-        <p className="text-sm text-slate-400 mt-1">
-          Give Kodra a repo and a task (or pick an open issue). It clones the repo,
-          fixes the code, and opens a pull request for you to review.
-          Nothing is pushed to the main branch.
-        </p>
+    <div className="mb-2 rounded-[24px] border border-cyan-500/30 bg-[#2a2a2a] p-3 shadow-lg">
+      <div className="flex items-center gap-2">
+        <GitPullRequest className="h-4 w-4 shrink-0 text-cyan-400" />
+        <span className="text-sm font-medium text-white">Fix a GitHub repo</span>
+        <button
+          type="button"
+          onClick={onRemove}
+          disabled={disabled}
+          aria-label="Remove repository"
+          className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
 
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1">Repository</label>
-          {reposLoading ? (
-            <p className="flex items-center gap-2 text-sm text-slate-400 py-2">
-              <Loader2 className="w-4 h-4 animate-spin" /> Loading your repositories…
+      <div className="mt-2.5 flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          {loading ? (
+            <p className="flex items-center gap-2 px-1 py-2.5 text-sm text-slate-400">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading your repositories…
             </p>
-          ) : !manualRepo && repos.length > 0 ? (
-            <>
-              <CompactSelect
-                ariaLabel="Repository"
-                placeholder="Select a repository…"
-                searchPlaceholder="Search repositories…"
-                value={repo}
-                onChange={setRepo}
-                options={repos.map((r) => ({
-                  value: r.full_name,
-                  title: r.full_name.split("/").pop() || r.full_name,
-                  subtitle: `${r.full_name.split("/")[0]}${r.default_branch ? ` · ${r.default_branch}` : ""}`,
-                  locked: r.private,
-                }))}
-              />
-              <button
-                type="button"
-                onClick={() => setManualRepo(true)}
-                className="mt-1 text-xs text-cyan-400 underline"
-              >
-                Type owner/name manually instead
-              </button>
-            </>
-          ) : (
-            <>
-              <input
-                className={inputClass}
-                placeholder="owner/name"
-                value={repo}
-                onChange={(e) => setRepo(e.target.value)}
-                autoCapitalize="off"
-                autoCorrect="off"
-              />
-              {repos.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setManualRepo(false)}
-                  className="mt-1 text-xs text-cyan-400 underline"
-                >
-                  Choose from your repositories instead
-                </button>
-              )}
-            </>
-          )}
-          {reposError && !reposLoading && (
-            <p className="mt-1 text-xs text-amber-400 break-words">
-              Could not load repositories: {reposError}{" "}
-              <button type="button" onClick={loadRepos} className="underline">
-                Retry
-              </button>
-            </p>
-          )}
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1">
-            Task
-          </label>
-          <textarea
-            className={inputClass}
-            rows={3}
-            placeholder="Describe what to fix, e.g. Fix the login redirect bug"
-            value={task}
-            onChange={(e) => {
-              setTask(e.target.value);
-              if (e.target.value.trim()) setIssue("");
-            }}
-          />
-          <p className="mt-1 text-xs text-slate-500">
-            Just describe the problem — no issue needed.
-          </p>
-        </div>
-        <div className="text-center text-xs text-slate-500">
-          — or pick an open issue —
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1">
-            Issue (optional)
-          </label>
-          {!repo.trim() ? (
-            <p className="text-sm text-slate-500 py-1">
-              Select a repository first to see its open issues.
-            </p>
-          ) : issuesLoading ? (
-            <p className="flex items-center gap-2 text-sm text-slate-400 py-2">
-              <Loader2 className="w-4 h-4 animate-spin" /> Loading open
-              issues…
-            </p>
-          ) : issuesError ? (
-            <p className="text-xs text-amber-400 break-words py-1">
-              Could not load issues: {issuesError}{" "}
-              <button
-                type="button"
-                onClick={() => loadIssues(repo.trim())}
-                className="underline"
-              >
-                Retry
-              </button>{" "}
-              — or just describe a task above.
-            </p>
-          ) : issues.length === 0 ? (
-            <p className="text-sm text-slate-500 py-1">
-              No open issues in this repo — describe a task above.
-            </p>
-          ) : (
+          ) : !manual && repos.length > 0 ? (
             <CompactSelect
-              ariaLabel="Issue"
-              placeholder="No issue — use the task above"
-              searchPlaceholder="Search issues…"
-              value={issue}
-              onChange={(v) => { setIssue(v); if (v) setTask(""); }}
-              options={issues.map((i) => ({
-                value: String(i.number),
-                title: `#${i.number}`,
-                subtitle: i.title,
+              dropUp
+              ariaLabel="Repository"
+              placeholder="Select a repository…"
+              searchPlaceholder="Search repositories…"
+              value={repo}
+              onChange={onRepoChange}
+              options={repos.map((r) => ({
+                value: r.full_name,
+                title: r.full_name.split("/").pop() || r.full_name,
+                subtitle: `${r.full_name.split("/")[0]}${r.default_branch ? ` · ${r.default_branch}` : ""}`,
+                locked: r.private,
               }))}
             />
-          )}
-          {issue && (
-            <p className="mt-1 text-xs text-slate-500">
-              Kodra will fix issue #{issue}. Typing a task above switches
-              back to task mode.
-            </p>
+          ) : (
+            <input
+              value={repo}
+              onChange={(e) => onRepoChange(e.target.value)}
+              placeholder="owner/name"
+              autoCapitalize="off"
+              autoCorrect="off"
+              aria-label="Repository (owner/name)"
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+            />
           )}
         </div>
-        <label className="flex items-center justify-between gap-3 text-sm text-slate-300">
-          <span>
-            Dry run
-            <span className="block text-xs text-slate-500">
-              Preview changed files only — no branch, no PR.
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            className="w-5 h-5 accent-cyan-500"
-            checked={dryRun}
-            onChange={(e) => setDryRun(e.target.checked)}
-          />
-        </label>
+
+        {/* Dry-run toggle chip */}
         <button
-          onClick={start}
-          disabled={busy}
-          className="w-full rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-semibold py-2.5 text-sm flex items-center justify-center gap-2"
+          type="button"
+          onClick={() => onDryRunChange(!dryRun)}
+          disabled={disabled}
+          aria-pressed={dryRun}
+          title={
+            dryRun
+              ? "Dry run: preview changed files only — no branch, no PR. Tap to open a PR instead."
+              : "Kodra will open a pull request. Tap for a dry-run preview instead."
+          }
+          className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
+            dryRun
+              ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+              : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300"
+          }`}
         >
-          {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-          {busy ? "Kodra is working…" : dryRun ? "Preview fix" : "Fix and open PR"}
+          {dryRun ? <Eye className="h-3.5 w-3.5" /> : <GitPullRequest className="h-3.5 w-3.5" />}
+          {dryRun ? "Dry run" : "Open PR"}
         </button>
-        {error && (
-          <p className="text-sm text-red-400 bg-red-950/50 border border-red-800/60 rounded-lg px-3 py-2 break-words">
-            {error}
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+        <p className="text-[11px] text-slate-500">
+          {dryRun
+            ? "Preview only — no branch, no PR."
+            : "Kodra opens a pull request for your review. Nothing is pushed to the main branch."}
+        </p>
+        {!loading && repos.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setManual((v) => !v)}
+            className="text-[11px] text-cyan-400 underline"
+          >
+            {manual ? "Choose from your repositories" : "Type owner/name instead"}
+          </button>
+        )}
+        {loadError && !loading && (
+          <p className="w-full text-[11px] text-amber-400">
+            Could not load repositories: {loadError}{" "}
+            <button type="button" onClick={loadRepos} className="underline">
+              Retry
+            </button>
           </p>
         )}
       </div>
+    </div>
+  );
+};
 
-      {job && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-2 text-sm">
-          <p className="text-slate-300">
-            Status:{" "}
-            <span className="font-semibold text-white">
-              {job.status === "queued" && "Queued"}
-              {job.status === "running" && "Running — cloning, fixing, opening PR…"}
-              {job.status === "done" && (job.dry_run ? "Dry run complete" : "Done")}
-              {job.status === "error" && "Failed"}
-            </span>
-          </p>
-          {job.pr_url && (
-            <a
-              href={job.pr_url}
-              target="_blank"
-              rel="noreferrer"
-              className="block text-cyan-400 underline break-all"
-            >
-              {job.pr_url}
-            </a>
-          )}
-          {job.summary && <p className="text-slate-400 break-words">{friendlyError(job.summary)}</p>}
-          {job.changed_files.length > 0 && (
-            <div>
-              <p className="text-xs font-semibold text-slate-300">Changed files</p>
-              <ul className="font-mono text-xs text-slate-400 break-all">
-                {job.changed_files.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {job.error && <p className="text-red-400 break-words">{friendlyError(job.error)}</p>}
-          {job.log.length > 0 && (
-            <details>
-              <summary className="text-xs text-slate-500 cursor-pointer">Log</summary>
-              <pre className="mt-1 text-[11px] text-slate-400 whitespace-pre-wrap break-words max-h-48 overflow-y-auto">
-                {job.log.join("\n")}
-              </pre>
-            </details>
-          )}
+/* ------------------------------------------------------------------ */
+/* Live progress, rendered as a Kodra chat message                     */
+/* ------------------------------------------------------------------ */
+
+interface GitHubFixMessageProps {
+  fix: GitHubFixState;
+  developerMode: boolean;
+}
+
+export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({ fix, developerMode }) => {
+  const active = isFixActive(fix);
+  const summary = fix.summary?.trim();
+  // Show the agent's summary as-is, unless it leaks provider internals.
+  const showSummary =
+    !!summary && summary !== fix.error?.trim() && (developerMode || !hasInternals(summary));
+
+  return (
+    <div className="space-y-2.5">
+      {/* Status line */}
+      <p className="flex items-start gap-2 text-[15px] leading-relaxed text-slate-100">
+        {active && <Loader2 className="mt-1 h-4 w-4 shrink-0 animate-spin text-cyan-400" />}
+        {fix.status === "done" && (
+          <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-400" />
+        )}
+        {fix.status === "error" && <XCircle className="mt-1 h-4 w-4 shrink-0 text-red-400" />}
+        <span>
+          {fix.status === "starting" && `Starting on ${fix.repo}…`}
+          {fix.status === "queued" && `Queued — Kodra will start on ${fix.repo} in a moment…`}
+          {fix.status === "running" &&
+            (fix.dryRun
+              ? `Working on ${fix.repo} — cloning and previewing the fix…`
+              : `Working on ${fix.repo} — cloning, fixing, opening a pull request…`)}
+          {fix.status === "done" &&
+            (fix.dryRun
+              ? `Preview complete for ${fix.repo} — no branch or PR was created.`
+              : fix.prUrl
+                ? `Done — pull request opened for ${fix.repo}, ready for your review.`
+                : `Done with ${fix.repo}.`)}
+          {fix.status === "error" &&
+            (developerMode && fix.error ? fix.error : friendlyError(fix.error))}
+        </span>
+      </p>
+
+      {showSummary && (
+        <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-slate-300">
+          {summary}
+        </p>
+      )}
+
+      {fix.changedFiles && fix.changedFiles.length > 0 && (
+        <div>
+          <p className="text-xs font-semibold text-slate-400">Changed files</p>
+          <ul className="mt-1 space-y-0.5">
+            {fix.changedFiles.map((f) => (
+              <li key={f} className="break-all font-mono text-xs text-slate-400">
+                {f}
+              </li>
+            ))}
+          </ul>
         </div>
+      )}
+
+      {fix.prUrl && (
+        <a
+          href={fix.prUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex max-w-full items-center gap-2 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-sm font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/20"
+        >
+          <GitPullRequest className="h-4 w-4 shrink-0" />
+          <span className="truncate">View pull request</span>
+          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+        </a>
+      )}
+      {fix.prUrl && (
+        <p className="break-all text-[11px] text-slate-500">{fix.prUrl}</p>
+      )}
+      {fix.branch && (
+        <p className="break-all font-mono text-[11px] text-slate-500">Branch: {fix.branch}</p>
+      )}
+
+      {developerMode && fix.log && fix.log.length > 0 && (
+        <details>
+          <summary className="cursor-pointer select-none text-xs text-slate-500 hover:text-slate-300">
+            Log
+          </summary>
+          <pre className="mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-[11px] text-slate-500">
+            {fix.log.join("\n")}
+          </pre>
+        </details>
       )}
     </div>
   );

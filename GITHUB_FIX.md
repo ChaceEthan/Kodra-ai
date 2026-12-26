@@ -71,13 +71,15 @@ and merge it yourself — Kodra never merges.
 
 ## Dashboard (no terminal)
 
-The same flow is in the Kodra dashboard under the **GitHub Fix** tab:
-pick a repository from the dropdown (loaded with the server token;
-typing `owner/name` manually is still available), describe a task
-**or** pick one of the repo's open issues from the issues dropdown
-(no issue number to type), optionally tick
-**Dry run**, and press the button. Kodra runs the job on the server,
-shows progress, and links the opened PR.
+The same flow lives inside the Kodra chat — there is no separate
+GitHub Fix page. Tap **+** in the composer (or **Fix a GitHub repo**
+in the sidebar), pick a repository from the chip that attaches above
+the composer (loaded with the server token; typing `owner/name`
+manually is still available), choose **Dry run** or **Open PR** on
+the chip, describe the task in the chat, and send. Kodra runs the
+job on the server and reports progress, changed files, and the
+opened PR as chat messages; the result stays in the chat history.
+(Fixing by issue number is still available via the CLI/API below.)
 
 Server setup (once): in Render → your Kodra service → **Environment**,
 add `GITHUB_TOKEN` with the fine-grained PAT from step 1 above

@@ -15,11 +15,13 @@ interface Props {
   searchPlaceholder: string;
   ariaLabel: string;
   onChange: (value: string) => void;
+  /** Open upward — for pickers sitting above the chat composer. */
+  dropUp?: boolean;
 }
 
 /** Compact custom dropdown — replaces native <select> (huge Android list). */
 export const CompactSelect: React.FC<Props> = ({
-  value, options, placeholder, searchPlaceholder, ariaLabel, onChange,
+  value, options, placeholder, searchPlaceholder, ariaLabel, onChange, dropUp,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -71,7 +73,11 @@ export const CompactSelect: React.FC<Props> = ({
       </button>
 
       {open && (
-        <div className="absolute inset-x-0 top-full z-30 mt-1.5 overflow-hidden rounded-xl border border-slate-700 bg-[#1c1c1c] shadow-2xl">
+        <div
+          className={`absolute inset-x-0 z-30 overflow-hidden rounded-xl border border-slate-700 bg-[#1c1c1c] shadow-2xl ${
+            dropUp ? "bottom-full mb-1.5" : "top-full mt-1.5"
+          }`}
+        >
           <div className="flex items-center gap-2 border-b border-white/5 px-3 py-2">
             <Search className="h-4 w-4 shrink-0 text-slate-500" />
             <input
