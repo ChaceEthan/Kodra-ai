@@ -19,13 +19,14 @@ import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, TermsPa
 import { cachedUser, fetchMe, logout, planLabel, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
 import {
+  applyEntriesUpdate,
   loadConversations,
+  resolveActiveConversation,
   ownerForUser,
   type ConversationOwner,
   newConversation,
   saveActiveConversationId,
   saveConversations,
-  titleFromTask,
   type Conversation,
 } from "./conversations";
 import { ModelConfigUI } from "./types";
@@ -234,10 +235,14 @@ export default function App() {
   }, [modelConfig, backendStatus]);
   const formattedParamCount = `${(totalParams / 1e6).toFixed(2)}M`;
 
-  const activeConversation =
-    activeConversationId === draftConversation.id
-      ? draftConversation
-      : conversations.find((c) => c.id === activeConversationId) ?? draftConversation;
+  // History wins over the draft: after the first send the draft is
+  // stored in history under the same id with its entries, while the
+  // draft object itself stays empty.
+  const activeConversation = resolveActiveConversation(
+    conversations,
+    draftConversation,
+    activeConversationId,
+  );
 
   const startNewChat = () => {
     navigate("/app");
@@ -335,36 +340,8 @@ export default function App() {
   };
 
   const updateEntries = (update: EntriesUpdate) => {
-    if (!activeConversation) return;
     const id = activeConversation.id;
-    setConversations((prev) => {
-      if (!prev.some((c) => c.id === id)) {
-        const entries = typeof update === "function" ? update([]) : update;
-        if (entries.length === 0) return prev;
-        return [
-          {
-            ...draftConversation,
-            entries,
-            title: titleFromTask(entries[0].task),
-            updatedAt: Date.now(),
-          },
-          ...prev,
-        ];
-      }
-      return prev.map((c) => {
-        if (c.id !== id) return c;
-        const entries = typeof update === "function" ? update(c.entries) : update;
-        return {
-          ...c,
-          entries,
-          title:
-            c.entries.length === 0 && entries.length > 0
-              ? titleFromTask(entries[0].task)
-              : c.title,
-          updatedAt: Date.now(),
-        };
-      });
-    });
+    setConversations((prev) => applyEntriesUpdate(prev, draftConversation, id, update));
   };
 
   const activeTool = TOOLS.find((t) => t.id === view);
