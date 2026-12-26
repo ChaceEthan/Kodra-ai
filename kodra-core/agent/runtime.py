@@ -88,7 +88,8 @@ def _truncate(text: str, limit: int) -> str:
     return text[:limit] + f"\n... [truncated, {len(text) - limit} more chars]"
 
 
-def _format_observation(tool_name: str, result: AgentRunResult) -> str:
+def _format_observation(tool_name: str, result: AgentRunResult,
+                        limit: int = _MAX_OBSERVATION_CHARS) -> str:
     parts = [f"Observation: tool '{tool_name}' status={result.status}"]
     if result.message:
         parts.append(f"message: {result.message}")
@@ -100,7 +101,7 @@ def _format_observation(tool_name: str, result: AgentRunResult) -> str:
             except (TypeError, ValueError):
                 data = str(data)
         parts.append(f"data:\n{data}")
-    return _truncate("\n".join(parts), _MAX_OBSERVATION_CHARS)
+    return _truncate("\n".join(parts), limit)
 
 
 class AgentRuntime:
@@ -190,6 +191,45 @@ class AgentRuntime:
                                   last_brain=provider.last_brain,
                                   files_changed=list(files_changed))
 
+        observations_seen = 0
+
+        def synthesize_final(reason: str) -> Optional[str]:
+            """One last final-only provider call in Ask mode.
+
+            A basic codebase question must not end in the generic
+            failure after the agent already read files: if the loop
+            hits the step cap or a provider error mid-exploration,
+            ask once more with only the gathered context and an
+            explicit final-answer instruction. Prose is accepted.
+            """
+            if not read_only or observations_seen == 0:
+                return None
+            compact = [messages[0]] + [
+                m for m in messages[1:]
+                if m.get("role") == "user"
+                and str(m.get("content", "")).startswith("Observation:")
+            ][-4:]
+            compact.append({"role": "user", "content":
+                            "Stop exploring. Answer the original question "
+                            "now from the observations above, as "
+                            '{"final": "<answer>"}. If the observations '
+                            "are incomplete, say what you found and what "
+                            "remains uncertain. Do not call tools."})
+            try:
+                out = provider.complete(system_prompt, compact)
+            except ProviderError:
+                return None
+            try:
+                parsed = self.planner.parse(out)
+                if parsed.is_final:
+                    return parsed.final_answer
+            except PlannerError:
+                pass
+            text = (out or "").strip()
+            if len(text) >= 40 and not text.startswith("{"):
+                return text
+            return None
+
         call_counts: Dict[str, int] = {}
         read_only_steps = 0
         files_changed: List[str] = []
@@ -200,12 +240,27 @@ class AgentRuntime:
             except ProviderError as e:
                 emit({"type": "provider_error", "step": step_number, "message": str(e),
                       "brain": provider.last_brain})
+                answer = synthesize_final("provider_error")
+                if answer:
+                    emit({"type": "final", "step": step_number,
+                          "final_answer": answer, "brain": provider.last_brain,
+                          "synthesized": True})
+                    return finish("completed", answer, final_answer=answer)
                 return finish("provider_error", str(e))
             messages.append({"role": "assistant", "content": model_output})
 
             try:
                 parsed = self.planner.parse(model_output)
             except PlannerError as e:
+                # Ask mode: a substantial prose reply IS the answer.
+                # Rejecting it for missing JSON burned steps until the
+                # generic failure, even though the model had answered.
+                prose = (model_output or "").strip()
+                if read_only and len(prose) >= 80 and not prose.startswith("{"):
+                    emit({"type": "final", "step": step_number,
+                          "final_answer": prose, "brain": provider.last_brain,
+                          "prose": True})
+                    return finish("completed", prose, final_answer=prose)
                 emit({"type": "planner_error", "step": step_number, "message": str(e),
                       "brain": provider.last_brain})
                 messages.append({"role": "user", "content":
@@ -269,7 +324,10 @@ class AgentRuntime:
 
             result = self.call_tool(request.tool_name, approved=approved,
                                     autonomous=True, **request.arguments)
-            observation = _format_observation(request.tool_name, result)
+            observations_seen += 1
+            observation = _format_observation(
+                request.tool_name, result,
+                limit=2500 if read_only else _MAX_OBSERVATION_CHARS)
             emit({"type": "observation", "step": step_number, "tool": request.tool_name,
                   "status": result.status, "observation": observation})
 
@@ -325,6 +383,12 @@ class AgentRuntime:
                              observation + suffix +
                              "\nReply with the next JSON step object."})
 
+        answer = synthesize_final("max_steps")
+        if answer:
+            emit({"type": "final", "step": max_steps,
+                  "final_answer": answer, "brain": provider.last_brain,
+                  "synthesized": True})
+            return finish("completed", answer, final_answer=answer)
         emit({"type": "max_steps_reached", "step": max_steps,
               "files_changed": list(files_changed)})
         if files_changed:

@@ -124,6 +124,12 @@ class TestGreetingReply(unittest.TestCase):
             self.assertIsNotNone(reply, text)
             self.assertIn("Kodra", reply) if "thank" not in text else None
 
+    def test_vague_single_words_clarify_without_tools(self):
+        for text in ["What", "why?", "ok", "hmm"]:
+            reply = greeting_reply(text)
+            self.assertIsNotNone(reply, text)
+            self.assertIn("say a bit more", reply)
+
     def test_real_questions_are_not_greetings(self):
         self.assertIsNone(greeting_reply("How does training work?"))
         self.assertIsNone(greeting_reply("hi, explain the tokenizer please"))
