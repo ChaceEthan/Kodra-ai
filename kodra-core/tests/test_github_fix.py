@@ -280,6 +280,56 @@ class TestRunFix(unittest.TestCase):
         self.assertNotIn("push", git.commands())
         self.assertNotIn("create_pull_request", [c[0] for c in client.calls])
 
+    def test_broad_audit_task_detection(self):
+        self.assertTrue(github_fix.is_broad_audit_task(
+            "Please show me the issues of this app and fix it"))
+        self.assertTrue(github_fix.is_broad_audit_task(
+            "Review this app for bugs and fix the most important problem"))
+        self.assertFalse(github_fix.is_broad_audit_task("Fix the login bug"))
+
+    def test_broad_audit_no_safe_fix_returns_report(self):
+        seen = {}
+        def audit_agent(workspace, task):
+            seen["task"] = task
+            return SimpleNamespace(
+                status="completed",
+                final_answer="Issues found:\n1. backend/server.js: no auth on wallet routes.\nFixed: none - needs a design decision.",
+                message="report")
+        client, git = FakeClient(), FakeGit(porcelain="")
+        result = github_fix.run_fix_detailed(
+            "owner/repo", task="Please show me the issues of this app and fix it",
+            token=TOKEN, client=client, git_runner=git,
+            agent_runner=audit_agent, out=self.out)
+        self.assertIsNone(result["pr_url"])
+        self.assertIn("Issues found:", result["summary"])
+        self.assertIn("at most 6", seen["task"])
+        self.assertNotIn("push", git.commands())
+        self.assertNotIn("create_pull_request", [c[0] for c in client.calls])
+
+    def test_broad_audit_with_fix_opens_pr_and_reports(self):
+        def audit_agent(workspace, task):
+            return SimpleNamespace(
+                status="completed",
+                final_answer="Issues found:\n1. Missing auth check.\nFixed: added auth check.",
+                message="done")
+        client, git = FakeClient(), FakeGit()
+        result = github_fix.run_fix_detailed(
+            "owner/repo", task="show me the issues and fix it",
+            token=TOKEN, client=client, git_runner=git,
+            agent_runner=audit_agent, out=self.out)
+        self.assertEqual(result["pr_url"], "https://github.com/owner/repo/pull/7")
+        self.assertIn("Issues found:", result["summary"])
+
+    def test_provider_busy_no_changes_is_honest(self):
+        def busy_agent(workspace, task):
+            return SimpleNamespace(status="provider_error", final_answer=None,
+                                   message="HTTP 503 overloaded")
+        git = FakeGit(porcelain="")
+        with self.assertRaises(GitHubFixError) as ctx:
+            self.run_flow(git=git, agent=busy_agent,
+                          task="show me the issues and fix it")
+        self.assertIn("busy", str(ctx.exception).lower())
+
     def test_refuses_push_when_on_default_branch(self):
         client = FakeClient()
         git = FakeGit(current_branch="main")

@@ -93,6 +93,23 @@ def slugify(text: str, limit: int = 40) -> str:
     return (slug[:limit].rstrip("-") or "task")
 
 
+_BROAD_AUDIT_RE = re.compile(
+    r"(show|list|find|review|audit|check|identify|look for).{0,60}"
+    r"(issues?|bugs?|problems?|errors?)|"
+    r"(issues?|bugs?|problems?).{0,40}(fix|repair)|"
+    r"fix (it|them|all|everything|the app|this app)\b", re.I)
+
+
+def is_broad_audit_task(task: Optional[str]) -> bool:
+    """Vague audit-and-fix asks ('show me the issues and fix it').
+
+    These used to burn the whole step budget exploring and end in the
+    generic failure. They get a bounded audit-then-fix-one plan and,
+    if no safe edit is possible, an issues report instead of an error.
+    """
+    return bool(task and _BROAD_AUDIT_RE.search(task))
+
+
 def branch_name(issue: Optional[int], task: Optional[str]) -> str:
     if issue is not None:
         return f"{_BRANCH_PREFIX}issue-{issue}"
@@ -301,9 +318,25 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
         pr_title = f"fix: {title}"[:120]
     else:
         assert task is not None
-        agent_task = (f"{task}\n\nMake the smallest change that does this. "
-                      "Do not commit or push; just edit the files.")
-        pr_title = f"fix: {task.strip().splitlines()[0]}"[:120]
+        if is_broad_audit_task(task):
+            agent_task = (
+                f"{task}\n\n"
+                "Work in two bounded phases. Phase 1 (audit, at most 6 "
+                "read/search steps): inspect the entry points, routes/"
+                "handlers, auth, and config; note the top issues you "
+                "actually find (file + what is wrong). Phase 2: pick the "
+                "ONE highest-impact issue that can be fixed with a small, "
+                "safe change and fix only that one. Do not try to fix "
+                "everything. Your final answer MUST start with "
+                "'Issues found:' followed by a short numbered list, then "
+                "'Fixed:' naming the one change you made - or, if no safe "
+                "fix is possible, say so and explain why. "
+                "Do not commit or push; just edit the files.")
+            pr_title = "fix: highest-impact issue from audit"
+        else:
+            agent_task = (f"{task}\n\nMake the smallest change that does this. "
+                          "Do not commit or push; just edit the files.")
+            pr_title = f"fix: {task.strip().splitlines()[0]}"[:120]
 
     tmp_root = tempfile.mkdtemp(prefix="kodra-github-fix-")
     workspace = os.path.join(tmp_root, name)
@@ -333,9 +366,26 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
             out("Agent hit the step limit but changed files; "
                 "opening the PR with those changes.")
         if not changed:
+            report = str(final or "").strip()
+            if status == "provider_error":
+                # Honest busy + whatever partial findings exist, not
+                # the generic "smaller task" failure.
+                detail = "Kodra is busy right now. Try again in a minute."
+                if report and "busy" not in report.lower():
+                    detail += f" Partial findings: {report[:1500]}"
+                raise GitHubFixError(detail)
+            if is_broad_audit_task(task) and len(report) >= 40:
+                # Audit finished but no safe edit: the issues report
+                # IS the result - return it instead of failing.
+                out("Audit complete; no safe change made, returning report.")
+                return {"pr_url": None, "changed_files": [],
+                        "branch": branch, "dry_run": dry_run,
+                        "provider_mode": getattr(result, "provider_mode", None),
+                        "last_brain": getattr(result, "last_brain", None),
+                        "summary": report[:4000]}
             raise GitHubFixError(
                 f"Agent made no changes (status={status}); no PR opened. "
-                f"Agent said: {str(final)[:300]}")
+                f"Agent said: {report[:300]}")
         out("Changed files:")
         for path in changed:
             out(f"  {path}")
@@ -346,7 +396,9 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
                     "dry_run": True,
                     "provider_mode": getattr(result, "provider_mode", None),
                     "last_brain": getattr(result, "last_brain", None),
-                    "summary": f"dry-run: {len(changed)} file(s) would be committed on {branch}"}
+                    "summary": (f"dry-run: {len(changed)} file(s) would be committed on {branch}\n\n{str(final)[:3500]}"
+                                if str(final or "").strip()
+                                else f"dry-run: {len(changed)} file(s) would be committed on {branch}")}
 
         # Final guard right before pushing: never push base/default.
         current = git_runner(["rev-parse", "--abbrev-ref", "HEAD"],
@@ -382,7 +434,7 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
                 "branch": branch, "dry_run": False,
                 "provider_mode": getattr(result, "provider_mode", None),
                 "last_brain": getattr(result, "last_brain", None),
-                "summary": f"Pull request opened: {url}"}
+                "summary": (str(final)[:4000] if str(final or "").strip() else f"Pull request opened: {url}")}
     finally:
         if keep_workspace:
             out(f"Workspace kept at {workspace}")

@@ -132,6 +132,16 @@ def _default_runner(repo: str, issue: Optional[int], task: Optional[str],
                             token=token, out=out)
 
 
+def _safe_summary(summary: Optional[str]) -> Optional[str]:
+    """Keep the agent's issues report; drop only unsafe lines instead
+    of discarding the whole summary over one internal word."""
+    if not summary:
+        return None
+    lines = [ln for ln in str(summary).splitlines() if is_safe_user_text(ln)]
+    text = "\n".join(lines).strip()
+    return text[:4000] or None
+
+
 def _public(job: Dict[str, Any]) -> Dict[str, Any]:
     """JSON-ready copy; never includes the token (it is not stored)."""
     return {
@@ -145,7 +155,7 @@ def _public(job: Dict[str, Any]) -> Dict[str, Any]:
         "pr_url": job["pr_url"],
         "changed_files": list(job["changed_files"]),
         "branch": job["branch"],
-        "summary": job["summary"] if is_safe_user_text(job["summary"]) else None,
+        "summary": _safe_summary(job["summary"]),
         "provider_mode": "kodra",
         "last_brain": None,
         "error": (friendly_error(job["error"], context="github_fix")

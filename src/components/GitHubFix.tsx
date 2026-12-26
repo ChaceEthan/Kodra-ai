@@ -274,7 +274,9 @@ export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({
               ? `Preview complete for ${fix.repo} — no branch or PR was created.`
               : fix.prUrl
                 ? `Done — pull request opened for ${fix.repo}, ready for your review.`
-                : `Done with ${fix.repo}.`)}
+                : fix.changedFiles && fix.changedFiles.length > 0
+                  ? `Done with ${fix.repo}.`
+                  : `Audit complete for ${fix.repo} — no safe change to open a PR for. Issues found are below.`)}
           {fix.status === "error" &&
             (developerMode && fix.error ? fix.error : friendlyError(fix.error))}
         </span>

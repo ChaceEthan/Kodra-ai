@@ -142,6 +142,11 @@ class TestPlanner(unittest.TestCase):
         self.assertTrue(step.is_final)
         self.assertEqual(step.final_answer, "All done.")
 
+    def test_placeholder_final_raises_planner_error(self):
+        for text in ('{"final": "..."}', '{"final": "…"}', '{"final": "  "}'):
+            with self.assertRaises(PlannerError, msg=text):
+                self.planner.parse(text)
+
     def test_unknown_tool_raises_planner_error(self):
         with self.assertRaises(PlannerError):
             self.planner.parse('{"tool": "delete_everything", "args": {}}')
