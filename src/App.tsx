@@ -14,7 +14,7 @@ import { AgentChat, type AgentMode, type EntriesUpdate } from "./components/Agen
 import { ApiPage } from "./components/ApiPage";
 import { AccountModal } from "./components/AccountModal";
 import { fetchMe, logout, planLabel, type KodraUser } from "./account";
-import { TOOLS, isDeveloperTool } from "./tools";
+import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
 import {
   loadActiveConversationId,
   loadConversations,
@@ -49,6 +49,11 @@ export default function App() {
   const [developerModeBusy, setDeveloperModeBusy] = useState(false);
   const [user, setUser] = useState<KodraUser | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
+  // Billing & API page section targeting: Billing -> app section,
+  // API -> API billing section. The signal re-scrolls on every tap,
+  // even when the page is already open.
+  const [billingSection, setBillingSection] = useState<BillingSection>("app");
+  const [billingScrollSignal, setBillingScrollSignal] = useState(0);
 
   useEffect(() => {
     fetchMe().then(setUser).catch(() => setUser(null));
@@ -181,8 +186,17 @@ export default function App() {
       return next;
     });
 
+  const openBilling = (section: BillingSection) => {
+    setBillingSection(section);
+    setBillingScrollSignal((n) => n + 1);
+    setView(section === "app" ? "billing" : "api");
+    setSidebarOpen(false);
+  };
+
   const openTool = (id: string) => {
     if (!developerMode && isDeveloperTool(id)) return;
+    if (id === "billing") return openBilling("app");
+    if (id === "api") return openBilling("api");
     setView(id);
     setSidebarOpen(false);
   };
@@ -264,6 +278,7 @@ export default function App() {
       onDeleteConversation={deleteConversation}
       onOpenTool={openTool}
       onFixRepo={openFixRepo}
+      onOpenBilling={openBilling}
       user={user}
       onOpenAccount={() => {
         setSidebarOpen(false);
@@ -312,9 +327,15 @@ export default function App() {
                 </span>
               </span>
               {user ? (
-                <span className="ml-auto hidden shrink-0 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 min-[420px]:inline">
+                <button
+                  type="button"
+                  onClick={() => openBilling("app")}
+                  aria-label={`Kodra ${planLabel(user.app_plan)} plan — open Billing for the Kodra app`}
+                  title="Billing — Kodra app"
+                  className="ml-auto hidden shrink-0 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/20 hover:text-cyan-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 min-[420px]:inline"
+                >
                   Kodra {planLabel(user.app_plan)}
-                </span>
+                </button>
               ) : (
                 <button
                   onClick={() => setAccountOpen(true)}
@@ -379,10 +400,12 @@ export default function App() {
                 {developerMode && view === "attention" && <AttentionVisualizer />}
                 {developerMode && view === "training" && <TrainingDashboard />}
                 {view === "generation" && <GenerationPlayground />}
-                {view === "api" && (
+                {(view === "api" || view === "billing") && (
                   <ApiPage
                     user={user}
                     developerMode={developerMode}
+                    section={billingSection}
+                    scrollSignal={billingScrollSignal}
                     onOpenAccount={() => setAccountOpen(true)}
                     onRefreshUser={refreshUser}
                   />

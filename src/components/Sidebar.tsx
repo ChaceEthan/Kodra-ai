@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Code2, GitPullRequest, LogIn, LogOut, MessageSquarePlus, Pencil, Search, Trash2, X } from "lucide-react";
 import { planLabel, type KodraUser } from "../account";
-import { visibleTools } from "../tools";
+import { visibleTools, type BillingSection } from "../tools";
 import { KodraLogo } from "./KodraLogo";
 import type { Conversation } from "../conversations";
 
@@ -22,6 +22,8 @@ interface SidebarProps {
   onOpenTool: (id: string) => void;
   /** Open the chat with the GitHub repo picker attached (no separate page). */
   onFixRepo: () => void;
+  /** Open Billing & API scrolled to the app or API billing section. */
+  onOpenBilling: (section: BillingSection) => void;
   user: KodraUser | null;
   onOpenAccount: () => void;
   onLogout: () => void;
@@ -44,6 +46,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteConversation,
   onOpenTool,
   onFixRepo,
+  onOpenBilling,
   user,
   onOpenAccount,
   onLogout,
@@ -199,12 +202,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="rounded-xl bg-white/5 px-3 py-2.5">
             <p className="truncate text-sm font-medium text-white">{user.email}</p>
             <p className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
-              <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-300">
+              <button
+                type="button"
+                onClick={() => onOpenBilling("app")}
+                aria-label={`Kodra ${planLabel(user.app_plan)} plan — open Billing for the Kodra app`}
+                title="Billing — Kodra app"
+                className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/20 hover:text-cyan-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              >
                 Kodra {planLabel(user.app_plan)}
-              </span>
-              <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 font-semibold text-slate-300">
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenBilling("api")}
+                aria-label={`API ${planLabel(user.api_plan)} plan — open API billing for the Kodra API`}
+                title="API billing — Kodra API"
+                className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 font-semibold text-slate-300 transition-colors hover:bg-slate-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              >
                 API {planLabel(user.api_plan)}
-              </span>
+              </button>
             </p>
             <button
               onClick={onLogout}

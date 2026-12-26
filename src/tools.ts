@@ -2,12 +2,16 @@ import {
   CheckCircle2,
   Code2,
   Cpu,
+  CreditCard,
   FileCode,
   KeyRound,
   Sparkles,
   Terminal,
   type LucideIcon,
 } from "lucide-react";
+
+/** Which billing section to scroll to on the Billing & API page. */
+export type BillingSection = "app" | "api";
 
 export interface ToolDef {
   id: string;
@@ -25,7 +29,8 @@ export interface ToolDef {
  */
 export const TOOLS: ToolDef[] = [
   { id: "generation", label: "Code Completion", hint: "KodraGPT completes code", icon: Code2 },
-  { id: "api", label: "API", hint: "Keys, quota, docs", icon: KeyRound },
+  { id: "billing", label: "Billing", hint: "Kodra app subscription", icon: CreditCard },
+  { id: "api", label: "API", hint: "API billing, keys, quota", icon: KeyRound },
   { id: "overview", label: "Model Architecture", hint: "Layers, params, config", icon: Cpu, developerOnly: true },
   { id: "explorer", label: "Codebase Explorer", hint: "Browse project files", icon: FileCode, developerOnly: true },
   { id: "training", label: "Training & Loss", hint: "Training dashboard", icon: Code2, developerOnly: true },
