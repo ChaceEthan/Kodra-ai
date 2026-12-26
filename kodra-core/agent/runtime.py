@@ -153,6 +153,7 @@ class AgentRuntime:
         max_steps: int = 12,
         on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
         read_only: bool = False,
+        exploration_cap: Optional[int] = None,
     ) -> AgentRunResult:
         """Run the agent loop for one task.
 
@@ -161,6 +162,11 @@ class AgentRuntime:
         mutating tools that require approval are denied. read_only=True
         denies all mutating tools outright (the CLI `ask` command).
         on_event receives structured step dicts for display/logging.
+        exploration_cap hard-limits read/search steps before the first
+        edit (broad audit fixes): past the cap, reads are not executed,
+        the model must edit or finish, and a second blocked read ends
+        exploration with a forced final synthesis - steps are reserved
+        for the fix attempt and the report, never burned exploring.
         """
         if getattr(provider, "is_external", False):
             # An external provider is (or may be, hybrid) driving:
@@ -195,27 +201,44 @@ class AgentRuntime:
         synthesis_provider_failed = False
 
         def synthesize_final(reason: str) -> Optional[str]:
-            """One last final-only provider call in Ask mode.
+            """One last final-only provider call.
 
-            A basic codebase question must not end in the generic
-            failure after the agent already read files: if the loop
-            hits the step cap or a provider error mid-exploration,
-            ask once more with only the gathered context and an
-            explicit final-answer instruction. Prose is accepted.
+            A task must not end in a generic/internal failure after the
+            agent already gathered observations: if the loop hits the
+            step cap, the exploration cap, or a provider error
+            mid-exploration, ask once more with only the gathered
+            context and an explicit final-answer instruction. Prose is
+            accepted. In fix mode the report lists the issues found
+            and whether a fix was applied.
             """
-            if not read_only or observations_seen == 0:
+            if observations_seen == 0:
                 return None
             compact = [messages[0]] + [
                 m for m in messages[1:]
                 if m.get("role") == "user"
                 and str(m.get("content", "")).startswith("Observation:")
-            ][-4:]
-            compact.append({"role": "user", "content":
-                            "Stop exploring. Answer the original question "
-                            "now from the observations above, as "
-                            '{"final": "<answer>"}. If the observations '
-                            "are incomplete, say what you found and what "
-                            "remains uncertain. Do not call tools."})
+            ][-(4 if read_only else 6):]
+            if read_only:
+                instruction = (
+                    "Stop exploring. Answer the original question "
+                    "now from the observations above, as "
+                    '{"final": "<answer>"}. If the observations '
+                    "are incomplete, say what you found and what "
+                    "remains uncertain. Do not call tools.")
+            else:
+                changed = (", ".join(files_changed)
+                           if files_changed else "none")
+                instruction = (
+                    "Stop exploring. Do not call tools. Reply as "
+                    '{"final": "<report>"} where the report starts '
+                    "with 'Issues found:' followed by a short numbered "
+                    "list of the concrete issues you actually saw in "
+                    "the observations (file + what is wrong), then "
+                    "'Fixed:' stating the change already made, or that "
+                    "no safe fix was applied and why. "
+                    f"Files already changed: {changed}. "
+                    "Do not invent issues you did not observe.")
+            compact.append({"role": "user", "content": instruction})
             nonlocal synthesis_provider_failed
             try:
                 out = provider.complete(system_prompt, compact)
@@ -235,6 +258,7 @@ class AgentRuntime:
 
         call_counts: Dict[str, int] = {}
         read_only_steps = 0
+        blocked_reads = 0
         files_changed: List[str] = []
 
         for step_number in range(1, max_steps + 1):
@@ -286,8 +310,8 @@ class AgentRuntime:
                 request.arguments, sort_keys=True, default=str)
             call_counts[signature] = call_counts.get(signature, 0) + 1
             repeats = call_counts[signature]
-            if repeats >= 3 and not tool_def.mutating:
-                # Third identical read: the result cannot have changed
+            if repeats >= 2 and not tool_def.mutating:
+                # Second identical read: the result cannot have changed
                 # (counts reset after an edit). Don't burn the step
                 # re-executing it; correct course instead.
                 observation = (
@@ -299,6 +323,35 @@ class AgentRuntime:
                     '{"final": "..."} if you cannot.')
                 emit({"type": "observation", "step": step_number,
                       "tool": request.tool_name, "status": "loop_detected",
+                      "observation": observation})
+                messages.append({"role": "user", "content": observation})
+                continue
+
+            if (exploration_cap is not None and not tool_def.mutating
+                    and not files_changed
+                    and read_only_steps >= exploration_cap):
+                # Hard audit budget: reserve the remaining steps for
+                # the fix attempt and the final report. First blocked
+                # read forces edit-or-finish; a second one ends
+                # exploration and synthesizes the report now.
+                blocked_reads += 1
+                if blocked_reads >= 2:
+                    emit({"type": "exploration_cap", "step": step_number,
+                          "tool": request.tool_name,
+                          "status": "cap_reached"})
+                    break
+                observation = (
+                    f"Observation: AUDIT BUDGET REACHED. You have used "
+                    f"{read_only_steps} exploration steps; "
+                    f"'{request.tool_name}' was NOT executed. Your next "
+                    "step must be an edit (apply_patch/edit_file) fixing "
+                    "the ONE highest-impact issue with the smallest safe "
+                    'change, or {"final": "Issues found: ... Fixed: '
+                    '..."} if no safe fix is possible. No more '
+                    "reading/searching.")
+                emit({"type": "observation", "step": step_number,
+                      "tool": request.tool_name,
+                      "status": "exploration_cap",
                       "observation": observation})
                 messages.append({"role": "user", "content": observation})
                 continue
@@ -358,7 +411,15 @@ class AgentRuntime:
                     '{"final": "..."} summarizing your findings so '
                     "far and answering the question as well as you "
                     "can with what you already learned.")
-            if not read_only and not files_changed and read_only_steps >= _EXPLORATION_BUDGET:
+            if (exploration_cap is not None and not files_changed
+                    and read_only_steps >= exploration_cap):
+                reminders.append(
+                    "SYSTEM REMINDER: audit phase complete "
+                    f"({read_only_steps} exploration steps). Your NEXT "
+                    "step must be an edit fixing the ONE highest-impact "
+                    "issue, or a final report starting 'Issues found:'. "
+                    "Further reads will not be executed.")
+            elif not read_only and not files_changed and read_only_steps >= _EXPLORATION_BUDGET:
                 remaining = max_steps - step_number
                 if remaining <= 4:
                     reminders.append(
@@ -394,21 +455,22 @@ class AgentRuntime:
             return finish("completed", answer, final_answer=answer)
         emit({"type": "max_steps_reached", "step": max_steps,
               "files_changed": list(files_changed)})
-        if read_only and synthesis_provider_failed:
+        if synthesis_provider_failed and not files_changed:
             # Providers (all of them) failed during synthesis: honest
             # busy, not the generic "smaller task" failure.
             return finish("provider_error",
-                          "All providers failed during Ask synthesis.")
+                          "All providers failed during synthesis.")
         if files_changed:
             # A real change exists: callers (GitHub Fix) should still
             # commit/PR it instead of discarding the work.
             return finish("max_steps_reached",
-                          f"Stopped after {max_steps} steps without a final "
-                          f"answer, but {len(files_changed)} file(s) were "
-                          f"changed: {', '.join(files_changed)}.")
+                          "Kodra made changes to "
+                          f"{len(files_changed)} file(s) "
+                          f"({', '.join(files_changed)}) but could not "
+                          "write a final summary.")
         return finish("max_steps_reached",
-                      f"Stopped after {max_steps} steps without a final answer. "
-                      "Increase --max-steps or narrow the task.")
+                      "Kodra could not finish that in time. Try again, "
+                      "or give a smaller, more specific task.")
 
     def run_autonomous_task(self, user_task: str, provider: Optional[ModelProvider] = None, **kwargs: Any) -> AgentRunResult:
         """The full loop. Without a provider there is nothing to drive it."""

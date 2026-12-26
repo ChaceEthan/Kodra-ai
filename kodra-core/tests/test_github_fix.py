@@ -276,7 +276,7 @@ class TestRunFix(unittest.TestCase):
         client, git = FakeClient(), FakeGit(porcelain="")
         with self.assertRaises(GitHubFixError) as ctx:
             self.run_flow(client=client, git=git, issue=42)
-        self.assertIn("no changes", str(ctx.exception))
+        self.assertIn("no changes", str(ctx.exception).lower())
         self.assertNotIn("push", git.commands())
         self.assertNotIn("create_pull_request", [c[0] for c in client.calls])
 
@@ -319,6 +319,24 @@ class TestRunFix(unittest.TestCase):
             agent_runner=audit_agent, out=self.out)
         self.assertEqual(result["pr_url"], "https://github.com/owner/repo/pull/7")
         self.assertIn("Issues found:", result["summary"])
+
+    def test_broad_audit_step_exhaustion_no_internal_leak(self):
+        # Regression (2026-12-26 screenshot): the internal step message
+        # was returned as the audit report. It must become a friendly
+        # error, never a summary.
+        def tired_agent(workspace, task):
+            return SimpleNamespace(
+                status="max_steps_reached", final_answer=None,
+                message="Stopped after 20 steps without a final answer. "
+                        "Increase --max-steps or narrow the task.")
+        git = FakeGit(porcelain="")
+        with self.assertRaises(GitHubFixError) as ctx:
+            self.run_flow(git=git, agent=tired_agent,
+                          task="Audit this repository only. List the top 3 "
+                               "remaining issues and fix the most important one")
+        self.assertNotIn("--max-steps", str(ctx.exception))
+        self.assertNotIn("Stopped after", str(ctx.exception))
+        self.assertIn("could not finish that audit", str(ctx.exception))
 
     def test_provider_busy_no_changes_is_honest(self):
         def busy_agent(workspace, task):

@@ -228,18 +228,62 @@ class TestAgentLoop(unittest.TestCase):
         result = self._runtime().run_task("loop forever", provider, max_steps=3)
         self.assertEqual(result.status, "max_steps_reached")
         self.assertEqual(result.files_changed, [])
+        self.assertNotIn("--max-steps", result.message)
+        self.assertNotIn("Stopped after", result.message)
+
+    def test_audit_exploration_cap_forces_synthesis_report(self):
+        # Broad audit: model keeps exploring past the cap instead of
+        # editing. Reads past the cap are blocked and a final-only
+        # synthesis lists the issues - never 20 burned steps.
+        searches = ['{"tool": "search_code", "args": {"pattern": "p%d"}}' % i
+                    for i in range(8)]
+        provider = ScriptedProvider(searches + [
+            '{"final": "Issues found: 1. a.txt: weak. '
+            'Fixed: no safe fix applied."}'])
+        result = self._runtime().run_task(
+            "show me the issues and fix it", provider, max_steps=20,
+            exploration_cap=6, approval_callback=lambda *a: True)
+        self.assertEqual(result.status, "completed")
+        self.assertIn("Issues found:", result.final_answer)
+        self.assertLessEqual(len(provider.calls), 10)
+        self.assertTrue(any(s.get("status") == "exploration_cap"
+                            for s in result.steps))
+
+    def test_audit_cap_then_edit_still_fixes(self):
+        searches = ['{"tool": "search_code", "args": {"pattern": "p%d"}}' % i
+                    for i in range(6)]
+        provider = ScriptedProvider(searches + [
+            '{"tool": "edit_file", "args": {"relative_path": "a.txt", '
+            '"new_content": "fixed\\n"}}',
+            '{"final": "Issues found: 1. a.txt. Fixed: a.txt."}'])
+        result = self._runtime().run_task(
+            "audit and fix", provider, max_steps=20,
+            exploration_cap=6, approval_callback=lambda *a: True)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.files_changed, ["a.txt"])
+
+    def test_fix_max_steps_synthesizes_issues_report(self):
+        provider = ScriptedProvider([
+            '{"tool": "read_file", "args": {"relative_path": "a.txt"}}',
+            '{"tool": "search_code", "args": {"pattern": "hello"}}',
+            '{"final": "Issues found: 1. a.txt: hello. '
+            'Fixed: no safe fix applied."}'])
+        result = self._runtime().run_task(
+            "audit and fix", provider, max_steps=2,
+            approval_callback=lambda *a: True)
+        self.assertEqual(result.status, "completed")
+        self.assertIn("Issues found:", result.final_answer)
 
     def test_repeated_identical_call_corrected_and_not_reexecuted(self):
         read = '{"tool": "read_file", "args": {"relative_path": "a.txt"}}'
-        provider = ScriptedProvider([read, read, read, '{"final": "done"}'])
+        provider = ScriptedProvider([read, read, '{"final": "done"}'])
         result = self._runtime().run_task("fix it", provider, max_steps=10)
         self.assertEqual(result.status, "completed")
         self.assertTrue(any(s.get("status") == "loop_detected"
                             for s in result.steps))
         seen = "\n".join(m["content"] for c in provider.calls
                          for m in c["messages"])
-        self.assertIn("same 'read_file' call", seen)      # 2nd repeat
-        self.assertIn("LOOP DETECTED", seen)              # 3rd repeat
+        self.assertIn("LOOP DETECTED", seen)              # 2nd repeat blocked
 
     def test_exploration_budget_reminder_then_edit(self):
         reads = ['{"tool": "search_code", "args": {"pattern": "p%d"}}' % i
@@ -270,7 +314,7 @@ class TestAgentLoop(unittest.TestCase):
             approval_callback=lambda *a: True)
         self.assertEqual(result.status, "max_steps_reached")
         self.assertEqual(result.files_changed, ["a.txt"])
-        self.assertIn("changed", result.message)
+        self.assertIn("changes", result.message)
 
     def test_provider_error_status(self):
         provider = ScriptedProvider([])  # exhausted immediately

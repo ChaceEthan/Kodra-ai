@@ -242,8 +242,26 @@ def parse_changed_files(porcelain: str) -> List[str]:
     return files
 
 
+# Broad audit fixes: hard exploration cap so steps remain for the fix
+# attempt and the final issues report (prompt wording alone let the
+# agent explore for all 20 steps and return no report).
+_BROAD_AUDIT_EXPLORATION_CAP = 6
+
+_INTERNAL_SUMMARY_RE = re.compile(
+    r"--max-steps|max_steps|stopped after \d+ steps", re.I)
+
+
+def _safe_summary(final: Any) -> str:
+    """Agent summary for users/PR body; internal wording never leaks."""
+    text = str(final or "").strip()
+    if not text or _INTERNAL_SUMMARY_RE.search(text):
+        return ""
+    return text
+
+
 def _default_agent_runner(workspace: str, task: str, provider: ModelProvider,
-                          max_steps: int, out: Callable[[str], None]) -> Any:
+                          max_steps: int, out: Callable[[str], None],
+                          exploration_cap: Optional[int] = None) -> Any:
     """Run the existing agent loop inside the clone.
 
     Mutating tools auto-approve here and only here: the workspace is a
@@ -271,7 +289,8 @@ def _default_agent_runner(workspace: str, task: str, provider: ModelProvider,
 
     return AgentRuntime(context).run_task(
         task, provider, approval_callback=approve,
-        max_steps=max_steps, on_event=on_event)
+        max_steps=max_steps, on_event=on_event,
+        exploration_cap=exploration_cap)
 
 
 def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str] = None,
@@ -352,10 +371,16 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
         else:
             if provider is None:
                 provider = build_provider()  # KODRA_AGENT_PROVIDER
-            result = _default_agent_runner(workspace, agent_task, provider,
-                                           max_steps, out)
+            result = _default_agent_runner(
+                workspace, agent_task, provider, max_steps, out,
+                exploration_cap=(_BROAD_AUDIT_EXPLORATION_CAP
+                                 if is_broad_audit_task(task) else None))
         status = getattr(result, "status", "unknown")
-        final = getattr(result, "final_answer", None) or getattr(result, "message", "")
+        # Only a real final answer is a report/summary. The runtime
+        # message on step exhaustion is not an issues list and must
+        # never be presented as one.
+        final = _safe_summary(getattr(result, "final_answer", None))
+        message = _safe_summary(getattr(result, "message", ""))
         out(f"Agent finished ({status}).")
 
         changed = parse_changed_files(
@@ -366,7 +391,7 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
             out("Agent hit the step limit but changed files; "
                 "opening the PR with those changes.")
         if not changed:
-            report = str(final or "").strip()
+            report = final
             if status == "provider_error":
                 # Honest busy + whatever partial findings exist, not
                 # the generic "smaller task" failure.
@@ -374,6 +399,11 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
                 if report and "busy" not in report.lower():
                     detail += f" Partial findings: {report[:1500]}"
                 raise GitHubFixError(detail)
+            if status == "max_steps_reached" and not report:
+                raise GitHubFixError(
+                    "Kodra could not finish that audit this time. "
+                    "Try again in a minute, or name one area to check "
+                    "(for example auth or routes).")
             if is_broad_audit_task(task) and len(report) >= 40:
                 # Audit finished but no safe edit: the issues report
                 # IS the result - return it instead of failing.
@@ -384,8 +414,10 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
                         "last_brain": getattr(result, "last_brain", None),
                         "summary": report[:4000]}
             raise GitHubFixError(
-                f"Agent made no changes (status={status}); no PR opened. "
-                f"Agent said: {report[:300]}")
+                "Kodra made no changes, so no PR was opened. "
+                + (f"Kodra said: {(report or message)[:300]}"
+                   if (report or message) else
+                   "Try a smaller, more specific task."))
         out("Changed files:")
         for path in changed:
             out(f"  {path}")
@@ -396,8 +428,8 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
                     "dry_run": True,
                     "provider_mode": getattr(result, "provider_mode", None),
                     "last_brain": getattr(result, "last_brain", None),
-                    "summary": (f"dry-run: {len(changed)} file(s) would be committed on {branch}\n\n{str(final)[:3500]}"
-                                if str(final or "").strip()
+                    "summary": (f"dry-run: {len(changed)} file(s) would be committed on {branch}\n\n{final[:3500]}"
+                                if final
                                 else f"dry-run: {len(changed)} file(s) would be committed on {branch}")}
 
         # Final guard right before pushing: never push base/default.
@@ -422,7 +454,7 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
             f"Agent status: {status}",
         ]
         if final:
-            pr_body_lines += ["", "Agent summary:", "", str(final)[:2000]]
+            pr_body_lines += ["", "Agent summary:", "", final[:2000]]
         pr_body_lines += ["", "Changed files:"] + [f"- `{p}`" for p in changed]
         if issue is not None:
             pr_body_lines += ["", f"Fixes #{issue}"]
@@ -434,7 +466,7 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
                 "branch": branch, "dry_run": False,
                 "provider_mode": getattr(result, "provider_mode", None),
                 "last_brain": getattr(result, "last_brain", None),
-                "summary": (str(final)[:4000] if str(final or "").strip() else f"Pull request opened: {url}")}
+                "summary": (final[:4000] if final else f"Pull request opened: {url}")}
     finally:
         if keep_workspace:
             out(f"Workspace kept at {workspace}")
