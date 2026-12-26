@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
 import { GitPullRequest, Loader2 } from "lucide-react";
+import { CompactSelect } from "./CompactSelect";
 
 interface FixJob {
   job_id: string;
@@ -208,21 +209,19 @@ export const GitHubFix: React.FC = () => {
             </p>
           ) : !manualRepo && repos.length > 0 ? (
             <>
-              <select
-                className={inputClass}
+              <CompactSelect
+                ariaLabel="Repository"
+                placeholder="Select a repository…"
+                searchPlaceholder="Search repositories…"
                 value={repo}
-                onChange={(e) => setRepo(e.target.value)}
-                aria-label="Repository"
-              >
-                <option value="">Select a repository…</option>
-                {repos.map((r) => (
-                  <option key={r.full_name} value={r.full_name}>
-                    {r.full_name}
-                    {r.private ? " (private)" : ""}
-                    {r.default_branch ? ` · ${r.default_branch}` : ""}
-                  </option>
-                ))}
-              </select>
+                onChange={setRepo}
+                options={repos.map((r) => ({
+                  value: r.full_name,
+                  title: r.full_name.split("/").pop() || r.full_name,
+                  subtitle: `${r.full_name.split("/")[0]}${r.default_branch ? ` · ${r.default_branch}` : ""}`,
+                  locked: r.private,
+                }))}
+              />
               <button
                 type="button"
                 onClick={() => setManualRepo(true)}
@@ -312,22 +311,18 @@ export const GitHubFix: React.FC = () => {
               No open issues in this repo — describe a task above.
             </p>
           ) : (
-            <select
-              className={inputClass}
+            <CompactSelect
+              ariaLabel="Issue"
+              placeholder="No issue — use the task above"
+              searchPlaceholder="Search issues…"
               value={issue}
-              onChange={(e) => {
-                setIssue(e.target.value);
-                if (e.target.value) setTask("");
-              }}
-              aria-label="Issue"
-            >
-              <option value="">No issue — use the task above</option>
-              {issues.map((i) => (
-                <option key={i.number} value={String(i.number)}>
-                  #{i.number} {i.title}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => { setIssue(v); if (v) setTask(""); }}
+              options={issues.map((i) => ({
+                value: String(i.number),
+                title: `#${i.number}`,
+                subtitle: i.title,
+              }))}
+            />
           )}
           {issue && (
             <p className="mt-1 text-xs text-slate-500">

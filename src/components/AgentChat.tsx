@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Bot, Plus, ShieldAlert } from "lucide-react";
+import { ArrowUp, Plus, ShieldAlert } from "lucide-react";
+import { KodraLogo } from "./KodraLogo";
 import { visibleTools } from "../tools";
 
 export type AgentMode = "ask" | "run";
@@ -122,9 +123,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
         <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
           {empty ? (
             <div className="flex min-h-[55vh] flex-col items-center justify-center py-10 text-center">
-              <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10">
-                <Bot className="h-7 w-7 text-cyan-400" />
-              </div>
+              <KodraLogo className="mb-5 h-16 w-16" />
               <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
                 Muraho! How can Kodra help?
               </h2>
@@ -156,9 +155,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
                   </div>
                   {/* Kodra message: plain text, no bubble */}
                   <div className="flex gap-3">
-                    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10">
-                      <Bot className="h-4 w-4 text-cyan-400" />
-                    </div>
+                    <KodraLogo className="mt-0.5 h-7 w-7" />
                     <div className="min-w-0 flex-1 pt-0.5">
                       {entry.error ? (
                         <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-red-300">
@@ -196,9 +193,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
 
               {loading && (
                 <div className="flex gap-3">
-                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-cyan-500/25 bg-cyan-500/10">
-                    <Bot className="h-4 w-4 text-cyan-400" />
-                  </div>
+                  <KodraLogo className="mt-0.5 h-7 w-7" />
                   <div className="flex items-center gap-1.5 pt-2">
                     {[0, 1, 2].map((d) => (
                       <span
