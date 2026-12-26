@@ -566,7 +566,7 @@ def github_fix_start(req: GitHubFixReq, request: Request,
     if denied is not None:
         return denied
 
-    def metered_runner(repo, issue, task, dry_run, token, out):
+    def metered_runner(repo, issue, task, dry_run, auto_merge, token, out):
         from agent.github_fix import run_fix_detailed
         from agent.providers import build_provider
         from server.usage_meter import MeteringProvider
@@ -574,6 +574,7 @@ def github_fix_start(req: GitHubFixReq, request: Request,
         try:
             return run_fix_detailed(
                 repo, issue=issue, task=task, dry_run=dry_run,
+                auto_merge=auto_merge,
                 token=token, provider=metered, out=out)
         finally:
             _settle_app_credits(meter_user, "github_fix",
@@ -581,7 +582,7 @@ def github_fix_start(req: GitHubFixReq, request: Request,
 
     try:
         job = start_job(req.repo, issue=req.issue, task=req.task,
-                        dry_run=req.dry_run,
+                        dry_run=req.dry_run, auto_merge=req.auto_merge,
                         runner=metered_runner if meter_user else None)
     except GitHubTokenMissingError as e:
         _settle_app_credits(meter_user, "github_fix", 0.0, refund=True)

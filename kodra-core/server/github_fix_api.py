@@ -32,8 +32,9 @@ from agent.github_fix import (
     run_fix_detailed,
 )
 
-# Runner: (repo, issue, task, dry_run, token, out) -> result dict with
-# pr_url / changed_files / branch / dry_run / summary.
+# Runner: (repo, issue, task, dry_run, auto_merge, token, out) -> result
+# dict with pr_url / changed_files / branch / dry_run / auto_merge /
+# merged / merge_commit / merge_error / summary.
 Runner = Callable[..., Dict[str, Any]]
 
 _lock = threading.Lock()
@@ -126,10 +127,10 @@ def list_issues(repo: str, token: Optional[str] = None,
 
 
 def _default_runner(repo: str, issue: Optional[int], task: Optional[str],
-                    dry_run: bool, token: str,
+                    dry_run: bool, auto_merge: bool, token: str,
                     out: Callable[[str], None]) -> Dict[str, Any]:
     return run_fix_detailed(repo, issue=issue, task=task, dry_run=dry_run,
-                            token=token, out=out)
+                            auto_merge=auto_merge, token=token, out=out)
 
 
 def _safe_summary(summary: Optional[str]) -> Optional[str]:
@@ -152,6 +153,10 @@ def _public(job: Dict[str, Any]) -> Dict[str, Any]:
         "issue": job["issue"],
         "task": job["task"],
         "dry_run": job["dry_run"],
+        "auto_merge": job.get("auto_merge", False),
+        "merged": job.get("merged", False),
+        "merge_commit": job.get("merge_commit"),
+        "merge_error": job.get("merge_error"),
         "pr_url": job["pr_url"],
         "changed_files": list(job["changed_files"]),
         "branch": job["branch"],
@@ -184,6 +189,7 @@ def validate_request(repo: str, issue: Optional[int],
 
 def start_job(repo: str, issue: Optional[int] = None,
               task: Optional[str] = None, dry_run: bool = False,
+              auto_merge: bool = False,
               runner: Optional[Runner] = None,
               token: Optional[str] = None,
               synchronous: bool = False) -> Dict[str, Any]:
@@ -211,6 +217,9 @@ def start_job(repo: str, issue: Optional[int] = None,
         job: Dict[str, Any] = {
             "job_id": job_id, "status": "queued", "repo": repo,
             "issue": issue, "task": cleaned_task, "dry_run": bool(dry_run),
+            # Auto-merge is per-task opt-in; never with a dry run.
+            "auto_merge": bool(auto_merge) and not dry_run,
+            "merged": False, "merge_commit": None, "merge_error": None,
             "pr_url": None, "changed_files": [], "branch": None,
             "summary": None, "error": None, "log": [],
             "provider_mode": None, "last_brain": None,
@@ -231,10 +240,14 @@ def start_job(repo: str, issue: Optional[int] = None,
 
         try:
             result = (runner or _default_runner)(
-                repo, issue, cleaned_task, bool(dry_run), server_token, out)
+                repo, issue, cleaned_task, bool(dry_run),
+                job["auto_merge"], server_token, out)
             with _lock:
                 job["status"] = "done"
                 job["pr_url"] = result.get("pr_url")
+                job["merged"] = bool(result.get("merged"))
+                job["merge_commit"] = result.get("merge_commit")
+                job["merge_error"] = result.get("merge_error")
                 job["changed_files"] = list(result.get("changed_files") or [])
                 job["branch"] = result.get("branch")
                 job["summary"] = result.get("summary")

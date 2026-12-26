@@ -68,7 +68,13 @@ usually `main`), `--max-steps N` (default 20), `--model <name>`,
 temporary clone to inspect it).
 
 On success it prints the pull request URL. Review the diff on GitHub
-and merge it yourself — Kodra never merges.
+and merge it yourself. Kodra merges only when you explicitly enable
+auto-merge for that one task (`--auto-merge` on the CLI, or
+**Open PR + Auto-merge** in the chat chip): then the PR is
+squash-merged into the base branch right after opening, without
+review. Auto-merge is off by default, never applies to a dry run,
+and is cleared after each task; if the merge fails (conflicts or
+checks) the PR stays open for your review.
 
 ## Safety notes
 
@@ -87,7 +93,7 @@ The same flow lives inside the Kodra chat — there is no separate
 GitHub Fix page. Tap **+** in the composer (or **Fix a GitHub repo**
 in the sidebar), pick a repository from the chip that attaches above
 the composer (loaded with the server token; typing `owner/name`
-manually is still available), choose **Dry run** or **Open PR** on
+manually is still available), choose **Dry run**, **Open PR**, or **Open PR + Auto-merge** on
 the chip, describe the task in the chat, and send. Kodra runs the
 job on the server and reports progress, changed files, and the
 opened PR as chat messages; the result stays in the chat history.
@@ -107,7 +113,7 @@ required, 503 if `GITHUB_TOKEN` is unset).
 `GET /api/github/issues?repo=owner/name` lists that repo's open
 issues (`number`, `title`, `updated_at`; pull requests excluded;
 same auth/503, 422 for a malformed repo).
-`POST /api/github/fix` `{repo, issue?, task?, dry_run}` (API key
+`POST /api/github/fix` `{repo, issue?, task?, dry_run, auto_merge}` (API key
 required, 202 + job id; 409 if a job is already running, 503 if
 `GITHUB_TOKEN` is unset), then poll `GET /api/github/fix/{job_id}`
 for `queued|running|done|error`, the PR URL, and changed files. Jobs

@@ -22,8 +22,9 @@ TOKEN = "ghp_testtokennotreal123"
 class FakeClient:
     """Records API calls; returns canned repo/issue/PR payloads."""
 
-    def __init__(self, issue_payload=None):
+    def __init__(self, issue_payload=None, merge_error=None):
         self.calls = []
+        self.merge_error = merge_error
         self.issue_payload = issue_payload or {
             "title": "Login crashes on empty password",
             "body": "Steps: submit login with empty password. Expected: error message.",
@@ -40,7 +41,15 @@ class FakeClient:
 
     def create_pull_request(self, owner, name, title, body, head, base):
         self.calls.append(("create_pull_request", owner, name, title, body, head, base))
-        return {"html_url": f"https://github.com/{owner}/{name}/pull/7"}
+        return {"html_url": f"https://github.com/{owner}/{name}/pull/7",
+                "number": 7}
+
+    def merge_pull_request(self, owner, name, number):
+        self.calls.append(("merge_pull_request", owner, name, number))
+        if self.merge_error:
+            raise GitHubFixError(self.merge_error)
+        return {"merged": True, "sha": "mergecommit123",
+                "message": "Pull Request successfully merged"}
 
 
 class FakeGit:
@@ -470,6 +479,43 @@ class TestCli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("GITHUB_TOKEN", "\n".join(lines))
 
+
+
+
+class TestAutoMerge(unittest.TestCase):
+    def _run(self, client, **kwargs):
+        return github_fix.run_fix_detailed(
+            "o/r", task="fix the crash", token=TOKEN, client=client,
+            git_runner=FakeGit(), agent_runner=fake_agent,
+            out=lambda line: None, **kwargs)
+
+    def test_auto_merge_merges_after_pr(self):
+        client = FakeClient()
+        result = self._run(client, auto_merge=True)
+        self.assertTrue(result["merged"])
+        self.assertEqual(result["merge_commit"], "mergecommit123")
+        self.assertIn("Merged into main", result["summary"])
+        self.assertIn(("merge_pull_request", "o", "r", 7), client.calls)
+
+    def test_no_auto_merge_by_default(self):
+        client = FakeClient()
+        result = self._run(client)
+        self.assertFalse(result["merged"])
+        self.assertNotIn("merge_pull_request", [c[0] for c in client.calls])
+        self.assertIn("Pull request opened", result["summary"])
+
+    def test_auto_merge_failure_leaves_pr_open(self):
+        client = FakeClient(merge_error="HTTP 405 not mergeable")
+        result = self._run(client, auto_merge=True)
+        self.assertFalse(result["merged"])
+        self.assertEqual(result["pr_url"], "https://github.com/o/r/pull/7")
+        self.assertIn("left open for your review", result["summary"])
+
+    def test_auto_merge_never_with_dry_run(self):
+        client = FakeClient()
+        result = self._run(client, dry_run=True, auto_merge=True)
+        self.assertFalse(result["auto_merge"])
+        self.assertNotIn("merge_pull_request", [c[0] for c in client.calls])
 
 if __name__ == "__main__":
     unittest.main()

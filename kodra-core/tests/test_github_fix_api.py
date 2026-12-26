@@ -7,11 +7,13 @@ from unittest import mock
 from server import github_fix_api as api
 
 
-def ok_runner(repo, issue, task, dry_run, token, out):
+def ok_runner(repo, issue, task, dry_run, auto_merge, token, out):
     out(f"working on {repo} with token {token}")
     return {"pr_url": None if dry_run else "https://github.com/o/r/pull/9",
             "changed_files": ["a.py"], "branch": "kodra/fix-issue-1",
-            "dry_run": dry_run, "summary": "done"}
+            "dry_run": dry_run, "auto_merge": auto_merge,
+            "merged": bool(auto_merge), "merge_commit": "abc123" if auto_merge else None,
+            "merge_error": None, "summary": "done"}
 
 
 class GitHubFixApiTests(unittest.TestCase):
@@ -37,6 +39,20 @@ class GitHubFixApiTests(unittest.TestCase):
         self.assertIsNone(job["pr_url"])
         self.assertTrue(job["dry_run"])
 
+    def test_auto_merge_job_reports_merged(self):
+        job = api.start_job("o/r", task="fix it", auto_merge=True,
+                            runner=ok_runner, token="t", synchronous=True)
+        self.assertTrue(job["auto_merge"])
+        self.assertTrue(job["merged"])
+        self.assertEqual(job["merge_commit"], "abc123")
+
+    def test_auto_merge_never_with_dry_run(self):
+        job = api.start_job("o/r", task="fix it", dry_run=True,
+                            auto_merge=True, runner=ok_runner, token="t",
+                            synchronous=True)
+        self.assertFalse(job["auto_merge"])
+        self.assertFalse(job["merged"])
+
     def test_missing_token_raises_503_error(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(api.GitHubTokenMissingError):
@@ -53,10 +69,10 @@ class GitHubFixApiTests(unittest.TestCase):
     def test_second_job_while_running_is_busy(self):
         started, release = threading.Event(), threading.Event()
 
-        def slow(repo, issue, task, dry_run, token, out):
+        def slow(repo, issue, task, dry_run, auto_merge, token, out):
             started.set()
             release.wait(5)
-            return ok_runner(repo, issue, task, dry_run, token, out)
+            return ok_runner(repo, issue, task, dry_run, auto_merge, token, out)
 
         job = api.start_job("o/r", issue=1, runner=slow, token="t")
         self.assertTrue(started.wait(5))
@@ -74,7 +90,7 @@ class GitHubFixApiTests(unittest.TestCase):
         self.assertEqual(job2["status"], "done")
 
     def test_runner_error_is_redacted(self):
-        def boom(repo, issue, task, dry_run, token, out):
+        def boom(repo, issue, task, dry_run, auto_merge, token, out):
             raise RuntimeError(f"failed with {token}")
 
         job = api.start_job("o/r", issue=1, runner=boom,

@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Eye,
+  GitMerge,
   GitPullRequest,
   Loader2,
   X,
@@ -27,6 +28,10 @@ export interface FixJob {
   issue: number | null;
   task: string | null;
   dry_run: boolean;
+  auto_merge?: boolean;
+  merged?: boolean;
+  merge_commit?: string | null;
+  merge_error?: string | null;
   pr_url: string | null;
   changed_files: string[];
   branch: string | null;
@@ -47,6 +52,10 @@ export interface GitHubFixState {
   jobId?: string;
   repo: string;
   dryRun: boolean;
+  autoMerge?: boolean;
+  merged?: boolean;
+  mergeCommit?: string | null;
+  mergeError?: string | null;
   status: "starting" | "queued" | "running" | "done" | "error";
   prUrl?: string | null;
   changedFiles?: string[];
@@ -61,6 +70,10 @@ export function fixStateFromJob(job: FixJob): GitHubFixState {
     jobId: job.job_id,
     repo: job.repo,
     dryRun: job.dry_run,
+    autoMerge: !!job.auto_merge,
+    merged: !!job.merged,
+    mergeCommit: job.merge_commit ?? null,
+    mergeError: job.merge_error ?? null,
     status: job.status,
     prUrl: job.pr_url,
     changedFiles: job.changed_files ?? [],
@@ -84,6 +97,8 @@ interface RepoAttachBarProps {
   onRepoChange: (repo: string) => void;
   dryRun: boolean;
   onDryRunChange: (dryRun: boolean) => void;
+  autoMerge: boolean;
+  onAutoMergeChange: (autoMerge: boolean) => void;
   onRemove: () => void;
   disabled?: boolean;
 }
@@ -93,6 +108,8 @@ export const RepoAttachBar: React.FC<RepoAttachBarProps> = ({
   onRepoChange,
   dryRun,
   onDryRunChange,
+  autoMerge,
+  onAutoMergeChange,
   onRemove,
   disabled,
 }) => {
@@ -142,7 +159,7 @@ export const RepoAttachBar: React.FC<RepoAttachBarProps> = ({
         </button>
       </div>
 
-      <div className="mt-2.5 flex items-start gap-2">
+      <div className="mt-2.5 flex flex-col gap-2">
         <div className="min-w-0 flex-1">
           {loading ? (
             <p className="flex items-center gap-2 px-1 py-2.5 text-sm text-slate-400">
@@ -176,33 +193,57 @@ export const RepoAttachBar: React.FC<RepoAttachBarProps> = ({
           )}
         </div>
 
-        {/* Dry-run toggle chip */}
-        <button
-          type="button"
-          onClick={() => onDryRunChange(!dryRun)}
-          disabled={disabled}
-          aria-pressed={dryRun}
-          title={
-            dryRun
-              ? "Dry run: preview changed files only — no branch, no PR. Tap to open a PR instead."
-              : "Kodra will open a pull request. Tap for a dry-run preview instead."
-          }
-          className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
-            dryRun
-              ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
-              : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300"
-          }`}
-        >
-          {dryRun ? <Eye className="h-3.5 w-3.5" /> : <GitPullRequest className="h-3.5 w-3.5" />}
-          {dryRun ? "Dry run" : "Open PR"}
-        </button>
+        {/* Mode: Dry run / Open PR / Open PR + Auto-merge */}
+        <div className="flex shrink-0 flex-wrap gap-1.5" role="group" aria-label="Fix mode">
+          {([
+            { key: "dry", label: "Dry run", Icon: Eye },
+            { key: "pr", label: "Open PR", Icon: GitPullRequest },
+            { key: "auto", label: "Open PR + Auto-merge", Icon: GitMerge },
+          ] as const).map(({ key, label, Icon }) => {
+            const selected = key === "dry" ? dryRun : key === "auto" ? !dryRun && autoMerge : !dryRun && !autoMerge;
+            return (
+              <button
+                key={key}
+                type="button"
+                disabled={disabled}
+                aria-pressed={selected}
+                title={
+                  key === "dry"
+                    ? "Preview changed files only — no branch, no PR."
+                    : key === "auto"
+                      ? "Kodra will merge into main without review."
+                      : "Kodra opens a pull request for your review."
+                }
+                onClick={() => {
+                  if (key === "dry") { onDryRunChange(true); onAutoMergeChange(false); }
+                  else if (key === "auto") { onDryRunChange(false); onAutoMergeChange(true); }
+                  else { onDryRunChange(false); onAutoMergeChange(false); }
+                }}
+                className={`flex items-center gap-1.5 rounded-full border px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
+                  selected
+                    ? key === "dry"
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                      : key === "auto"
+                        ? "border-red-500/50 bg-red-500/10 text-red-300"
+                        : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300"
+                    : "border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
         <p className="text-[11px] text-slate-500">
           {dryRun
             ? "Preview only — no branch, no PR."
-            : "Kodra opens a pull request for your review. Nothing is pushed to the main branch."}
+            : autoMerge
+              ? "Warning: Kodra will merge into main without review."
+              : "Kodra opens a pull request for your review. Nothing is pushed to the main branch."}
         </p>
         {!loading && repos.length > 0 && (
           <button
@@ -268,12 +309,18 @@ export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({
           {fix.status === "running" &&
             (fix.dryRun
               ? `Working on ${fix.repo} — cloning and previewing the fix…`
-              : `Working on ${fix.repo} — cloning, fixing, opening a pull request…`)}
+              : fix.autoMerge
+                ? `Working on ${fix.repo} — cloning, fixing, opening a pull request and merging it…`
+                : `Working on ${fix.repo} — cloning, fixing, opening a pull request…`)}
           {fix.status === "done" &&
             (fix.dryRun
               ? `Preview complete for ${fix.repo} — no branch or PR was created.`
-              : fix.prUrl
-                ? `Done — pull request opened for ${fix.repo}, ready for your review.`
+              : fix.merged
+                ? `Done — merged into main for ${fix.repo}.`
+                : fix.prUrl
+                  ? fix.autoMerge
+                    ? `Done — pull request opened for ${fix.repo}, but auto-merge could not complete, so it is waiting for your review.`
+                    : `Done — pull request opened for ${fix.repo}, ready for your review.`
                 : fix.changedFiles && fix.changedFiles.length > 0
                   ? `Kodra changed files in ${fix.repo} but no pull request was opened — please try again.`
                   : `Audit complete for ${fix.repo} — no files were changed, so no pull request was opened. Issues found are below.`)}
@@ -322,6 +369,9 @@ export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({
       )}
       {fix.branch && (
         <p className="break-all font-mono text-[11px] text-slate-500">Branch: {fix.branch}</p>
+      )}
+      {fix.merged && fix.mergeCommit && (
+        <p className="break-all font-mono text-[11px] text-slate-500">Merge commit: {fix.mergeCommit}</p>
       )}
 
       {developerMode && fix.log && fix.log.length > 0 && (

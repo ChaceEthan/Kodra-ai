@@ -39,3 +39,4 @@ class GitHubFixReq(BaseModel):
     issue: Optional[int] = Field(default=None, ge=1)
     task: Optional[str] = Field(default=None, max_length=4000)
     dry_run: bool = False
+    auto_merge: bool = False
