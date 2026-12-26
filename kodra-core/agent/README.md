@@ -6,8 +6,14 @@ is implemented and tested, with a CLI. Brain selection is
 `KODRA_AGENT_PROVIDER=gemini|kodra|hybrid` (default `gemini`):
 `kodra` uses the loaded KodraGPT checkpoint in the tool-trajectory
 format (experimental — 256-token context, ~5.85M params, strict JSON
-validation), `hybrid` tries KodraGPT first and falls back to Gemini on
-invalid JSON / no checkpoint / context overflow. Responses and
+validation), `hybrid` tries KodraGPT first and then the external
+fallback chain on invalid JSON / no checkpoint / context overflow.
+In `gemini` and `hybrid` modes the external chain is
+**Gemini → Groq → OpenRouter** (only configured keys; HTTP 429/quota
+moves to the next brain). Free keys: console.groq.com
+(`GROQ_API_KEY`/`GROQ_MODEL`, default `llama-3.3-70b-versatile`),
+openrouter.ai (`OPENROUTER_API_KEY`/`OPENROUTER_MODEL`, default
+`meta-llama/llama-3.3-70b-instruct:free`). Responses and
 `GET /api/agent/status` report `provider_mode` and which brain answered
 last (`last_brain` / `last_brain_used`). See `TOOL_TRAINING.md` for the
 eval gates before trusting local mode.
@@ -51,7 +57,7 @@ changes do not survive redeploys/restarts.
 | `tool_registry.py` | Catalog of the tools, mutating flags, and argument specs shared by the planner prompt and CLI |
 | `permissions.py` | `PermissionPolicy` - the single place that decides ALLOW / REQUIRES_APPROVAL / DENY for a tool call |
 | `context.py` | `AgentContext` - shared state container (workspace, tools, permissions) |
-| `providers.py` | Pluggable brains: `GeminiProvider`, `KodraLocalProvider` (strict JSON steps), `HybridProvider` (local → Gemini fallback), `ScriptedProvider` (tests) |
+| `providers.py` | Pluggable brains: `GeminiProvider`, `GroqProvider`/`OpenRouterProvider` (OpenAI-compatible free fallbacks), `KodraLocalProvider` (strict JSON steps), `FallbackChainProvider`/`HybridProvider` (KodraGPT → Gemini → Groq → OpenRouter), `ScriptedProvider` (tests) |
 | `local_kodra.py` | Local wiring: backend-registered shared model, else lazy disk-checkpoint singleton (torch imported lazily) |
 | `planner.py` | Parses one JSON step per model reply (`{"tool": ...}` or `{"final": ...}`), tolerating fences/prose; builds the system prompt |
 | `runtime.py` | `AgentRuntime.run_task()` - the full loop with approval callback, step events, planner-error recovery, and a step bound. `call_tool()` still dispatches single tools directly |

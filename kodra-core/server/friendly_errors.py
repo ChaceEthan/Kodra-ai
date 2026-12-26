@@ -17,7 +17,7 @@ NO_ACCESS = "You don't have access to do that. Check your key and try again."
 FIX_FAILED = "Kodra couldn't finish that fix. Try a smaller, more specific task."
 
 _INTERNAL = re.compile(
-    r"gemini|fallback|kodragpt|provider|finishreason|malformed|quota|"
+    r"gemini|groq|openrouter|llama|fallback|kodragpt|provider|finishreason|malformed|quota|"
     r"token|window|api[_ ]?key|github_token|traceback|http \d{3}|"
     r"render|checkpoint|brain|local step|empty response|rate.?limit",
     re.IGNORECASE,

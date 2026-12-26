@@ -8,7 +8,10 @@ for `--task`), and you merge the PR yourself.
 
 The agent brain is `KODRA_AGENT_PROVIDER=gemini` by default, `kodra`
 for the experimental local checkpoint, or `hybrid` (KodraGPT first,
-Gemini fallback on invalid JSON / no checkpoint / context overflow).
+then external fallback). In `gemini` and `hybrid` modes the external
+brains form a fallback chain — **Gemini → Groq → OpenRouter** (only
+providers whose key is set) — so a Gemini free-tier quota failure
+(HTTP 429) moves on instead of failing the fix.
 Job results report `provider_mode` and `last_brain`. Mutating agent tools are
 auto-approved **only inside the temporary clone**; `run_terminal`
 stays disabled. If the agent makes no changes, no PR is opened.
@@ -32,6 +35,15 @@ repository you want Kodra to fix:
 
 **Gemini key** — your existing Google AI Studio key (`GEMINI_API_KEY`),
 same as the Agent CLI / Agent Chat.
+
+**Groq / OpenRouter keys (optional, free)** — fallbacks for when the
+Gemini free quota runs out. Get a free key at
+[console.groq.com](https://console.groq.com) (`GROQ_API_KEY`, default
+model `llama-3.3-70b-versatile`, override with `GROQ_MODEL`) and/or
+[openrouter.ai](https://openrouter.ai) (`OPENROUTER_API_KEY`, default
+model `meta-llama/llama-3.3-70b-instruct:free`, override with
+`OPENROUTER_MODEL`). Add whichever you create to Render →
+**Environment** (same place as `GEMINI_API_KEY`); never commit them.
 
 ## 2. Run it
 
@@ -83,7 +95,9 @@ opened PR as chat messages; the result stays in the chat history.
 
 Server setup (once): in Render → your Kodra service → **Environment**,
 add `GITHUB_TOKEN` with the fine-grained PAT from step 1 above
-(`GEMINI_API_KEY` and `KODRA_API_KEY` are already there), then let it
+(`GEMINI_API_KEY` and `KODRA_API_KEY` are already there; optionally
+also `GROQ_API_KEY` / `OPENROUTER_API_KEY` for quota fallback), then
+let it
 redeploy. The dashboard asks for `KODRA_API_KEY` once, like Agent Run
 mode. The GitHub token never goes through the browser.
 

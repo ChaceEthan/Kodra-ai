@@ -21,10 +21,25 @@ services:
       # Render during Blueprint setup; stored only in Render.
       - key: GEMINI_API_KEY
         sync: false
+      # Optional free-tier fallbacks when Gemini quota is exhausted:
+      # Gemini -> Groq -> OpenRouter (only set keys join the chain).
+      # Free keys: console.groq.com / openrouter.ai. Entered in
+      # Render -> Environment only; never commit real keys here.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      # Optional model overrides (defaults: llama-3.3-70b-versatile /
+      # meta-llama/llama-3.3-70b-instruct:free).
+      # - key: GROQ_MODEL
+      #   value: llama-3.3-70b-versatile
+      # - key: OPENROUTER_MODEL
+      #   value: meta-llama/llama-3.3-70b-instruct:free
       - key: KODRA_AGENT_MODEL
         value: gemini-3.5-flash-lite
       # Agent brain: gemini (default) | kodra (experimental local
-      # checkpoint) | hybrid (KodraGPT first, Gemini fallback).
+      # checkpoint) | hybrid (KodraGPT first, external fallback chain
+      # Gemini -> Groq -> OpenRouter).
       - key: KODRA_AGENT_PROVIDER
         value: gemini
       # Fine-grained PAT for the dashboard GitHub Fix tab (Contents +
