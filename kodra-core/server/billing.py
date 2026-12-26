@@ -351,6 +351,12 @@ def create_checkout_session(config: Dict[str, Any], claims: ClaimStore,
         raise PublicApiError(
             401, "login_required",
             "Log in to Kodra first, then subscribe.")
+    if user.get("email_verified") is False:
+        raise PublicApiError(
+            403, "email_not_verified",
+            "Verify your email first, then subscribe. "
+            "Tap Resend verification email in Kodra and click "
+            "the link we send you.")
     if not isinstance(payload, dict):
         raise PublicApiError(400, "invalid_body",
                              "Request body must be a JSON object.")

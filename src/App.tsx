@@ -13,8 +13,9 @@ import { TestRunner } from "./components/TestRunner";
 import { AgentChat, type AgentMode, type EntriesUpdate } from "./components/AgentChat";
 import { ApiPage } from "./components/ApiPage";
 import { AccountModal } from "./components/AccountModal";
+import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages";
 import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, TermsPage, type PublicRoute } from "./components/PublicPages";
-import { fetchMe, logout, planLabel, type KodraUser } from "./account";
+import { fetchMe, logout, planLabel, resendVerification, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
 import {
   loadActiveConversationId,
@@ -93,6 +94,8 @@ export default function App() {
       "/privacy": "Privacy Policy — Kodra",
       "/refund": "Refund & Cancellation — Kodra",
       "/contact": "Contact — Kodra",
+      "/verify-email": "Verify your email — Kodra",
+      "/reset-password": "Reset your password — Kodra",
     };
     document.title = titles[path] ?? titles["/"];
   }, [path]);
@@ -118,6 +121,17 @@ export default function App() {
       window.removeEventListener("orientationchange", apply);
     };
   }, []);
+
+  const [verifyBannerState, setVerifyBannerState] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const resendVerify = async () => {
+    setVerifyBannerState("sending");
+    try {
+      await resendVerification();
+      setVerifyBannerState("sent");
+    } catch {
+      setVerifyBannerState("error");
+    }
+  };
 
   const refreshUser = async () => {
     setUser(await fetchMe());
@@ -372,6 +386,18 @@ export default function App() {
     );
   }
 
+  if (path === "/verify-email" || path === "/reset-password") {
+    return (
+      <div className="kodra-app-shell overflow-hidden bg-[#161616] font-sans antialiased selection:bg-cyan-500/30">
+        {path === "/verify-email" ? (
+          <VerifyEmailPage onNavigate={navigate} />
+        ) : (
+          <ResetPasswordPage onNavigate={navigate} />
+        )}
+      </div>
+    );
+  }
+
   if (showPublic) {
     return (
       <div className="kodra-app-shell overflow-hidden bg-[#161616] font-sans antialiased selection:bg-cyan-500/30">
@@ -480,6 +506,27 @@ export default function App() {
             </>
           )}
         </header>
+
+        {user && user.email_verified === false && (
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-800/50 bg-amber-950/40 px-4 py-2.5 text-sm text-amber-200">
+            <span>Verify your email to unlock subscriptions and link your API plan.</span>
+            <button
+              type="button"
+              onClick={resendVerify}
+              disabled={verifyBannerState === "sending" || verifyBannerState === "sent"}
+              className="font-semibold text-amber-100 underline underline-offset-2 hover:text-white disabled:opacity-60"
+            >
+              {verifyBannerState === "sending"
+                ? "Sending…"
+                : verifyBannerState === "sent"
+                  ? "Verification email sent"
+                  : "Resend verification email"}
+            </button>
+            {verifyBannerState === "error" && (
+              <span className="text-red-300">Could not send. Try again in a minute.</span>
+            )}
+          </div>
+        )}
 
         {/* Main */}
         <main className="min-h-0 flex-1">

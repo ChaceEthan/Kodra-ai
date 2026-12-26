@@ -158,6 +158,8 @@ export const SPA_PUBLIC_ROUTES = [
   "/privacy",
   "/refund",
   "/contact",
+  "/verify-email",
+  "/reset-password",
 ] as const;
 
 export function isSpaRoute(pathname: string): boolean {

@@ -72,3 +72,12 @@ services:
         sync: false
       - key: PADDLE_PRICE_APP_TEAM
         sync: false
+      # Email verification + password reset via Resend (BILLING.md).
+      # Without RESEND_API_KEY email is disabled and nobody is
+      # locked out. Key goes in Render -> Environment only.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: Kodra <onboarding@resend.dev>
+      - key: APP_BASE_URL
+        value: https://kodra-ai.onrender.com

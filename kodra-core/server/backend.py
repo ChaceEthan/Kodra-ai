@@ -970,6 +970,50 @@ def auth_logout(request: Request):
     return {"success": True}
 
 
+
+@app.post("/api/auth/verify-email")
+def auth_verify_email(payload: Dict[str, Any] = Body(default={})):
+    from server.public_api import PublicApiError
+
+    try:
+        return _get_accounts().verify_email(payload.get("token"))
+    except PublicApiError as e:
+        return _public_error(e)
+
+
+@app.post("/api/auth/resend-verification")
+def auth_resend_verification(request: Request):
+    from server.public_api import PublicApiError
+
+    try:
+        return _get_accounts().resend_verification(
+            _session_user(request), ip=_client_ip(request))
+    except PublicApiError as e:
+        return _public_error(e)
+
+
+@app.post("/api/auth/forgot-password")
+def auth_forgot_password(request: Request,
+                         payload: Dict[str, Any] = Body(default={})):
+    from server.public_api import PublicApiError
+
+    try:
+        return _get_accounts().forgot_password(
+            payload.get("email"), ip=_client_ip(request))
+    except PublicApiError as e:
+        return _public_error(e)
+
+
+@app.post("/api/auth/reset-password")
+def auth_reset_password(payload: Dict[str, Any] = Body(default={})):
+    from server.public_api import PublicApiError
+
+    try:
+        return _get_accounts().reset_password(
+            payload.get("token"), payload.get("password"))
+    except PublicApiError as e:
+        return _public_error(e)
+
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     from server.public_api import PublicApiError
