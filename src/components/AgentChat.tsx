@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
 import { ArrowUp, Bot, Plus, ShieldAlert } from "lucide-react";
-import { TOOLS } from "../tools";
+import { visibleTools } from "../tools";
 
 export type AgentMode = "ask" | "run";
 
@@ -35,6 +35,7 @@ interface AgentChatProps {
   entries: ChatEntry[];
   onEntriesChange: (entries: ChatEntry[]) => void;
   mode: AgentMode;
+  developerMode: boolean;
   onOpenTool: (id: string) => void;
 }
 
@@ -49,7 +50,7 @@ function toolsUsed(steps: AgentStep[]): string[] {
   return steps.filter((s) => s.type === "tool_request" && s.tool).map((s) => s.tool as string);
 }
 
-export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, mode, onOpenTool }) => {
+export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, mode, developerMode, onOpenTool }) => {
   const [task, setTask] = useState("");
   const [approveMutations, setApproveMutations] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -248,7 +249,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
                     Tools
                   </p>
                   <ul className="max-h-[50vh] overflow-y-auto pb-2">
-                    {TOOLS.map((tool) => {
+                    {visibleTools(developerMode).map((tool) => {
                       const Icon = tool.icon;
                       return (
                         <li key={tool.id}>

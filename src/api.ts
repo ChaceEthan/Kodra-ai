@@ -9,7 +9,7 @@
  */
 const API_KEY_STORAGE_KEY = "kodra_api_key";
 
-function storedApiKey(): string | null {
+export function storedApiKey(): string | null {
   try {
     return window.localStorage.getItem(API_KEY_STORAGE_KEY);
   } catch {
@@ -17,12 +17,32 @@ function storedApiKey(): string | null {
   }
 }
 
-function storeApiKey(key: string): void {
+export function storeApiKey(key: string): void {
   try {
     window.localStorage.setItem(API_KEY_STORAGE_KEY, key);
   } catch {
     // Storage unavailable (private mode etc.) - the retry below still
     // uses the entered key for this request.
+  }
+}
+
+/**
+ * Check a KODRA_API_KEY against a key-required admin endpoint without
+ * prompting. Returns true when the server accepts the key, false when it
+ * explicitly rejects it (401/403), and null when validation is impossible
+ * (offline, backend down, or admin not configured) so the caller can
+ * decide. The key is never logged.
+ */
+export async function validateAdminKey(key: string): Promise<boolean | null> {
+  try {
+    const response = await fetch("/v1/admin/keys", {
+      headers: { "X-API-Key": key },
+    });
+    if (response.ok) return true;
+    if (response.status === 401 || response.status === 403) return false;
+    return null;
+  } catch {
+    return null;
   }
 }
 

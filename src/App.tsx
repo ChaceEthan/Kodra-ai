@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Menu } from "lucide-react";
-import { apiFetch } from "./api";
+import { apiFetch, storedApiKey, storeApiKey, validateAdminKey } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { ArchitectureView } from "./components/ArchitectureView";
 import { FileExplorer } from "./components/FileExplorer";
@@ -12,7 +12,7 @@ import { TestRunner } from "./components/TestRunner";
 import { AgentChat, type AgentMode, type ChatEntry } from "./components/AgentChat";
 import { GitHubFix } from "./components/GitHubFix";
 import { ApiPage } from "./components/ApiPage";
-import { TOOLS } from "./tools";
+import { TOOLS, isDeveloperTool } from "./tools";
 import {
   loadActiveConversationId,
   loadConversations,
@@ -24,11 +24,25 @@ import {
 } from "./conversations";
 import { ModelConfigUI } from "./types";
 
+const DEVELOPER_MODE_STORAGE_KEY = "kodra.developerMode.v1";
+
+function loadDeveloperMode(): boolean {
+  try {
+    return window.localStorage.getItem(DEVELOPER_MODE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   // Chat is the home screen; tools open on demand from the sidebar / + menu.
   const [view, setView] = useState<string>("chat");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [mode, setMode] = useState<AgentMode>("ask");
+  // Developer tools (architecture, training, tokenizer, ...) are admin-only:
+  // hidden until Developer mode is enabled with the KODRA_API_KEY.
+  const [developerMode, setDeveloperMode] = useState<boolean>(() => loadDeveloperMode());
+  const [developerModeBusy, setDeveloperModeBusy] = useState(false);
 
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations());
   const [activeConversationId, setActiveConversationId] = useState<string | null>(() =>
@@ -61,6 +75,15 @@ export default function App() {
 
   useEffect(() => saveConversations(conversations), [conversations]);
   useEffect(() => saveActiveConversationId(activeConversationId), [activeConversationId]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerMode ? "1" : "0");
+    } catch {
+      // Storage unavailable; Developer mode just won't persist.
+    }
+    // Leaving Developer mode while a dev tool is open returns to chat.
+    if (!developerMode && isDeveloperTool(view)) setView("chat");
+  }, [developerMode, view]);
 
   useEffect(() => {
     const fetchStatus = () => {
@@ -140,8 +163,40 @@ export default function App() {
     });
 
   const openTool = (id: string) => {
+    if (!developerMode && isDeveloperTool(id)) return;
     setView(id);
     setSidebarOpen(false);
+  };
+
+  const toggleDeveloperMode = async () => {
+    if (developerMode) {
+      setDeveloperMode(false);
+      return;
+    }
+    setDeveloperModeBusy(true);
+    try {
+      // Reuse the stored KODRA_API_KEY when it still validates.
+      const existing = storedApiKey();
+      if (existing && (await validateAdminKey(existing)) === true) {
+        setDeveloperMode(true);
+        return;
+      }
+      const entered = window.prompt(
+        "Developer mode is for the admin. Enter KODRA_API_KEY:",
+      )?.trim();
+      if (!entered) return;
+      const verdict = await validateAdminKey(entered);
+      if (verdict === false) {
+        window.alert("That KODRA_API_KEY was rejected by the server. Developer mode stays off.");
+        return;
+      }
+      // Accepted, or validation impossible (offline / admin not configured):
+      // keep the key for protected endpoints and enable Developer mode.
+      storeApiKey(entered);
+      setDeveloperMode(true);
+    } finally {
+      setDeveloperModeBusy(false);
+    }
   };
 
   const updateEntries = (entries: ChatEntry[]) => {
@@ -174,6 +229,9 @@ export default function App() {
       paramCount={formattedParamCount}
       backendConnected={backendStatus?.indicators?.backend_connected}
       checkpointLoaded={backendStatus?.indicators?.trained_checkpoint_loaded}
+      developerMode={developerMode}
+      developerModeBusy={developerModeBusy}
+      onToggleDeveloperMode={toggleDeveloperMode}
       onNewChat={startNewChat}
       onSelectConversation={selectConversation}
       onRenameConversation={renameConversation}
@@ -258,23 +316,24 @@ export default function App() {
                 entries={activeConversation.entries}
                 onEntriesChange={updateEntries}
                 mode={mode}
+                developerMode={developerMode}
                 onOpenTool={openTool}
               />
             )
           ) : (
             <div className="h-full overflow-y-auto">
               <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-                {view === "overview" && (
+                {developerMode && view === "overview" && (
                   <ArchitectureView config={modelConfig} setConfig={setModelConfig} />
                 )}
-                {view === "explorer" && <FileExplorer />}
-                {view === "tokenizer" && <TokenizerWorkbench />}
-                {view === "attention" && <AttentionVisualizer />}
-                {view === "training" && <TrainingDashboard />}
+                {developerMode && view === "explorer" && <FileExplorer />}
+                {developerMode && view === "tokenizer" && <TokenizerWorkbench />}
+                {developerMode && view === "attention" && <AttentionVisualizer />}
+                {developerMode && view === "training" && <TrainingDashboard />}
                 {view === "generation" && <GenerationPlayground />}
                 {view === "github-fix" && <GitHubFix />}
                 {view === "api" && <ApiPage />}
-                {view === "tests" && <TestRunner />}
+                {developerMode && view === "tests" && <TestRunner />}
               </div>
             </div>
           )}
