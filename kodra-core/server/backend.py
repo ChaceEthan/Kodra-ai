@@ -904,6 +904,33 @@ def auth_me(request: Request):
     return {"user": accounts.public_user(user, include_keys=True)}
 
 
+@app.get("/api/auth/keys")
+def auth_list_own_keys(request: Request):
+    from server.public_api import PublicApiError
+
+    user = _session_user(request)
+    if user is None:
+        return _public_error(PublicApiError(
+            401, "login_required", "Log in to Kodra first."))
+    accounts = _get_accounts()
+    user = accounts.link_existing_keys(user)
+    return {"object": "list", "data": accounts.api_keys_for(user)}
+
+
+@app.post("/api/auth/keys")
+def auth_create_own_key(request: Request,
+                        payload: Dict[str, Any] = Body(default={})):
+    from server.public_api import PublicApiError
+
+    try:
+        record, plaintext = _get_accounts().create_own_api_key(
+            _session_user(request), payload.get("name"))
+    except PublicApiError as e:
+        return _public_error(e)
+    # Plaintext shown once, exactly like admin/billing issuance.
+    return {"key": plaintext, "record": record}
+
+
 @app.delete("/api/auth/keys/{key_id}")
 def auth_revoke_own_key(key_id: str, request: Request):
     from server.public_api import PublicApiError

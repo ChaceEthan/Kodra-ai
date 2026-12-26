@@ -9,7 +9,8 @@ import unittest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from server.accounts import (  # noqa: E402
-    AccountStore, has_paid_app, require_paid_app, verify_password)
+    MAX_ACTIVE_API_KEYS_PER_ACCOUNT, AccountStore, has_paid_app,
+    require_paid_app, verify_password)
 from server.public_api import ApiKeyStore, PublicApiError  # noqa: E402
 
 
@@ -90,6 +91,10 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(user["api_plan"], "team")
         self.assertEqual(user["app_plan"], "free")
         self.assertFalse(user["has_paid_app"])
+        # Signup response itself carries the linked key, so the UI
+        # shows it immediately (regression: it used to say no key).
+        self.assertEqual([k["id"] for k in user["api_keys"]],
+                         [record["id"]])
         linked = self.keys.list_keys()[0]
         self.assertEqual(linked["id"], record["id"])
         self.assertEqual(linked["user_id"], user["id"])
@@ -130,6 +135,60 @@ class AccountsTest(unittest.TestCase):
         self.keys.revoke_own_key(record["id"], uid, "a@b.co")
         with self.assertRaises(PublicApiError):
             self.keys.revoke_own_key(other["id"], uid, "a@b.co")
+
+    def test_login_returns_linked_keys_and_blank_owner_not_linked(self):
+        team, _ = self.keys.create_key(
+            "team", plan="team", owner_email="a@b.co",
+            subscription_status="active")
+        # Old admin-created key with no owner_email must NOT auto-link
+        # to whoever signs up (unsafe); admin list still sees it.
+        orphan, _ = self.keys.create_key("Kodra", plan="free")
+        self.accounts.signup("a@b.co", "password123")
+        logged = self.accounts.login("a@b.co", "password123")
+        self.assertEqual([k["id"] for k in logged["user"]["api_keys"]],
+                         [team["id"]])
+        self.assertEqual(len(self.keys.list_keys()), 2)
+        self.assertIsNone(
+            [k for k in self.keys.list_keys()
+             if k["id"] == orphan["id"]][0]["user_id"])
+
+    def test_create_own_api_key_plan_link_cap_and_revoke(self):
+        # Anonymous cannot create.
+        with self.assertRaises(PublicApiError) as ctx:
+            self.accounts.create_own_api_key(None, "mine")
+        self.assertEqual(ctx.exception.status, 401)
+        result = self.accounts.signup("a@b.co", "password123")
+        uid = result["user"]["id"]
+        user = self.accounts.get_by_id(uid)
+        # Free account -> free key, linked by user_id + owner_email.
+        record, plaintext = self.accounts.create_own_api_key(user, "app")
+        self.assertTrue(plaintext.startswith("kodra_live_"))
+        self.assertEqual(record["plan"], "free")
+        self.assertEqual(record["monthly_quota"], 100)
+        self.assertEqual(record["user_id"], uid)
+        self.assertEqual(record["owner_email"], "a@b.co")
+        # Paid api_plan -> new keys follow it (client cannot pick plan).
+        self.accounts.update_user(uid, api_plan="team",
+                                  api_subscription_status="active")
+        record2, _ = self.accounts.create_own_api_key(
+            self.accounts.get_by_id(uid), "team app")
+        self.assertEqual(record2["plan"], "team")
+        self.assertEqual(record2["monthly_quota"], 25000)
+        # Cap active keys; revoked keys free a slot.
+        for i in range(MAX_ACTIVE_API_KEYS_PER_ACCOUNT - 2):
+            self.accounts.create_own_api_key(
+                self.accounts.get_by_id(uid), f"extra {i}")
+        with self.assertRaises(PublicApiError) as ctx:
+            self.accounts.create_own_api_key(
+                self.accounts.get_by_id(uid), "one too many")
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertEqual(ctx.exception.code, "key_limit_reached")
+        self.keys.revoke_own_key(record["id"], uid, "a@b.co")
+        self.accounts.create_own_api_key(
+            self.accounts.get_by_id(uid), "replacement")
+        with self.assertRaises(PublicApiError):
+            self.accounts.create_own_api_key(
+                self.accounts.get_by_id(uid), "  ")
 
 
 if __name__ == "__main__":

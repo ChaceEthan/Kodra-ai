@@ -50,6 +50,7 @@ PLAN_RANK = {"free": 0, "pro": 1, "team": 2}
 SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
 SESSION_PREFIX = "kodra_sess_"
 AUTH_RATE_LIMIT_PER_HOUR = 20
+MAX_ACTIVE_API_KEYS_PER_ACCOUNT = 5
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # scrypt work factors (OWASP-recommended interactive-login range).
@@ -234,7 +235,8 @@ class AccountStore:
             "created_at": now,
             "expires_at": now + SESSION_TTL_SECONDS,
         })
-        return {"token": token, "user": self.public_user(user)}
+        return {"token": token,
+                "user": self.public_user(user, include_keys=True)}
 
     def authenticate(self, token: Optional[str]) -> Optional[Dict[str, Any]]:
         if not token:
@@ -285,7 +287,61 @@ class AccountStore:
             return []
         return [k for k in self.keys.list_keys()
                 if k.get("user_id") == user["id"]
-                or (k.get("owner_email") or "").lower() == user["email"]]
+                or (not k.get("user_id")
+                    and (k.get("owner_email") or "").lower()
+                    == user["email"])]
+
+    def create_own_api_key(self, user: Optional[Dict[str, Any]],
+                           name: Any):
+        """Create a key for a logged-in account. Plan/quota follow the
+        account's current api_plan (never client input). At most
+        MAX_ACTIVE_API_KEYS_PER_ACCOUNT active keys per account, so
+        creating keys cannot multiply quota without bound; revoke an
+        old key to make room. Returns (public record, plaintext once).
+        """
+        if not user:
+            raise PublicApiError(
+                401, "login_required",
+                "Log in to Kodra first to create an API key.")
+        name = str(name or "").strip()
+        if not name:
+            raise PublicApiError(
+                422, "invalid_name",
+                "Give the key a name you will recognize.")
+        if len(name) > 80:
+            raise PublicApiError(
+                422, "invalid_name",
+                "That key name is too long (80 characters max).")
+        if self.keys is None:
+            raise PublicApiError(
+                503, "storage_unavailable",
+                "Kodra storage is unavailable right now. "
+                "Try again in a minute.")
+        # Preserve an active paid api_plan even if its original key
+        # was revoked/lost: link_existing_keys derives plan from
+        # surviving keys, which would downgrade a paying user who is
+        # creating a replacement key.
+        prior_plan = user.get("api_plan") or "free"
+        prior_active = user.get("api_subscription_status") in (
+            "active", "trialing", "past_due")
+        user = self.link_existing_keys(user)
+        active = [k for k in self.api_keys_for(user)
+                  if not k.get("revoked_at")]
+        if len(active) >= MAX_ACTIVE_API_KEYS_PER_ACCOUNT:
+            raise PublicApiError(
+                409, "key_limit_reached",
+                f"You already have {MAX_ACTIVE_API_KEYS_PER_ACCOUNT} "
+                "active API keys. Revoke one you no longer use, "
+                "then create a new key.")
+        plan = user.get("api_plan") or "free"
+        if prior_active and PLAN_RANK.get(prior_plan, 0) > \
+                PLAN_RANK.get(plan, 0):
+            plan = prior_plan
+        if plan not in PLANS:
+            plan = "free"
+        return self.keys.create_key(
+            name, plan=plan, owner_email=user["email"],
+            user_id=user["id"])
 
     # -- updates (billing webhook) --------------------------------------
     def get_by_email(self, email: str) -> Optional[Dict[str, Any]]:
