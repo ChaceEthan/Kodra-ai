@@ -94,10 +94,11 @@ and do one real small purchase to verify end to end.
 
 ## Warnings before real launch
 
-- **Ephemeral storage:** keys, usage, and pending claims are JSON files
-  on Render's free disk. A restart/redeploy **wipes customer keys**.
-  Move `ApiKeyStore` + `ClaimStore` to Postgres/Supabase (next step)
-  before charging real customers.
+- **Storage:** set `DATABASE_URL` (Postgres/Supabase, see DATABASE.md)
+  so keys, usage, and pending claims survive restarts. Only when it is
+  unset do they fall back to JSON files on Render's ephemeral disk,
+  where a restart **wipes customer keys** — never charge customers in
+  that mode. Verify `"storage": "postgres"` at `/api/billing/config`.
 - **Provider quota:** every paid request spends Gemini/OpenRouter quota.
   Free-tier provider keys will run out under paying load; use paid
   provider keys and check plan quotas cover your per-request cost.
