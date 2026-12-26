@@ -338,6 +338,70 @@ class TestRunFix(unittest.TestCase):
         self.assertNotIn("Stopped after", str(ctx.exception))
         self.assertIn("could not finish that audit", str(ctx.exception))
 
+    def test_fixed_claim_without_changes_becomes_suggestion(self):
+        # Regression (2026-12-26 nexapaywallet-backend): report said
+        # 'Fixed: Changed const allowAnyOrigin...' but no file was
+        # edited, nothing pushed, header said no safe change.
+        def claiming_agent(workspace, task):
+            return SimpleNamespace(
+                status="completed",
+                final_answer=("Issues found:\n1. CORS allows any origin.\n"
+                              "Fixed: Changed const allowAnyOrigin = true "
+                              "to false in backend/server.js."),
+                message="done")
+        client, git = FakeClient(), FakeGit(porcelain="")
+        result = github_fix.run_fix_detailed(
+            "owner/repo", task="Audit this repository and fix the top issue",
+            token=TOKEN, client=client, git_runner=git,
+            agent_runner=claiming_agent, out=self.out)
+        self.assertIsNone(result["pr_url"])
+        self.assertEqual(result["changed_files"], [])
+        self.assertNotIn("\nFixed:", result["summary"])
+        self.assertIn("Suggested fix (not applied):", result["summary"])
+        self.assertIn("nothing was pushed", result["summary"])
+        self.assertNotIn("push", git.commands())
+
+    def test_changed_files_summary_says_pr_opened(self):
+        client, git = FakeClient(), FakeGit()
+        result = github_fix.run_fix_detailed(
+            "owner/repo", task="show me the issues and fix it",
+            token=TOKEN, client=client, git_runner=git,
+            agent_runner=fake_agent, out=self.out)
+        self.assertEqual(result["pr_url"],
+                         "https://github.com/owner/repo/pull/7")
+        self.assertTrue(result["summary"].startswith(
+            "Pull request opened: https://github.com/owner/repo/pull/7"))
+        self.assertIn("push", git.commands())
+
+    def test_push_failure_is_honest_with_branch(self):
+        class PushFailGit(FakeGit):
+            def __call__(self, args, cwd=None, env=None):
+                if args[0] == "push":
+                    self.calls.append((list(args), cwd, dict(env or {})))
+                    raise GitHubFixError("git push failed: rejected")
+                return super().__call__(args, cwd, env)
+        client, git = FakeClient(), PushFailGit()
+        with self.assertRaises(GitHubFixError) as ctx:
+            self.run_flow(client=client, git=git,
+                          task="show me the issues and fix it")
+        msg = str(ctx.exception)
+        self.assertIn("could not push", msg)
+        self.assertIn("kodra/fix-", msg)
+        self.assertIn("Nothing was pushed", msg)
+        self.assertNotIn("create_pull_request", [c[0] for c in client.calls])
+
+    def test_pr_failure_after_push_names_branch(self):
+        class PrFailClient(FakeClient):
+            def create_pull_request(self, *a):
+                raise GitHubFixError("GitHub API failed: HTTP 422")
+        git = FakeGit()
+        with self.assertRaises(GitHubFixError) as ctx:
+            self.run_flow(client=PrFailClient(), git=git, issue=42)
+        msg = str(ctx.exception)
+        self.assertIn("could not open the pull request", msg)
+        self.assertIn("branch was pushed", msg)
+        self.assertIn("kodra/fix-issue-42", msg)
+
     def test_provider_busy_no_changes_is_honest(self):
         def busy_agent(workspace, task):
             return SimpleNamespace(status="provider_error", final_answer=None,

@@ -259,6 +259,32 @@ def _safe_summary(final: Any) -> str:
     return text
 
 
+_FIXED_CLAIM_RE = re.compile(r"(?im)^(\s*)Fixed\s*:\s*(.*)$")
+
+
+def _reconcile_report(report: str, changed: List[str]) -> str:
+    """Make the report match what actually happened on disk.
+
+    Regression (2026-12-26 nexapaywallet-backend): the synthesis
+    claimed 'Fixed: Changed const allowAnyOrigin...' but no file was
+    actually edited, so nothing was pushed and no PR opened - while
+    the header said 'no safe change'. A fix claim with zero changed
+    files is a suggestion, not a fix, and must be labeled as such.
+    """
+    if changed or not report:
+        return report
+    def _rewrite(match: "re.Match[str]") -> str:
+        indent, rest = match.group(1), match.group(2).strip()
+        if re.match(r"(?i)(none|no\b|not\b|nothing)", rest):
+            return f"{indent}Not fixed: {rest}"
+        return (f"{indent}Suggested fix (not applied): {rest}")
+    out, count = _FIXED_CLAIM_RE.subn(_rewrite, report)
+    if count:
+        out += ("\n\nNote: no files were actually changed in this run, "
+                "so nothing was pushed and no pull request was opened.")
+    return out
+
+
 def _default_agent_runner(workspace: str, task: str, provider: ModelProvider,
                           max_steps: int, out: Callable[[str], None],
                           exploration_cap: Optional[int] = None) -> Any:
@@ -385,6 +411,9 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
 
         changed = parse_changed_files(
             git_runner(["status", "--porcelain"], workspace, {}))
+        # The report must match reality: a 'Fixed:' claim with zero
+        # changed files becomes a labeled suggestion (no push/PR).
+        final = _reconcile_report(final, changed)
         if changed and status == "max_steps_reached":
             # Step budget ran out after a real edit: keep the work and
             # still commit/push/open the PR below.
@@ -428,9 +457,9 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
                     "dry_run": True,
                     "provider_mode": getattr(result, "provider_mode", None),
                     "last_brain": getattr(result, "last_brain", None),
-                    "summary": (f"dry-run: {len(changed)} file(s) would be committed on {branch}\n\n{final[:3500]}"
+                    "summary": (f"Preview only (dry-run): {len(changed)} file(s) would be committed on {branch}. No push or pull request was made.\n\n{final[:3500]}"
                                 if final
-                                else f"dry-run: {len(changed)} file(s) would be committed on {branch}")}
+                                else f"Preview only (dry-run): {len(changed)} file(s) would be committed on {branch}. No push or pull request was made.")}
 
         # Final guard right before pushing: never push base/default.
         current = git_runner(["rev-parse", "--abbrev-ref", "HEAD"],
@@ -440,33 +469,53 @@ def run_fix_detailed(repo: str, issue: Optional[int] = None, task: Optional[str]
                 f"Refusing to push: current branch is {current!r}, "
                 f"expected {branch!r} (base={base!r}, default={default_branch!r})")
 
-        git_runner(["add", "-A"], workspace, {})
-        commit_msg = pr_title + (f"\n\nFixes #{issue}" if issue is not None else "")
-        git_runner(["-c", f"user.name={_COMMIT_NAME}",
-                    "-c", f"user.email={_COMMIT_EMAIL}",
-                    "commit", "-m", commit_msg], workspace, {})
-        out(f"Pushing branch {branch}...")
-        git_runner(["push", "origin", branch], workspace, auth_env)
+        # Changed files in Open PR mode MUST end in commit+push+PR.
+        # Any failure here is an honest error naming the branch -
+        # never an 'audit complete / no safe change' result.
+        stage = "commit"
+        try:
+            git_runner(["add", "-A"], workspace, {})
+            commit_msg = pr_title + (f"\n\nFixes #{issue}" if issue is not None else "")
+            git_runner(["-c", f"user.name={_COMMIT_NAME}",
+                        "-c", f"user.email={_COMMIT_EMAIL}",
+                        "commit", "-m", commit_msg], workspace, {})
+            stage = "push"
+            out(f"Pushing branch {branch}...")
+            git_runner(["push", "origin", branch], workspace, auth_env)
 
-        pr_body_lines = [
-            "Opened by Kodra Agent (GitHub fix flow).",
-            "",
-            f"Agent status: {status}",
-        ]
-        if final:
-            pr_body_lines += ["", "Agent summary:", "", final[:2000]]
-        pr_body_lines += ["", "Changed files:"] + [f"- `{p}`" for p in changed]
-        if issue is not None:
-            pr_body_lines += ["", f"Fixes #{issue}"]
-        pr = client.create_pull_request(owner, name, pr_title,
-                                        "\n".join(pr_body_lines), branch, base)
+            pr_body_lines = [
+                "Opened by Kodra Agent (GitHub fix flow).",
+                "",
+                f"Agent status: {status}",
+            ]
+            if final:
+                pr_body_lines += ["", "Agent summary:", "", final[:2000]]
+            pr_body_lines += ["", "Changed files:"] + [f"- `{p}`" for p in changed]
+            if issue is not None:
+                pr_body_lines += ["", f"Fixes #{issue}"]
+            stage = "open the pull request"
+            pr = client.create_pull_request(owner, name, pr_title,
+                                            "\n".join(pr_body_lines), branch, base)
+        except GitHubFixError as e:
+            pushed = (" The branch was pushed; open the pull request "
+                      f"manually from branch {branch}."
+                      if stage == "open the pull request" else
+                      " Nothing was pushed.")
+            raise GitHubFixError(
+                f"Kodra changed {len(changed)} file(s) "
+                f"({', '.join(changed[:5])}) on branch {branch} but "
+                f"could not {stage}: {redact(str(e), token)}.{pushed}"
+            ) from None
         url = pr.get("html_url") or ""
         out(f"Pull request opened: {url}")
+        summary = f"Pull request opened: {url}"
+        if final:
+            summary += f"\n\n{final[:3500]}"
         return {"pr_url": url or None, "changed_files": changed,
                 "branch": branch, "dry_run": False,
                 "provider_mode": getattr(result, "provider_mode", None),
                 "last_brain": getattr(result, "last_brain", None),
-                "summary": (final[:4000] if final else f"Pull request opened: {url}")}
+                "summary": summary}
     finally:
         if keep_workspace:
             out(f"Workspace kept at {workspace}")

@@ -228,15 +228,26 @@ class AgentRuntime:
             else:
                 changed = (", ".join(files_changed)
                            if files_changed else "none")
+                if files_changed:
+                    fixed_part = (
+                        "'Fixed:' stating the change already made in "
+                        f"those files. Files already changed: {changed}. ")
+                else:
+                    # No edit tool succeeded: claiming 'Fixed:' here
+                    # produced a report saying fixed while nothing
+                    # was pushed (2026-12-26 nexapaywallet-backend).
+                    fixed_part = (
+                        "'Not fixed yet:' - NO files have been changed, "
+                        "so you must NOT claim anything was fixed, "
+                        "changed, or updated. Describe the one suggested "
+                        "fix that should be applied next instead. ")
                 instruction = (
                     "Stop exploring. Do not call tools. Reply as "
                     '{"final": "<report>"} where the report starts '
                     "with 'Issues found:' followed by a short numbered "
                     "list of the concrete issues you actually saw in "
                     "the observations (file + what is wrong), then "
-                    "'Fixed:' stating the change already made, or that "
-                    "no safe fix was applied and why. "
-                    f"Files already changed: {changed}. "
+                    + fixed_part +
                     "Do not invent issues you did not observe.")
             compact.append({"role": "user", "content": instruction})
             nonlocal synthesis_provider_failed

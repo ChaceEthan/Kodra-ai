@@ -275,8 +275,8 @@ export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({
               : fix.prUrl
                 ? `Done — pull request opened for ${fix.repo}, ready for your review.`
                 : fix.changedFiles && fix.changedFiles.length > 0
-                  ? `Done with ${fix.repo}.`
-                  : `Audit complete for ${fix.repo} — no safe change to open a PR for. Issues found are below.`)}
+                  ? `Kodra changed files in ${fix.repo} but no pull request was opened — please try again.`
+                  : `Audit complete for ${fix.repo} — no files were changed, so no pull request was opened. Issues found are below.`)}
           {fix.status === "error" &&
             (developerMode && fix.error ? fix.error : friendlyError(fix.error))}
         </span>
