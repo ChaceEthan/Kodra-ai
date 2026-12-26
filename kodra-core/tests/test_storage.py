@@ -237,7 +237,7 @@ class PostgresStoreTest(unittest.TestCase):
         stored = list(self.state["claims"].values())[0]
         self.assertIsNone(stored["api_key"])  # wiped in Postgres record
         self.assertEqual(self.claims.claim_once(claim_id),
-                         {"status": "claimed"})
+                         {"status": "claimed", "purpose": "api", "plan": "pro"})
 
     def test_claim_expiry(self):
         claim_id = self.claims.create("a@b.com", "pro", now=1000.0)

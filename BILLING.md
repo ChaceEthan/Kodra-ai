@@ -115,15 +115,22 @@ Save, wait for Live, check `/api/billing/config` shows
 `"enabled": true` and both `products.app` / `products.api` plans
 `"available": true`.
 
+**All four price ids must be different.** App prices come from the
+**Kodra** Paddle product; API prices from the **Kodra API** product.
+If one `pri_…` is copied into two variables, Kodra marks the
+affected plans unavailable (`configuration_error: true`), refuses
+checkout, and ignores webhooks for that price rather than granting
+the wrong product.
+
 ### 3. Sandbox test
 
 1. Create an account on Kodra (same email as any earlier API
    purchase to see that key linked as `api_plan`).
-2. Plans & API → **Kodra subscription** → Subscribe Pro, pay with
+2. Billing & API → **Billing — Kodra app** → Subscribe Pro, pay with
    test card `4242 4242 4242 4242`, any future expiry, any CVC.
    Expect: "Kodra Pro subscription is active", sidebar shows
    Kodra Pro, Run/GitHub Fix unlock, **no new API key**.
-3. **Kodra API** → Subscribe Pro, same test card. Expect: API key
+3. **API billing — Kodra API** → Subscribe Pro, same test card. Expect: API key
    shown once, sidebar API Pro, app plan unchanged.
 4. Cancel each in Paddle sandbox; only that product downgrades.
 
