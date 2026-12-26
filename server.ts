@@ -14,6 +14,7 @@ import {
   isApiKeyAuthorized,
   agentRunRequiresApiKey,
   createRateLimiter,
+  isSpaRoute,
 } from "./server-utils";
 
 // This file lives at the repository root, so resolve paths relative to it
@@ -452,6 +453,9 @@ async function startServer() {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
+      if (!isSpaRoute(req.path)) {
+        return res.status(404).json({ success: false, error: "Not found" });
+      }
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
