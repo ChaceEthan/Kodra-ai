@@ -6,6 +6,8 @@
  * - api_plan: Kodra API subscription — API key + quota only
  * Buying one never grants the other.
  */
+import { clearSessionKeys } from "./sessionKeys";
+
 const SESSION_STORAGE_KEY = "kodra_session_token";
 
 export interface KodraUser {
@@ -76,6 +78,9 @@ export async function logout(): Promise<void> {
     // Local logout still applies.
   }
   storeSessionToken(null);
+  // Just-generated API key plaintext lives only for this browser
+  // session and must not survive logout.
+  clearSessionKeys();
 }
 
 export async function fetchMe(): Promise<KodraUser | null> {

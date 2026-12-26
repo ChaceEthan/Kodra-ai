@@ -236,6 +236,8 @@ interface GitHubFixMessageProps {
   /** Type the summary out when it arrives during this session. */
   animateSummary?: boolean;
   onReveal?: () => void;
+  /** Called when the summary typing reveal finishes. */
+  onSummaryDone?: () => void;
 }
 
 export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({
@@ -243,6 +245,7 @@ export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({
   developerMode,
   animateSummary = false,
   onReveal,
+  onSummaryDone,
 }) => {
   const active = isFixActive(fix);
   const summary = fix.summary?.trim();
@@ -282,6 +285,7 @@ export const GitHubFixMessage: React.FC<GitHubFixMessageProps> = ({
           text={summary}
           animate={animateSummary}
           onReveal={onReveal}
+          onDone={onSummaryDone}
           className="text-[15px] leading-relaxed text-slate-300"
         />
       )}

@@ -1,5 +1,26 @@
 @import "tailwindcss";
 
+/* App shell fills the *visible* viewport. App.tsx keeps --kodra-vh in
+   sync with visualViewport.height so Android Chrome's browser chrome
+   and on-screen keyboard never leave empty space below the composer. */
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #212121;
+}
+
+.kodra-app-shell {
+  height: var(--kodra-vh, 100dvh);
+  max-height: var(--kodra-vh, 100dvh);
+}
+
 /* Blinking cursor at the edge of Kodra's typewriter reveal. */
 @keyframes kodra-typing-blink {
   0%,
