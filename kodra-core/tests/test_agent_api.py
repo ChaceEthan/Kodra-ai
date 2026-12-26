@@ -116,6 +116,14 @@ class TestGreetingReply(unittest.TestCase):
         self.assertIn("Hi! I'm Kodra", reply)
         self.assertNotIn("Muraho", reply)
 
+    def test_small_talk_answers_without_tools(self):
+        for text in ["How are you", "how are you doing?",
+                     "Hi, how are you", "Muraho, umeze ute",
+                     "thank you", "who are you"]:
+            reply = greeting_reply(text)
+            self.assertIsNotNone(reply, text)
+            self.assertIn("Kodra", reply) if "thank" not in text else None
+
     def test_real_questions_are_not_greetings(self):
         self.assertIsNone(greeting_reply("How does training work?"))
         self.assertIsNone(greeting_reply("hi, explain the tokenizer please"))

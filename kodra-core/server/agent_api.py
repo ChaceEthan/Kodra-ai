@@ -52,21 +52,54 @@ _GREETINGS_RW = {
 }
 
 
-def greeting_reply(task: str) -> Optional[str]:
-    """Instant reply for a trivial greeting, else None.
+_SMALL_TALK = {
+    "how are you", "how are you doing", "how are you today",
+    "how is it going", "hows it going", "how do you feel",
+    "are you ok", "are you okay", "whats up", "what is up",
+    "amakuru yawe", "umeze ute", "umeze neza",
+    "thank you", "thanks", "murakoze", "bye", "goodbye",
+    "see you", "who are you", "what is your name",
+    "what can you do",
+}
+_GREETING_PREFIX = re.compile(
+    r"^(hi|hello|hey|muraho|bwakeye|mwiriwe|good morning|"
+    r"good afternoon|good evening)[ ,]+(.+)$")
 
-    Saves a Gemini call (quota + latency) for "Hi"-style messages.
-    Only matches short, greeting-only text.
+
+def greeting_reply(task: str) -> Optional[str]:
+    """Instant reply for a greeting / small talk, else None.
+
+    Saves a provider call (quota + latency) and tool use for
+    "Hi" / "How are you"-style messages. Only matches short,
+    small-talk-only text; real questions fall through to the agent.
     """
-    if len(task.strip()) > 30:
+    if len(task.strip()) > 40:
         return None
     normalized = re.sub(r"[^a-zà-ÿ ]", "", task.lower()).strip()
     normalized = re.sub(r"\s+", " ", normalized)
+    prefixed = _GREETING_PREFIX.match(normalized)
+    core = prefixed.group(2) if prefixed else normalized
     if normalized in _GREETINGS_RW or normalized in _GREETINGS_EN:
         return (
             "Hi! I'm Kodra, an AI coding partner. Ask me about this "
             "codebase — for example: \"How does training work in this "
             "project?\" — or switch to Run mode to give me a task."
+        )
+    if core in _SMALL_TALK or normalized in _SMALL_TALK:
+        if core.startswith(("thank", "murakoze")):
+            return "You're welcome! Ask me anything about the code, or switch to Run mode to give me a task."
+        if core in ("bye", "goodbye", "see you"):
+            return "Goodbye! I'll be here when you need help with the code."
+        if core in ("who are you", "what is your name", "what can you do"):
+            return (
+                "I'm Kodra, an AI coding partner. I can explain this "
+                "codebase in Ask mode, do tasks in Run mode, and fix "
+                "GitHub repos from the + menu."
+            )
+        return (
+            "I'm doing great, thank you! I'm Kodra, ready to help "
+            "with your code — ask me a question, or switch to Run "
+            "mode to give me a task."
         )
     return None
 
