@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { friendlyError } from "../friendlyError";
 import { apiFetch } from "../api";
 import { planLabel, sessionHeaders, type KodraUser } from "../account";
 import { Check, Copy, KeyRound, Loader2 } from "lucide-react";
+import type { BillingSection } from "../tools";
 
 interface ApiKeyRecord {
   id: string;
@@ -109,6 +110,12 @@ print(res.json()["choices"][0]["message"]["content"])`,
 interface ApiPageProps {
   user: KodraUser | null;
   developerMode: boolean;
+  /** Billing section to scroll to ("app" = Billing — Kodra app,
+   * "api" = API billing — Kodra API). */
+  section?: BillingSection;
+  /** Bumped on every Billing/API navigation tap so repeat taps
+   * re-scroll even when this page is already open. */
+  scrollSignal?: number;
   onOpenAccount: () => void;
   onRefreshUser: () => Promise<void> | void;
 }
@@ -116,6 +123,8 @@ interface ApiPageProps {
 export const ApiPage: React.FC<ApiPageProps> = ({
   user,
   developerMode,
+  section = "app",
+  scrollSignal = 0,
   onOpenAccount,
   onRefreshUser,
 }) => {
@@ -133,6 +142,29 @@ export const ApiPage: React.FC<ApiPageProps> = ({
   const [billingNote, setBillingNote] = useState<string | null>(null);
   const [apiBillingNote, setApiBillingNote] = useState<string | null>(null);
   const [purchasedKey, setPurchasedKey] = useState<string | null>(null);
+  const appBillingRef = useRef<HTMLElement | null>(null);
+  const apiBillingRef = useRef<HTMLElement | null>(null);
+  // Guards against duplicate Revoke taps before React re-renders.
+  const revokingRef = useRef<Set<string>>(new Set());
+
+  const scrollToSection = (target: BillingSection) => {
+    const el = target === "app" ? appBillingRef.current : apiBillingRef.current;
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  // Scroll to the requested billing section on mount and on every
+  // Billing/API navigation tap. rAF + a short timeout let the mobile
+  // drawer close and the page lay out first.
+  useEffect(() => {
+    if (!scrollSignal) return;
+    const raf = requestAnimationFrame(() => scrollToSection(section));
+    const timer = window.setTimeout(() => scrollToSection(section), 80);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, scrollSignal]);
 
   const loadKeys = async () => {
     // Always ask the server: the user object from signup/login may not
@@ -148,11 +180,17 @@ export const ApiPage: React.FC<ApiPageProps> = ({
         : await fetch("/api/auth/keys", { headers: { ...sessionHeaders() } });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(friendlyError(data?.error?.message || data?.detail || `HTTP ${res.status}`));
-      setKeys(Array.isArray(data?.data) ? data.data : []);
+      // Revoked keys stay in the backend for audit/security, but
+      // they never show in the visible list again.
+      setKeys(
+        (Array.isArray(data?.data) ? data.data : []).filter(
+          (k: ApiKeyRecord) => !k.revoked_at,
+        ),
+      );
     } catch (e: any) {
       // Fall back to keys already on the user object, if any.
       if (!developerMode && Array.isArray(user?.api_keys)) {
-        setKeys(user.api_keys);
+        setKeys(user.api_keys.filter((k: ApiKeyRecord) => !k.revoked_at));
       } else {
         setError(e?.message || "Could not load API keys.");
       }
@@ -209,7 +247,19 @@ export const ApiPage: React.FC<ApiPageProps> = ({
   };
 
   const revokeKey = async (id: string) => {
-    if (!window.confirm("Revoke this key? Apps using it will stop working.")) return;
+    // No confirmation dialog: tapping Revoke revokes immediately and
+    // the key disappears from the list at once (optimistic). The
+    // backend record stays revoked for audit/security.
+    if (revokingRef.current.has(id)) return;
+    revokingRef.current.add(id);
+    setError(null);
+    let removed: ApiKeyRecord | undefined;
+    let removedIndex = -1;
+    setKeys((prev) => {
+      removedIndex = prev.findIndex((k) => k.id === id);
+      removed = removedIndex >= 0 ? prev[removedIndex] : undefined;
+      return prev.filter((k) => k.id !== id);
+    });
     try {
       const res = developerMode
         ? await apiFetch(`/v1/admin/keys/${id}`, { method: "DELETE" })
@@ -222,7 +272,19 @@ export const ApiPage: React.FC<ApiPageProps> = ({
       await onRefreshUser();
       await loadKeys();
     } catch (e: any) {
-      setError(e?.message || "Could not revoke the key.");
+      // Put the key back where it was so the user can retry.
+      if (removed) {
+        const restore = removed;
+        const at = removedIndex;
+        setKeys((prev) =>
+          prev.some((k) => k.id === id)
+            ? prev
+            : [...prev.slice(0, Math.max(0, at)), restore, ...prev.slice(Math.max(0, at))],
+        );
+      }
+      setError(e?.message || "Could not revoke the key. It is still active — try again.");
+    } finally {
+      revokingRef.current.delete(id);
     }
   };
 
@@ -436,13 +498,25 @@ export const ApiPage: React.FC<ApiPageProps> = ({
             Buying one does not include the other.
           </p>
           {user && (
-            <p className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-              <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-300">
+            <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => scrollToSection("app")}
+                aria-label={`Kodra app ${planLabel(user.app_plan)} plan — go to Billing for the Kodra app`}
+                title="Billing — Kodra app"
+                className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/20 hover:text-cyan-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              >
                 Kodra app {planLabel(user.app_plan)}
-              </span>
-              <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 font-semibold text-slate-300">
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection("api")}
+                aria-label={`API ${planLabel(user.api_plan)} plan — go to API billing for the Kodra API`}
+                title="API billing — Kodra API"
+                className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 font-semibold text-slate-300 transition-colors hover:bg-slate-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              >
                 API {planLabel(user.api_plan)}
-              </span>
+              </button>
               <span className="px-1 py-0.5 text-slate-500">{user.email}</span>
             </p>
           )}
@@ -455,7 +529,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
         </p>
       )}
 
-      <section className={cardClass} aria-labelledby="kodra-app-plans">
+      <section ref={appBillingRef} className={`${cardClass} scroll-mt-4`} aria-labelledby="kodra-app-plans">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h3 id="kodra-app-plans" className="text-base font-bold tracking-tight text-white">
@@ -482,7 +556,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
         {billingNote && <p className="text-sm leading-6 text-cyan-300">{billingNote}</p>}
       </section>
 
-      <section className={cardClass} aria-labelledby="kodra-api-plans">
+      <section ref={apiBillingRef} className={`${cardClass} scroll-mt-4`} aria-labelledby="kodra-api-plans">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h3 id="kodra-api-plans" className="text-base font-bold tracking-tight text-white">
@@ -629,23 +703,17 @@ export const ApiPage: React.FC<ApiPageProps> = ({
                       <span className="shrink-0 rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-cyan-300">
                         {k.plan}
                       </span>
-                      {k.revoked_at && (
-                        <span className="shrink-0 rounded-full border border-red-800/60 bg-red-950/50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-red-300">
-                          Revoked
-                        </span>
-                      )}
                     </span>
                     <span className="mt-1 block truncate font-mono text-[11px] leading-5 text-slate-500">
                       {k.key_prefix}… · {k.monthly_quota.toLocaleString()}/mo
                       {k.owner ? ` · ${k.owner}` : ""}
                     </span>
                   </span>
-                  {!k.revoked_at && (
-                    <button onClick={() => revokeKey(k.id)}
+                  <button onClick={() => revokeKey(k.id)}
+                      aria-label={`Revoke API key ${k.name}`}
                       className="w-full shrink-0 rounded-xl border border-red-900/70 px-3 py-2.5 text-sm font-semibold text-red-300 transition hover:border-red-700 hover:bg-red-950/50 hover:text-red-200 sm:w-auto sm:rounded-lg sm:px-2.5 sm:py-1.5 sm:text-xs">
-                      Revoke
-                    </button>
-                  )}
+                    Revoke
+                  </button>
                 </li>
               ))}
             </ul>
