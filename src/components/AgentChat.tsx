@@ -197,7 +197,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         const res = await apiFetch(`/api/github/fix/${jobId}`);
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          throw new Error(data?.detail || data?.error || `Request failed (HTTP ${res.status})`);
+          throw new Error(data?.detail || data?.error?.message || `Request failed (HTTP ${res.status})`);
         }
         const job = data as FixJob;
         latest = fixStateFromJob(job);
@@ -269,7 +269,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          const detail = data?.detail || data?.error || `Request failed (HTTP ${res.status})`;
+          const detail = data?.detail || data?.error?.message || `Request failed (HTTP ${res.status})`;
           updateFixEntry(index, { ...starting, status: "error", error: detail });
           return;
         }
@@ -313,7 +313,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          const detail = data?.detail || data?.error || `Request failed (HTTP ${res.status})`;
+          const detail = data?.detail || data?.error?.message || `Request failed (HTTP ${res.status})`;
           append({ task: trimmed, mode: entryMode, error: developerMode ? detail : friendlyError(detail) });
           return;
         }

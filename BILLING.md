@@ -8,11 +8,38 @@ account must pass Paddle's business review before live payments.
 
 | Product | Purpose | Pro | Team | Grants |
 |---|---|---|---|---|
-| **Kodra subscription** | Use Kodra itself | $19/mo | $49/mo | Chat + Run mode + GitHub Fix (`app_plan`). **No API key.** |
-| **Kodra API** | Developer API | $19/mo | $49/mo | API key + quota 5,000 / 25,000 requests/mo (`api_plan`). **No Run/GitHub Fix.** |
+| **Kodra subscription** | Use Kodra itself | $19/mo | $49/mo | Chat + Run mode + GitHub Fix (`app_plan`), 400 / 1,200 credits/mo. **No API key.** |
+| **Kodra API** | Developer API | $19/mo | $49/mo | API key + 1,000 requests or 3M tokens/mo (Pro), 4,000 or 10M (Team) (`api_plan`). **No Run/GitHub Fix.** |
 
-Buying one never grants the other. Free: Ask chat (read-only) +
-100 API requests/mo on a free key.
+Buying one never grants the other. Free: Ask chat (read-only,
+50 credits/mo) + 50 API requests or 100k tokens/mo on a free key.
+
+## Pricing safety (credits + hard caps)
+
+Prices stay $19/$49; safety comes from caps enforced in code
+(`kodra-core/server/usage_meter.py`), checked **before** paid work
+starts, resetting on the 1st (UTC):
+
+- **App credits:** Ask = 1, Run = 5, GitHub Fix = 10; greetings are
+  free. Free 50/mo, Pro 400/mo, Team 1,200/mo.
+- **Hard provider-spend cap** (conservative estimate at Gemini
+  Flash-Lite rates $0.30/1M input + $2.50/1M output, +25% buffer,
+  every fallback step metered): Free $0.50/mo, Pro $7/mo, Team
+  $18/mo. Each action reserves its worst-case cost up front
+  (Ask $0.05, Run $0.30, GitHub Fix $0.90) and settles to the
+  metered estimate after, never above the reservation.
+- **Margin math:** Paddle takes 5% + $0.50, so Pro nets $17.55 and
+  Team $46.05. Worst-case provider spend is capped at $7 / $18, so
+  margin before fixed hosting stays >= $10.55 / $28.05 per customer
+  even if they use everything. Render Standard ($25/mo) is covered
+  by ~3 Pro customers.
+- **API:** request OR token cap, whichever first (table in API.md).
+  Worst case all-output tokens: Pro 3M x $2.50/1M = $7.50 < $17.55
+  net; Team 10M = $25.00 < $46.05 net.
+- Admin `KODRA_API_KEY` bypasses credits; anonymous Ask stays
+  gateway rate-limited. Exhausted credits return a friendly 429
+  with no provider internals. Usage persists on the user/key record
+  (Postgres in production, JSON fallback locally).
 
 ## Accounts
 

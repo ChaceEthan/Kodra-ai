@@ -147,7 +147,7 @@ class BillingTest(unittest.TestCase):
         keys = self.keys.list_keys()
         self.assertEqual(len(keys), 1)
         self.assertEqual(keys[0]["plan"], "pro")
-        self.assertEqual(keys[0]["monthly_quota"], 5000)
+        self.assertEqual(keys[0]["monthly_quota"], 1000)
         self.assertEqual(keys[0]["owner_email"], "buyer@example.com")
         self.assertEqual(keys[0]["paddle_subscription_id"], "sub_1")
         self.assertEqual(keys[0]["subscription_status"], "active")
@@ -187,7 +187,7 @@ class BillingTest(unittest.TestCase):
         self.assertEqual(result["action"], "downgraded")
         key = self.keys.list_keys()[0]
         self.assertEqual(key["plan"], "free")
-        self.assertEqual(key["monthly_quota"], 100)
+        self.assertEqual(key["monthly_quota"], 50)
         self.assertEqual(key["subscription_status"], "canceled")
 
     def test_unknown_price_ignored_safely(self):
@@ -272,7 +272,7 @@ class BillingTest(unittest.TestCase):
         body = config_body(self.config)
         self.assertTrue(body["products"]["app"]["plans"]["pro"]["available"])
         self.assertTrue(body["products"]["api"]["plans"]["pro"]["available"])
-        self.assertEqual(body["plans"]["pro"]["monthly_quota"], 5000)
+        self.assertEqual(body["plans"]["pro"]["monthly_quota"], 1000)
 
     def test_duplicate_price_id_blocks_sale_and_grant(self):
         # API Pro pri_ copied into the app slot: ambiguous, must not

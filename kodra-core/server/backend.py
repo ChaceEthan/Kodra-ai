@@ -425,13 +425,7 @@ def agent_run(
         run_agent_task,
     )
 
-    if requires_api_key(req.mode):
-        denied = _require_paid_app_or_admin(request, authorization,
-                                            x_api_key)
-        if denied is not None:
-            return denied
-
-    # Trivial greetings answer instantly without spending provider quota.
+    # Trivial greetings answer instantly, free: no credit, no quota.
     if req.mode == "ask":
         reply = greeting_reply(req.task)
         if reply is not None:
@@ -446,25 +440,49 @@ def agent_run(
                 "last_brain": None,
             }
 
+    if requires_api_key(req.mode):
+        denied = _require_paid_app_or_admin(request, authorization,
+                                            x_api_key)
+        if denied is not None:
+            return denied
+
+    # Pricing safety: logged-in app users spend credits (Ask=1,
+    # Run=5) under a hard monthly spend cap, reserved BEFORE work
+    # starts. Admin KODRA_API_KEY and anonymous Ask (gateway
+    # rate-limited) bypass credits.
+    action = "run" if requires_api_key(req.mode) else "ask"
+    meter_user, denied = _reserve_app_credits(
+        request, authorization, x_api_key, action)
+    if denied is not None:
+        return denied
+
     try:
         provider = build_provider()  # KODRA_AGENT_PROVIDER
     except ProviderError as e:
+        _settle_app_credits(meter_user, action, 0.0, refund=True)
         from server.friendly_errors import log_and_friendly
         raise HTTPException(status_code=503,
                             detail=log_and_friendly(str(e)))
+    from server.usage_meter import MeteringProvider
+    metered = MeteringProvider(provider)
     workspace = os.path.abspath(os.path.join(SYS_DIR, ".."))
     try:
-        return run_agent_task(
+        result = run_agent_task(
             req.task,
             req.mode,
             req.approve_mutations,
             req.max_steps,
-            provider,
+            metered,
             workspace,
             trained_checkpoint_loaded=state.trained_checkpoint_loaded,
         )
     except AgentBusyError as e:
+        _settle_app_credits(meter_user, action, 0.0, refund=True)
         raise HTTPException(status_code=409, detail=str(e))
+    credits = _settle_app_credits(meter_user, action, metered.cost_usd)
+    if credits is not None:
+        result["credits"] = credits
+    return result
 
 
 
@@ -537,16 +555,40 @@ def github_fix_start(req: GitHubFixReq, request: Request,
         start_job,
     )
 
+    # Pricing safety: GitHub Fix = 10 credits under the hard spend
+    # cap, reserved before the job starts; admin key bypasses.
+    meter_user, denied = _reserve_app_credits(
+        request, authorization, x_api_key, "github_fix")
+    if denied is not None:
+        return denied
+
+    def metered_runner(repo, issue, task, dry_run, token, out):
+        from agent.github_fix import run_fix_detailed
+        from agent.providers import build_provider
+        from server.usage_meter import MeteringProvider
+        metered = MeteringProvider(build_provider())
+        try:
+            return run_fix_detailed(
+                repo, issue=issue, task=task, dry_run=dry_run,
+                token=token, provider=metered, out=out)
+        finally:
+            _settle_app_credits(meter_user, "github_fix",
+                                metered.cost_usd)
+
     try:
         job = start_job(req.repo, issue=req.issue, task=req.task,
-                        dry_run=req.dry_run)
+                        dry_run=req.dry_run,
+                        runner=metered_runner if meter_user else None)
     except GitHubTokenMissingError as e:
+        _settle_app_credits(meter_user, "github_fix", 0.0, refund=True)
         from server.friendly_errors import log_and_friendly
         raise HTTPException(status_code=503, detail=log_and_friendly(str(e)))
     except GitHubFixBusyError as e:
+        _settle_app_credits(meter_user, "github_fix", 0.0, refund=True)
         from server.friendly_errors import BUSY
         raise HTTPException(status_code=409, detail=BUSY)
     except (ValueError, GitHubFixError) as e:
+        _settle_app_credits(meter_user, "github_fix", 0.0, refund=True)
         raise HTTPException(status_code=422, detail=str(e))
     return JSONResponse(status_code=202, content=job)
 
@@ -654,6 +696,35 @@ def _require_paid_app_or_admin(request: Request, authorization, x_api_key):
     return None
 
 
+def _is_admin(authorization, x_api_key) -> bool:
+    return bool(RUNTIME.api_key and is_authorized(
+        authorization, x_api_key, RUNTIME.api_key))
+
+
+def _reserve_app_credits(request, authorization, x_api_key, action):
+    """(user, None) when credits were reserved for a logged-in user;
+    (None, None) for admin/anonymous bypass; (None, response) when
+    credits or the hard spend cap are exhausted."""
+    if _is_admin(authorization, x_api_key):
+        return None, None
+    user = _session_user(request)
+    if user is None:
+        return None, None
+    from server.public_api import PublicApiError
+    try:
+        _get_accounts().reserve_app_action(user, action)
+    except PublicApiError as e:
+        return None, _public_error(e)
+    return user, None
+
+
+def _settle_app_credits(user, action, cost_usd, refund=False):
+    if not user:
+        return None
+    return _get_accounts().settle_app_action(
+        user["id"], action, cost_usd, refund_credits=refund)
+
+
 def _public_error(e) -> JSONResponse:
     headers = {}
     if getattr(e, "retry_after", None):
@@ -718,7 +789,11 @@ def _public_api_completer(messages, max_tokens, temperature):
         decoded_prompt = state.tokenizer.decode(state.tokenizer.encode(prompt))
         text = full[len(decoded_prompt):] if full.startswith(decoded_prompt) else full
         text = text.split("<|endoftext|>")[0].split("### Instruction:")[0].strip()
-        return {"content": text, "brain": "kodra", "provider_mode": "kodra"}
+        from server.usage_meter import estimate_tokens
+        return {"content": text, "brain": "kodra",
+                "provider_mode": "kodra",
+                "metered_input_tokens": estimate_tokens(prompt),
+                "metered_output_tokens": estimate_tokens(text)}
 
     from agent.providers import ProviderError, build_provider
     from server.agent_api import AgentBusyError, run_agent_task
@@ -733,10 +808,12 @@ def _public_api_completer(messages, max_tokens, temperature):
         "Answer the last user message as Kodra, a coding assistant. "
         "Conversation so far:\n" + transcript[-3500:]
     )
+    from server.usage_meter import MeteringProvider
+    metered = MeteringProvider(provider)
     workspace = os.path.abspath(os.path.join(SYS_DIR, ".."))
     try:
         result = run_agent_task(
-            task, "ask", False, 4, provider, workspace,
+            task, "ask", False, 4, metered, workspace,
             trained_checkpoint_loaded=state.trained_checkpoint_loaded)
     except AgentBusyError:
         from server.friendly_errors import BUSY
@@ -747,7 +824,9 @@ def _public_api_completer(messages, max_tokens, temperature):
         raise PublicApiError(502, "could_not_complete",
                              friendly_error(content))
     return {"content": content, "brain": "kodra",
-            "provider_mode": "kodra"}
+            "provider_mode": "kodra",
+            "metered_input_tokens": metered.input_tokens,
+            "metered_output_tokens": metered.output_tokens}
 
 
 @app.post("/v1/chat/completions")
