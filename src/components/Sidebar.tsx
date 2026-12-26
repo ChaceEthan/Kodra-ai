@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Code2, MessageSquarePlus, Pencil, Search, Trash2, X } from "lucide-react";
+import { Code2, GitPullRequest, MessageSquarePlus, Pencil, Search, Trash2, X } from "lucide-react";
 import { visibleTools } from "../tools";
 import { KodraLogo } from "./KodraLogo";
 import type { Conversation } from "../conversations";
@@ -19,6 +19,8 @@ interface SidebarProps {
   onRenameConversation: (id: string, title: string) => void;
   onDeleteConversation: (id: string) => void;
   onOpenTool: (id: string) => void;
+  /** Open the chat with the GitHub repo picker attached (no separate page). */
+  onFixRepo: () => void;
   onClose?: () => void; // mobile drawer
 }
 
@@ -37,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRenameConversation,
   onDeleteConversation,
   onOpenTool,
+  onFixRepo,
   onClose,
 }) => {
   const [query, setQuery] = useState("");
@@ -139,6 +142,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           Tools
         </p>
         <ul className="space-y-0.5 pb-3">
+          <li>
+            <button
+              onClick={onFixRepo}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-slate-300 transition-colors hover:bg-white/5"
+            >
+              <GitPullRequest className="h-[18px] w-[18px] shrink-0 text-cyan-400" />
+              <span className="min-w-0">
+                <span className="block truncate">Fix a GitHub repo</span>
+                <span className="block truncate text-[11px] text-slate-500">
+                  Right in this chat — get a PR
+                </span>
+              </span>
+            </button>
+          </li>
           {visibleTools(developerMode).map((tool) => {
             const Icon = tool.icon;
             const active = activeView === tool.id;

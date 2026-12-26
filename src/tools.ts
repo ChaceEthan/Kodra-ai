@@ -3,7 +3,6 @@ import {
   Code2,
   Cpu,
   FileCode,
-  GitPullRequest,
   KeyRound,
   Sparkles,
   Terminal,
@@ -19,9 +18,12 @@ export interface ToolDef {
   developerOnly?: boolean;
 }
 
-/** Every non-chat feature lives here, reachable from the sidebar / + menu. */
+/**
+ * Non-chat features reachable from the sidebar / + menu.
+ * GitHub Fix is not a tool page: it lives in the chat (repo chip attached
+ * above the composer via the + menu / sidebar entry).
+ */
 export const TOOLS: ToolDef[] = [
-  { id: "github-fix", label: "GitHub Fix", hint: "Fix a repo, open a PR", icon: GitPullRequest },
   { id: "generation", label: "Code Completion", hint: "KodraGPT completes code", icon: Code2 },
   { id: "api", label: "API", hint: "Keys, quota, docs", icon: KeyRound },
   { id: "overview", label: "Model Architecture", hint: "Layers, params, config", icon: Cpu, developerOnly: true },

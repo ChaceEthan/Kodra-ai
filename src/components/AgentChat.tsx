@@ -1,9 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Plus, ShieldAlert } from "lucide-react";
+import { ArrowUp, Check, GitPullRequest, Plus, ShieldAlert } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { visibleTools } from "../tools";
 import { friendlyError, hasInternals } from "../friendlyError";
+import {
+  GitHubFixMessage,
+  RepoAttachBar,
+  fixStateFromJob,
+  isFixActive,
+  type FixJob,
+  type GitHubFixState,
+} from "./GitHubFix";
 
 export type AgentMode = "ask" | "run";
 
@@ -31,14 +39,22 @@ export interface ChatEntry {
   mode: AgentMode;
   result?: AgentRunResponse;
   error?: string;
+  /** Present when the task was sent with a GitHub repo attached. */
+  githubFix?: GitHubFixState;
 }
+
+export type EntriesUpdate = ChatEntry[] | ((prev: ChatEntry[]) => ChatEntry[]);
 
 interface AgentChatProps {
   entries: ChatEntry[];
-  onEntriesChange: (entries: ChatEntry[]) => void;
+  onEntriesChange: (update: EntriesUpdate) => void;
   mode: AgentMode;
   developerMode: boolean;
   onOpenTool: (id: string) => void;
+  /** Increment to attach the repo picker (e.g. from the sidebar). */
+  attachFixSignal?: number;
+  /** Called once the attach signal is consumed, so remounts don't re-attach. */
+  onAttachFixConsumed?: () => void;
 }
 
 const EXAMPLES = [
@@ -48,20 +64,39 @@ const EXAMPLES = [
   "Fix the most important bug you find",
 ];
 
+const FIX_EXAMPLES = [
+  "Review this app for bugs and fix the most important problem you find",
+  "Fix the login redirect bug",
+  "Add a README with setup instructions",
+];
+
 function toolsUsed(steps: AgentStep[]): string[] {
   return steps.filter((s) => s.type === "tool_request" && s.tool).map((s) => s.tool as string);
 }
 
-export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, mode, developerMode, onOpenTool }) => {
+export const AgentChat: React.FC<AgentChatProps> = ({
+  entries,
+  onEntriesChange,
+  mode,
+  developerMode,
+  onOpenTool,
+  attachFixSignal = 0,
+  onAttachFixConsumed,
+}) => {
   const [task, setTask] = useState("");
   const [approveMutations, setApproveMutations] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  // GitHub Fix attachment: repo chip above the composer, same chat.
+  const [fixAttached, setFixAttached] = useState(false);
+  const [fixRepo, setFixRepo] = useState("");
+  const [fixDryRun, setFixDryRun] = useState(true);
+  const [attachError, setAttachError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  // Latest entries for async appends (props may change while a request runs).
-  const entriesRef = useRef(entries);
-  entriesRef.current = entries;
+  const pollersRef = useRef(new Map<string, number>());
+
+  const fixRunning = entries.some((e) => isFixActive(e.githubFix));
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -75,11 +110,136 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [task]);
 
-  const append = (entry: ChatEntry) => onEntriesChange([...entriesRef.current, entry]);
+  // Sidebar "Fix a GitHub repo" opens this chat with the picker attached.
+  useEffect(() => {
+    if (attachFixSignal > 0) {
+      setFixAttached(true);
+      setAttachError(null);
+      textareaRef.current?.focus();
+      onAttachFixConsumed?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachFixSignal]);
+
+  const append = (entry: ChatEntry) => onEntriesChange((prev) => [...prev, entry]);
+
+  const updateFixEntry = (index: number, fix: GitHubFixState) =>
+    onEntriesChange((prev) =>
+      prev.map((e, i) => (i === index ? { ...e, githubFix: fix } : e)),
+    );
+
+  const stopPolling = (jobId: string) => {
+    const timer = pollersRef.current.get(jobId);
+    if (timer) window.clearInterval(timer);
+    pollersRef.current.delete(jobId);
+  };
+
+  const pollFixJob = (index: number, jobId: string, fallback: GitHubFixState) => {
+    if (pollersRef.current.has(jobId)) return;
+    let latest = fallback;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await apiFetch(`/api/github/fix/${jobId}`);
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(data?.detail || data?.error || `Request failed (HTTP ${res.status})`);
+        }
+        const job = data as FixJob;
+        latest = fixStateFromJob(job);
+        updateFixEntry(index, latest);
+        if (job.status === "done" || job.status === "error") stopPolling(jobId);
+      } catch {
+        stopPolling(jobId);
+        updateFixEntry(index, {
+          ...latest,
+          jobId,
+          status: "error",
+          error: "Lost contact with the job. Check GitHub for the pull request.",
+        });
+      }
+    }, 3000);
+    pollersRef.current.set(jobId, timer);
+  };
+
+  // Resume polling for fix jobs still running when this chat (re)opens;
+  // a "starting" entry with no job id can no longer be confirmed.
+  useEffect(() => {
+    entries.forEach((entry, index) => {
+      const fix = entry.githubFix;
+      if (!fix || !isFixActive(fix)) return;
+      if (fix.jobId) {
+        pollFixJob(index, fix.jobId, fix);
+      } else if (fix.status === "starting") {
+        updateFixEntry(index, {
+          ...fix,
+          status: "error",
+          error: "Kodra couldn't confirm that fix started. Check GitHub, then try again.",
+        });
+      }
+    });
+    const pollers = pollersRef.current;
+    return () => {
+      pollers.forEach((timer) => window.clearInterval(timer));
+      pollers.clear();
+    };
+    // Mount only: entries here are this conversation's saved history.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const sendFix = (trimmed: string) => {
+    const repo = fixRepo.trim();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+      setAttachError("Choose a repository first — it should look like owner/name.");
+      return;
+    }
+    if (fixRunning) {
+      setAttachError("A fix is already running. Wait for it to finish, then send the next one.");
+      return;
+    }
+    const dryRun = fixDryRun;
+    const index = entries.length;
+    const starting: GitHubFixState = { repo, dryRun, status: "starting" };
+    append({ task: trimmed, mode, githubFix: starting });
+    setTask("");
+    setToolsOpen(false);
+    setAttachError(null);
+    setFixAttached(false); // attachment is consumed by this message
+    // apiFetch prompts for KODRA_API_KEY once on 401 and retries.
+    apiFetch("/api/github/fix", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo, issue: null, task: trimmed, dry_run: dryRun }),
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          const detail = data?.detail || data?.error || `Request failed (HTTP ${res.status})`;
+          updateFixEntry(index, { ...starting, status: "error", error: detail });
+          return;
+        }
+        const job = data as FixJob;
+        const state = fixStateFromJob(job);
+        updateFixEntry(index, state);
+        if (job.status === "queued" || job.status === "running") {
+          pollFixJob(index, job.job_id, state);
+        }
+      })
+      .catch(() => {
+        updateFixEntry(index, {
+          ...starting,
+          status: "error",
+          error: "Kodra couldn't complete that. Please try again.",
+        });
+      });
+  };
 
   const send = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
+    if (fixAttached) {
+      sendFix(trimmed);
+      return;
+    }
     const entryMode = mode;
     setLoading(true);
     setTask("");
@@ -129,14 +289,22 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
                 Hello! How can Kodra help?
               </h2>
               <p className="mt-2 max-w-md text-sm text-slate-400">
-                Ask about the code, or switch to Run and give Kodra a task.
-                Tools live in the sidebar and the + menu.
+                {fixAttached
+                  ? `Describe what to fix${fixRepo.trim() ? ` in ${fixRepo.trim()}` : ""} and Kodra will do it right here in this chat.`
+                  : "Ask about the code, switch to Run for a task, or attach a GitHub repo from the + menu and Kodra fixes it here."}
               </p>
               <div className="mt-7 flex flex-wrap justify-center gap-2">
-                {EXAMPLES.map((ex) => (
+                {(fixAttached ? FIX_EXAMPLES : EXAMPLES).map((ex) => (
                   <button
                     key={ex}
-                    onClick={() => send(ex)}
+                    onClick={() => {
+                      if (fixAttached) {
+                        setTask(ex);
+                        textareaRef.current?.focus();
+                      } else {
+                        send(ex);
+                      }
+                    }}
                     className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[13px] text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-300"
                   >
                     {ex}
@@ -149,7 +317,16 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
               {entries.map((entry, i) => (
                 <div key={i} className="space-y-5">
                   {/* User message */}
-                  <div className="flex justify-end">
+                  <div className="flex flex-col items-end gap-1.5">
+                    {entry.githubFix && (
+                      <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-[11px] font-medium text-cyan-300">
+                        <GitPullRequest className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{entry.githubFix.repo}</span>
+                        <span className="shrink-0 text-cyan-500">
+                          · {entry.githubFix.dryRun ? "Dry run" : "Open PR"}
+                        </span>
+                      </span>
+                    )}
                     <div className="max-w-[85%] rounded-3xl bg-[#2f2f2f] px-4 py-2.5 text-white sm:max-w-[75%]">
                       <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{entry.task}</p>
                     </div>
@@ -158,7 +335,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
                   <div className="flex gap-3">
                     <KodraLogo className="mt-0.5 h-7 w-7" />
                     <div className="min-w-0 flex-1 pt-0.5">
-                      {entry.error ? (
+                      {entry.githubFix ? (
+                        <GitHubFixMessage fix={entry.githubFix} developerMode={developerMode} />
+                      ) : entry.error ? (
                         <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-red-300">
                           {developerMode ? entry.error : friendlyError(entry.error)}
                         </p>
@@ -216,7 +395,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
       {/* Composer */}
       <div className="shrink-0 px-4 pb-4 pt-2 sm:px-6 sm:pb-6">
         <div className="mx-auto w-full max-w-3xl">
-          {mode === "run" && (
+          {mode === "run" && !fixAttached && (
             <label className="mb-3 flex cursor-pointer items-start gap-2.5 rounded-2xl border border-amber-800/50 bg-amber-950/40 px-3.5 py-3">
               <input
                 type="checkbox"
@@ -234,6 +413,27 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
             </label>
           )}
 
+          {fixAttached && (
+            <RepoAttachBar
+              repo={fixRepo}
+              onRepoChange={(repo) => {
+                setFixRepo(repo);
+                setAttachError(null);
+              }}
+              dryRun={fixDryRun}
+              onDryRunChange={setFixDryRun}
+              onRemove={() => {
+                setFixAttached(false);
+                setAttachError(null);
+              }}
+            />
+          )}
+          {attachError && (
+            <p className="mb-2 rounded-2xl border border-red-800/60 bg-red-950/50 px-3.5 py-2.5 text-xs text-red-300">
+              {attachError}
+            </p>
+          )}
+
           <div className="relative">
             {toolsOpen && (
               <>
@@ -247,6 +447,26 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
                     Tools
                   </p>
                   <ul className="max-h-[50vh] overflow-y-auto pb-2">
+                    <li>
+                      <button
+                        onClick={() => {
+                          setToolsOpen(false);
+                          setFixAttached(true);
+                          setAttachError(null);
+                          textareaRef.current?.focus();
+                        }}
+                        className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/5"
+                      >
+                        <GitPullRequest className="h-[18px] w-[18px] shrink-0 text-cyan-400" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm text-white">Fix a GitHub repo</span>
+                          <span className="block truncate text-[11px] text-slate-500">
+                            Attach a repo, describe the fix, get a PR
+                          </span>
+                        </span>
+                        {fixAttached && <Check className="h-4 w-4 shrink-0 text-cyan-400" />}
+                      </button>
+                    </li>
                     {visibleTools(developerMode).map((tool) => {
                       const Icon = tool.icon;
                       return (
@@ -296,7 +516,13 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
                 disabled={loading}
                 rows={1}
                 maxLength={4000}
-                placeholder={mode === "ask" ? "Ask Kodra…" : "Describe the task…"}
+                placeholder={
+                  fixAttached
+                    ? "Describe what to fix…"
+                    : mode === "ask"
+                      ? "Ask Kodra…"
+                      : "Describe the task…"
+                }
                 className="max-h-40 flex-1 resize-none bg-transparent px-1.5 py-2 text-[15px] text-white placeholder:text-slate-500 focus:outline-none"
               />
               <button
@@ -311,9 +537,13 @@ export const AgentChat: React.FC<AgentChatProps> = ({ entries, onEntriesChange, 
           </div>
 
           <p className="mt-2.5 text-center text-[11px] text-slate-500">
-            {mode === "ask"
-              ? "Ask is read-only and needs no key."
-              : "Run can change server files and asks for your API key."}{" "}
+            {fixAttached
+              ? fixDryRun
+                ? "Dry run: preview only, no PR."
+                : "Kodra will open a pull request for your review."
+              : mode === "ask"
+                ? "Ask is read-only and needs no key."
+                : "Run can change server files and asks for your API key."}{" "}
             Kodra can make mistakes — check important code.
           </p>
         </div>
