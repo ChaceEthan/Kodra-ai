@@ -16,7 +16,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { AccountModal } from "./components/AccountModal";
 import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages";
 import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, TermsPage, type PublicRoute } from "./components/PublicPages";
-import { fetchMe, logout, planLabel, type KodraUser } from "./account";
+import { cachedUser, fetchMe, logout, planLabel, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
 import {
   loadConversations,
@@ -51,7 +51,7 @@ export default function App() {
   // hidden until Developer mode is enabled with the KODRA_API_KEY.
   const [developerMode, setDeveloperMode] = useState<boolean>(() => loadDeveloperMode());
   const [developerModeBusy, setDeveloperModeBusy] = useState(false);
-  const [user, setUser] = useState<KodraUser | null>(null);
+  const [user, setUser] = useState<KodraUser | null>(() => cachedUser());
   const [authChecked, setAuthChecked] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountMode, setAccountMode] = useState<"login" | "signup">("login");
@@ -176,47 +176,6 @@ export default function App() {
     learningRate: 0.0003,
   });
   const [backendStatus, setBackendStatus] = useState<any>(null);
-
-  // Pull-to-refresh (mobile): pulling down while the messages area is
-  // scrolled to the top reloads the app, landing on a clean chat with
-  // the session preserved. Only engages at scrollTop 0 so it never
-  // fights normal chat scrolling.
-  const [pullDistance, setPullDistance] = useState(0);
-  const pullRef = useRef<{ startY: number; active: boolean }>({ startY: 0, active: false });
-  useEffect(() => {
-    const PULL_THRESHOLD = 72;
-    const onTouchStart = (e: TouchEvent) => {
-      const scroller = document.querySelector<HTMLElement>("[data-kodra-scroll]");
-      pullRef.current = {
-        startY: e.touches[0].clientY,
-        active: !!scroller && scroller.scrollTop <= 0,
-      };
-    };
-    const onTouchMove = (e: TouchEvent) => {
-      if (!pullRef.current.active) return;
-      const dy = e.touches[0].clientY - pullRef.current.startY;
-      if (dy > 8) {
-        e.preventDefault();
-        setPullDistance(Math.min(dy, 110));
-      }
-    };
-    const onTouchEnd = () => {
-      const shouldRefresh = pullRef.current.active && pullDistance >= PULL_THRESHOLD;
-      pullRef.current.active = false;
-      setPullDistance(0);
-      if (shouldRefresh) window.location.reload();
-    };
-    document.addEventListener("touchstart", onTouchStart, { passive: true });
-    document.addEventListener("touchmove", onTouchMove, { passive: false });
-    document.addEventListener("touchend", onTouchEnd, { passive: true });
-    document.addEventListener("touchcancel", onTouchEnd, { passive: true });
-    return () => {
-      document.removeEventListener("touchstart", onTouchStart);
-      document.removeEventListener("touchmove", onTouchMove);
-      document.removeEventListener("touchend", onTouchEnd);
-      document.removeEventListener("touchcancel", onTouchEnd);
-    };
-  }, [pullDistance]);
 
   useEffect(() => saveConversations(ownerRef.current, conversations), [conversations]);
   useEffect(() => saveActiveConversationId(ownerRef.current, activeConversationId), [activeConversationId]);
@@ -530,20 +489,21 @@ export default function App() {
                   {activeConversation?.title !== "New chat" ? activeConversation?.title : ""}
                 </span>
               </span>
+              <div className="ml-auto flex shrink-0 items-center gap-2">
               {user ? (
                 <button
                   type="button"
                   onClick={() => openBilling("app")}
                   aria-label={`Kodra ${planLabel(user.app_plan)} plan — open Billing for the Kodra app`}
                   title="Billing — Kodra app"
-                  className="ml-auto hidden shrink-0 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/20 hover:text-cyan-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 min-[420px]:inline"
+                  className="hidden shrink-0 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/20 hover:text-cyan-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 min-[420px]:inline"
                 >
                   Kodra {planLabel(user.app_plan)}
                 </button>
               ) : (
                 <button
                   onClick={() => openAccount("login")}
-                  className="ml-auto shrink-0 rounded-full bg-cyan-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-cyan-500"
+                  className="shrink-0 rounded-full bg-cyan-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-cyan-500"
                 >
                   Log in
                 </button>
@@ -562,6 +522,7 @@ export default function App() {
                   </button>
                 ))}
               </div>
+              </div>
             </>
           ) : (
             <>
@@ -579,16 +540,6 @@ export default function App() {
         </header>
 
 
-        {pullDistance > 8 && (
-          <div
-            aria-hidden
-            className="pointer-events-none fixed left-1/2 top-3 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-[#2a2a2a] px-3 py-1.5 text-xs text-slate-300 shadow-xl"
-            style={{ opacity: Math.min(pullDistance / 72, 1) }}
-          >
-            <span className={`h-3.5 w-3.5 rounded-full border-2 border-cyan-400 border-t-transparent ${pullDistance >= 72 ? "animate-spin" : ""}`} />
-            {pullDistance >= 72 ? "Release to refresh" : "Pull to refresh"}
-          </div>
-        )}
 
         {/* Main */}
         <main className="min-h-0 flex-1">

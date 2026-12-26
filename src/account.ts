@@ -9,6 +9,7 @@
 import { clearSessionKeys } from "./sessionKeys";
 
 const SESSION_STORAGE_KEY = "kodra_session_token";
+const USER_CACHE_KEY = "kodra_user_cache";
 
 export interface KodraUser {
   id: string;
@@ -53,6 +54,14 @@ export function sessionHeaders(): Record<string, string> {
   return token ? { "X-Session-Token": token } : {};
 }
 
+export class AuthError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function authRequest(path: string, body?: unknown): Promise<any> {
   const res = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
@@ -61,22 +70,47 @@ async function authRequest(path: string, body?: unknown): Promise<any> {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    throw new Error(
+    throw new AuthError(
       data?.error?.message || data?.detail || "Something went wrong. Try again.",
+      res.status,
     );
   }
   return data;
 }
 
+/** Last known user, cached so a refresh renders logged-in immediately
+ * instead of flashing Log in (and shifting the header) while /me loads.
+ * The server still validates the token on every fetchMe. */
+export function cachedUser(): KodraUser | null {
+  if (!storedSessionToken()) return null;
+  try {
+    const raw = window.localStorage.getItem(USER_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as KodraUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function cacheUser(user: KodraUser | null): void {
+  try {
+    if (user) window.localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+    else window.localStorage.removeItem(USER_CACHE_KEY);
+  } catch {
+    // Storage unavailable; cache just won't persist.
+  }
+}
+
 export async function signup(email: string, password: string): Promise<KodraUser> {
   const data = await authRequest("/api/auth/signup", { email, password });
   storeSessionToken(data.token);
+  cacheUser(data.user as KodraUser);
   return data.user as KodraUser;
 }
 
 export async function login(email: string, password: string): Promise<KodraUser> {
   const data = await authRequest("/api/auth/login", { email, password });
   storeSessionToken(data.token);
+  cacheUser(data.user as KodraUser);
   return data.user as KodraUser;
 }
 
@@ -87,6 +121,7 @@ export async function logout(): Promise<void> {
     // Local logout still applies.
   }
   storeSessionToken(null);
+  cacheUser(null);
   // Just-generated API key plaintext lives only for this browser
   // session and must not survive logout.
   clearSessionKeys();
@@ -94,13 +129,25 @@ export async function logout(): Promise<void> {
 
 export async function fetchMe(): Promise<KodraUser | null> {
   if (!storedSessionToken()) return null;
-  try {
-    const data = await authRequest("/api/auth/me");
-    return data.user as KodraUser;
-  } catch {
-    storeSessionToken(null);
-    return null;
+  // Only a real 401/403 means the session is invalid/expired. Network
+  // errors and 5xx (e.g. the free host waking up) are transient: keep
+  // the token, retry briefly, and fall back to the cached user so a
+  // refresh never logs the user out by accident.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const data = await authRequest("/api/auth/me");
+      cacheUser(data.user as KodraUser);
+      return data.user as KodraUser;
+    } catch (err) {
+      if (err instanceof AuthError && (err.status === 401 || err.status === 403)) {
+        storeSessionToken(null);
+        cacheUser(null);
+        return null;
+      }
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+    }
   }
+  return cachedUser();
 }
 
 export function planLabel(plan: string | undefined): string {
