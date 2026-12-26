@@ -12,6 +12,7 @@ Env (Render -> Environment only; never commit values):
 """
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from typing import Optional
@@ -19,6 +20,30 @@ from typing import Optional
 RESEND_API_URL = "https://api.resend.com/emails"
 DEFAULT_FROM = "Kodra <onboarding@resend.dev>"
 DEFAULT_BASE_URL = "https://kodra-ai.onrender.com"
+USER_AGENT = "Kodra/1.0 (+https://kodra-ai.onrender.com)"
+
+
+def _safe_error_detail(raw: bytes) -> str:
+    """Extract Resend's error name/message for logs, safely.
+
+    Never returns anything looking like an API key, caps length,
+    and ignores non-JSON bodies entirely.
+    """
+    try:
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    parts = []
+    for field in ("name", "message"):
+        value = data.get(field)
+        if isinstance(value, str) and value.strip():
+            parts.append(value.strip())
+    detail = ": ".join(parts)
+    detail = re.sub(r"re_[A-Za-z0-9_\-]{8,}", "[redacted]", detail)
+    detail = re.sub(r"\s+", " ", detail).strip()
+    return detail[:200]
 
 
 class EmailError(RuntimeError):
@@ -81,6 +106,8 @@ class EmailSender:
             headers={
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": USER_AGENT,
             })
         try:
             with self._opener(request, timeout=15) as response:
@@ -90,7 +117,13 @@ class EmailSender:
         except EmailError:
             raise
         except urllib.error.HTTPError as e:
-            raise EmailError(f"resend_http_{e.code}") from None
+            detail = ""
+            try:
+                detail = _safe_error_detail(e.read(4096))
+            except Exception:
+                detail = ""
+            suffix = f": {detail}" if detail else ""
+            raise EmailError(f"resend_http_{e.code}{suffix}") from None
         except Exception as e:  # network etc.; never leak the key
             raise EmailError(type(e).__name__) from None
 
