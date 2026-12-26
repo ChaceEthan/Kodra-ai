@@ -161,7 +161,8 @@ class BillingTest(unittest.TestCase):
         with open(self.claims.path, encoding="utf-8") as f:
             self.assertNotIn(claimed["api_key"], f.read())
         again = self.claims.claim_once(session["claim_id"])
-        self.assertEqual(again, {"status": "claimed"})
+        self.assertEqual(again["status"], "claimed")
+        self.assertEqual(again["purpose"], "api")
 
     def test_duplicate_webhook_idempotent(self):
         session = self.checkout()
@@ -272,6 +273,60 @@ class BillingTest(unittest.TestCase):
         self.assertTrue(body["products"]["app"]["plans"]["pro"]["available"])
         self.assertTrue(body["products"]["api"]["plans"]["pro"]["available"])
         self.assertEqual(body["plans"]["pro"]["monthly_quota"], 5000)
+
+    def test_duplicate_price_id_blocks_sale_and_grant(self):
+        # API Pro pri_ copied into the app slot: ambiguous, must not
+        # sell or grant either product.
+        env = dict(ENV, PADDLE_PRICE_APP_PRO=ENV["PADDLE_PRICE_PRO"])
+        config = billing_config(env)
+        body = config_body(config)
+        self.assertTrue(body["configuration_error"])
+        self.assertFalse(body["products"]["app"]["plans"]["pro"]["available"])
+        self.assertFalse(body["products"]["api"]["plans"]["pro"]["available"])
+        self.assertTrue(body["products"]["app"]["plans"]["team"]["available"])
+        self.assertEqual(body["products"]["app"]["label"],
+                         "Billing — Kodra app")
+        self.assertEqual(body["products"]["api"]["label"],
+                         "API billing — Kodra API")
+        for purpose in ("app", "api"):
+            with self.assertRaises(PublicApiError) as ctx:
+                create_checkout_session(
+                    config, self.claims, self.limiter, "1.2.3.4",
+                    {"plan": "pro", "purpose": purpose}, user=self.user)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertEqual(ctx.exception.code, "billing_misconfigured")
+        body_bytes = subscription_event(
+            price_id=ENV["PADDLE_PRICE_PRO"], purpose="app",
+            user_id=self.user["id"])
+        with self.assertLogs("server.billing", level="ERROR"):
+            result = handle_webhook(config, self.keys, self.claims,
+                                    body_bytes, signed(body_bytes),
+                                    accounts=self.accounts)
+        self.assertEqual(result["ignored"],
+                         "duplicate_price_configuration")
+        user = self.accounts.get_by_id(self.user["id"])
+        self.assertEqual(user["app_plan"], "free")
+        self.assertEqual(self.keys.list_keys(), [])
+
+    def test_purpose_mismatch_logged_price_still_wins(self):
+        session = self.checkout(purpose="app")
+        body = subscription_event(
+            claim_id=session["claim_id"], price_id="pri_app_pro",
+            sub_id="sub_app_mismatch", purpose="api",
+            user_id=self.user["id"])
+        with self.assertLogs("server.billing", level="WARNING") as logs:
+            result = self.webhook(body)
+        self.assertEqual(result["action"], "app_activated")
+        self.assertTrue(any("purpose mismatch" in line
+                            for line in logs.output))
+        # Re-polling a claimed app checkout still reports activation.
+        first = self.claims.claim_once(session["claim_id"])
+        again = self.claims.claim_once(session["claim_id"])
+        self.assertEqual(first["app_plan"], "pro")
+        self.assertEqual(again["status"], "claimed")
+        self.assertEqual(again["purpose"], "app")
+        self.assertEqual(again["app_plan"], "pro")
+
 
     def test_claim_expiry_and_unknown(self):
         claim_id = self.claims.create("a@b.co", "pro", now=1000.0)

@@ -42,6 +42,7 @@ BILLING.md. Stdlib only.
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -51,6 +52,8 @@ from typing import Any, Dict, List, Optional
 
 from server.accounts import APP_PLANS
 from server.public_api import PLANS, ApiKeyStore, PublicApiError
+
+logger = logging.getLogger(__name__)
 
 PURPOSES = ("app", "api")
 
@@ -96,18 +99,66 @@ def billing_config(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     }
 
 
+_PRICE_ENV_NAMES = {
+    ("api", "pro"): "PADDLE_PRICE_PRO",
+    ("api", "team"): "PADDLE_PRICE_TEAM",
+    ("app", "pro"): "PADDLE_PRICE_APP_PRO",
+    ("app", "team"): "PADDLE_PRICE_APP_TEAM",
+}
+
+
+def _price_slots(config):
+    """All configured (purpose, plan, price_id) slots."""
+    slots = []
+    for purpose, price_map in (("app", config.get("app_prices", {})),
+                               ("api", config.get("prices", {}))):
+        for plan in PAID_PLANS:
+            price_id = (price_map.get(plan) or "").strip()
+            if price_id:
+                slots.append((purpose, plan, price_id))
+    return slots
+
+
+def price_conflicts(config):
+    """Slots sharing one price id. A duplicated id (e.g. the Kodra API
+    Pro pri_... copied into PADDLE_PRICE_APP_PRO) is ambiguous: the
+    price alone cannot tell app access from API quota, so those
+    plans must not be sold or granted until env is fixed."""
+    by_price = {}
+    for purpose, plan, price_id in _price_slots(config):
+        by_price.setdefault(price_id, []).append((purpose, plan))
+    conflicted = set()
+    for slots in by_price.values():
+        if len(slots) > 1:
+            conflicted.update(slots)
+    return conflicted
+
+
+def _conflict_env_names(config, price_id=None):
+    names = []
+    for purpose, plan, configured in _price_slots(config):
+        if (purpose, plan) in price_conflicts(config) and (
+                price_id is None or configured == price_id):
+            names.append(_PRICE_ENV_NAMES[(purpose, plan)])
+    return sorted(names)
+
+
 def config_body(config: Dict[str, Any], storage: str = "file") -> Dict[str, Any]:
     """Public config: no secrets. The client token is publishable by
     Paddle's design, but it is only handed out by checkout-session.
     ``plans`` is the legacy API-plans shape; ``products`` separates
     the Kodra app subscription from the Kodra API subscription."""
+    conflicts = price_conflicts(config)
+
     def api_plan(plan):
         return {
             "price_usd_month": PLANS[plan]["price_usd_month"],
             "monthly_quota": PLANS[plan]["monthly_quota"],
             "rate_limit_per_minute": PLANS[plan]["rate_limit_per_minute"],
             "available": bool(config["enabled"]
-                              and config["prices"].get(plan)),
+                              and config["prices"].get(plan)
+                              and ("api", plan) not in conflicts),
+            "configuration_error": ("api", plan) in conflicts,
         }
 
     def app_plan(plan):
@@ -115,7 +166,9 @@ def config_body(config: Dict[str, Any], storage: str = "file") -> Dict[str, Any]
             "price_usd_month": APP_PLANS[plan]["price_usd_month"],
             "features": APP_PLANS[plan]["features"],
             "available": bool(config["enabled"]
-                              and config.get("app_prices", {}).get(plan)),
+                              and config.get("app_prices", {}).get(plan)
+                              and ("app", plan) not in conflicts),
+            "configuration_error": ("app", plan) in conflicts,
         }
 
     return {
@@ -123,11 +176,14 @@ def config_body(config: Dict[str, Any], storage: str = "file") -> Dict[str, Any]
         # "postgres" (persistent) or "file" (ephemeral JSON fallback).
         "storage": storage,
         "environment": config["environment"],
+        # True when one price id is configured for 2+ plans/products;
+        # affected plans report available=false above.
+        "configuration_error": bool(conflicts),
         "plans": {plan: api_plan(plan) for plan in PAID_PLANS},
         "products": {
-            "app": {"label": "Kodra subscription",
+            "app": {"label": "Billing — Kodra app",
                     "plans": {plan: app_plan(plan) for plan in PAID_PLANS}},
-            "api": {"label": "Kodra API",
+            "api": {"label": "API billing — Kodra API",
                     "plans": {plan: api_plan(plan) for plan in PAID_PLANS}},
         },
     }
@@ -217,7 +273,12 @@ class ClaimStore:
                 return None, False, PublicApiError(
                     404, "claim_not_found", "Unknown checkout claim.")
             if claim.get("status") == "claimed":
-                return {"status": "claimed"}, False, None
+                purpose = claim.get("purpose") or "api"
+                result = {"status": "claimed", "purpose": purpose,
+                          "plan": claim.get("plan")}
+                if purpose == "app":
+                    result["app_plan"] = claim.get("plan")
+                return result, False, None
             if float(claim.get("expires_at") or 0) <= now:
                 claim["api_key"] = None  # never leave plaintext lying
                 claim["status"] = "expired"
@@ -309,6 +370,14 @@ def create_checkout_session(config: Dict[str, Any], claims: ClaimStore,
             503, "billing_not_configured",
             "That subscription is not set up yet. "
             "Please try again later.")
+    if (purpose, plan) in price_conflicts(config):
+        logger.error(
+            "billing checkout refused: duplicate Paddle price id in %s",
+            ", ".join(_conflict_env_names(config, price_id)))
+        raise PublicApiError(
+            503, "billing_misconfigured",
+            "Billing setup needs attention before this subscription "
+            "can be sold. Please try again later.")
     email = str(user.get("email") or "").strip().lower()
     limiter.check(ip or "unknown")
     claim_id = claims.create(email, plan, purpose=purpose,
@@ -361,13 +430,15 @@ def _purpose_plan_for_price(config: Dict[str, Any],
                             price_id: Optional[str]):
     """(purpose, plan) for a price id, or (None, None). The price id
     is authoritative: an app price can never issue an API key and an
-    API price can never grant app access, whatever custom_data says."""
-    for purpose, price_map in (("app", config.get("app_prices", {})),
-                               ("api", config["prices"])):
-        for plan, configured in price_map.items():
-            if configured and price_id and hmac.compare_digest(
-                    configured, str(price_id)):
-                return purpose, plan
+    API price can never grant app access, whatever custom_data says.
+    A price id configured for multiple slots is ambiguous and maps
+    to nothing — granting either product would be a guess."""
+    matches = [(purpose, plan)
+               for purpose, plan, configured in _price_slots(config)
+               if price_id and hmac.compare_digest(
+                   configured, str(price_id))]
+    if len(matches) == 1:
+        return matches[0]
     return None, None
 
 
@@ -467,12 +538,35 @@ def handle_webhook(config: Dict[str, Any], keys: ApiKeyStore,
     if plan is None:
         # Not one of our configured prices (or prices not set yet):
         # acknowledge so Paddle stops retrying, change nothing.
+        if fields["price_id"] and any(
+                configured == fields["price_id"]
+                for _, _, configured in _price_slots(config)):
+            logger.error(
+                "billing webhook ignored: duplicate Paddle price id "
+                "in %s (event=%s); fix Render env so app and API "
+                "price ids differ",
+                ", ".join(_conflict_env_names(config, fields["price_id"])),
+                event_type)
+            return {"received": True,
+                    "ignored": "duplicate_price_configuration"}
+        logger.warning(
+            "billing webhook ignored: unknown price (event=%s, "
+            "purpose_hint=%s)", event_type, fields.get("purpose_hint"))
         return {"received": True, "ignored": "unknown_price"}
 
     status = fields["status"]
     if event_type == "transaction.completed":
         status = status or "active"
     claim = claims.find(fields["claim_id"]) if fields["claim_id"] else None
+    claim_purpose = (claim or {}).get("purpose")
+    if (fields.get("purpose_hint") not in (None, purpose)
+            or claim_purpose not in (None, purpose)):
+        # Price stays authoritative; log only, no ids/secrets.
+        logger.warning(
+            "billing webhook purpose mismatch: price purpose=%s "
+            "custom_data purpose=%s claim purpose=%s event=%s",
+            purpose, fields.get("purpose_hint"), claim_purpose,
+            event_type)
     user = _resolve_user(accounts, fields, claim)
     downgrade = status in _DOWNGRADE_STATUSES or event_type in (
         "subscription.canceled", "subscription.paused")
@@ -484,6 +578,9 @@ def handle_webhook(config: Dict[str, Any], keys: ApiKeyStore,
     # ---- Kodra app subscription: account access, no API key ----
     if purpose == "app":
         if user is None:
+            logger.warning(
+                "billing webhook ignored: app subscription with no "
+                "matching account (event=%s)", event_type)
             return {"received": True, "ignored": "app_user_not_found"}
         if downgrade:
             # Immediate downgrade in v1 (documented in BILLING.md).

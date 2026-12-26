@@ -131,6 +131,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
   const [billing, setBilling] = useState<any>(null);
   const [subscribing, setSubscribing] = useState<string | null>(null);
   const [billingNote, setBillingNote] = useState<string | null>(null);
+  const [apiBillingNote, setApiBillingNote] = useState<string | null>(null);
   const [purchasedKey, setPurchasedKey] = useState<string | null>(null);
 
   const loadKeys = async () => {
@@ -237,9 +238,10 @@ export const ApiPage: React.FC<ApiPageProps> = ({
   };
 
   const pollClaim = async (claimId: string, purpose: string) => {
-    setBillingNote(
+    const setNote = purpose === "app" ? setBillingNote : setApiBillingNote;
+    setNote(
       purpose === "app"
-        ? "Payment received — activating your Kodra subscription…"
+        ? "Payment received — activating your Kodra app subscription…"
         : "Payment received — preparing your API key…",
     );
     for (let attempt = 0; attempt < 45; attempt++) {
@@ -247,34 +249,39 @@ export const ApiPage: React.FC<ApiPageProps> = ({
       const data = await res.json().catch(() => null);
       if (data?.status === "ready" && purpose === "app") {
         await onRefreshUser();
-        setBillingNote(
+        setNote(
           `Your Kodra ${planLabel(data.app_plan || data.plan)} subscription is active. Run mode and GitHub Fix are unlocked.`,
         );
         return;
       }
       if (data?.status === "ready" && data.api_key) {
         setPurchasedKey(data.api_key);
-        setBillingNote(null);
+        setNote(null);
         await onRefreshUser();
         await loadKeys();
         return;
       }
       if (data?.status === "claimed") {
         await onRefreshUser();
-        setBillingNote(
+        if (purpose === "api") await loadKeys();
+        setNote(
           purpose === "app"
-            ? "Your Kodra subscription is active."
-            : "Your key was already shown. Contact support if you lost it.",
+            ? `Your Kodra ${planLabel(data.app_plan || data.plan)} subscription is active. Run mode and GitHub Fix are unlocked.`
+            : "Your key was already shown. Create a replacement key below if you lost it.",
         );
         return;
       }
       if (!res.ok && res.status !== 404) {
-        throw new Error(friendlyError(data?.error?.message || "Could not fetch your key."));
+        throw new Error(friendlyError(data?.error?.message || "Could not confirm your subscription."));
       }
+      // Webhook may land before the claim flips to paid: refresh the
+      // account while polling so Current plan updates reliably.
+      if (attempt % 3 === 2) await onRefreshUser();
       await new Promise((r) => setTimeout(r, 2000));
     }
-    setBillingNote(
-      "Payment is taking a while to confirm. Keep this page open a bit longer, or contact support with your email."
+    await onRefreshUser();
+    setNote(
+      "Payment is taking a while to confirm. Refresh this page in a minute — if your plan still has not changed, contact support with your account email."
     );
   };
 
@@ -282,13 +289,17 @@ export const ApiPage: React.FC<ApiPageProps> = ({
     setError(null);
     setPurchasedKey(null);
     if (!user) {
-      setBillingNote("Log in first — your subscription is attached to your account.");
+      (purpose === "app" ? setBillingNote : setApiBillingNote)(
+        "Log in first — your subscription is attached to your account.");
       onOpenAccount();
       return;
     }
     const available = billing?.products?.[purpose]?.plans?.[planId]?.available;
     if (!billing?.enabled || available === false) {
-      setBillingNote("That subscription is not set up yet.");
+      (purpose === "app" ? setBillingNote : setApiBillingNote)(
+        billing?.configuration_error
+          ? "Billing setup needs attention before this subscription can be sold."
+          : "That subscription is not set up yet.");
       return;
     }
     setSubscribing(`${purpose}:${planId}`);
@@ -416,10 +427,10 @@ export const ApiPage: React.FC<ApiPageProps> = ({
           <KeyRound className="h-5 w-5 text-cyan-400" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-xl font-bold tracking-tight text-white">Plans &amp; API</h2>
+          <h2 className="text-xl font-bold tracking-tight text-white">Billing &amp; API</h2>
           <p className="mt-1 max-w-xl text-sm leading-6 text-slate-400">
-            Two separate subscriptions: <strong className="text-slate-200">Kodra</strong> for
-            using Kodra itself, and <strong className="text-slate-200">Kodra API</strong> for
+            Two separate billings: <strong className="text-slate-200">Billing — Kodra app</strong> for
+            using Kodra itself, and <strong className="text-slate-200">API billing — Kodra API</strong> for
             developers building with model{" "}
             <code className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[13px] text-cyan-300">kodra-1</code>.
             Buying one does not include the other.
@@ -427,7 +438,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
           {user && (
             <p className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
               <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-300">
-                Kodra {planLabel(user.app_plan)}
+                Kodra app {planLabel(user.app_plan)}
               </span>
               <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 font-semibold text-slate-300">
                 API {planLabel(user.api_plan)}
@@ -446,9 +457,15 @@ export const ApiPage: React.FC<ApiPageProps> = ({
 
       <section className={cardClass} aria-labelledby="kodra-app-plans">
         <div>
-          <h3 id="kodra-app-plans" className="text-base font-bold tracking-tight text-white">
-            Kodra subscription
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 id="kodra-app-plans" className="text-base font-bold tracking-tight text-white">
+              Billing — Kodra app
+            </h3>
+            <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-semibold text-cyan-300">
+              Current: Kodra app {planLabel(user?.app_plan)}
+              {user?.app_subscription_status ? ` · ${user.app_subscription_status}` : ""}
+            </span>
+          </div>
           <p className="mt-1 text-sm leading-6 text-slate-400">
             Monthly access to use Kodra itself — chat, Run mode, and GitHub Fix.
             This does <strong className="text-slate-200">not</strong> include an API key.
@@ -457,16 +474,25 @@ export const ApiPage: React.FC<ApiPageProps> = ({
         {renderPlans("app", APP_PLANS, user?.app_plan || "free")}
         {billing && billing.products?.app?.plans?.pro?.available === false && (
           <p className="rounded-xl border border-slate-800 bg-slate-950/45 px-3.5 py-2.5 text-xs leading-5 text-slate-400">
-            Kodra subscriptions are not open yet.
+            {billing.configuration_error
+              ? "Kodra app billing setup needs attention — app and API prices must be different products."
+              : "Kodra app subscriptions are not open yet."}
           </p>
         )}
+        {billingNote && <p className="text-sm leading-6 text-cyan-300">{billingNote}</p>}
       </section>
 
       <section className={cardClass} aria-labelledby="kodra-api-plans">
         <div>
-          <h3 id="kodra-api-plans" className="text-base font-bold tracking-tight text-white">
-            Kodra API
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 id="kodra-api-plans" className="text-base font-bold tracking-tight text-white">
+              API billing — Kodra API
+            </h3>
+            <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-300">
+              Current: API {planLabel(user?.api_plan)}
+              {user?.api_subscription_status ? ` · ${user.api_subscription_status}` : ""}
+            </span>
+          </div>
           <p className="mt-1 text-sm leading-6 text-slate-400">
             For developers: an API key with monthly quota and rate limit.
             This does <strong className="text-slate-200">not</strong> unlock Run mode or GitHub Fix.
@@ -478,7 +504,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
             Subscriptions are not open yet. You can still create a free API key below.
           </p>
         )}
-        {billingNote && <p className="text-sm leading-6 text-cyan-300">{billingNote}</p>}
+        {apiBillingNote && <p className="text-sm leading-6 text-cyan-300">{apiBillingNote}</p>}
         {purchasedKey && (
           <div className="rounded-2xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3.5">
             <p className="text-sm font-semibold text-emerald-300">
