@@ -15,6 +15,7 @@ approves each tool call interactively):
   the approval checkbox.
 - One run at a time per process; concurrent requests get AgentBusyError.
 """
+import os
 import re
 import threading
 from typing import Any, Callable, Dict, Optional
@@ -143,12 +144,29 @@ def run_agent_task(
     provider: ModelProvider,
     workspace: str,
     trained_checkpoint_loaded: bool = False,
+    lock_wait_seconds: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Run one agent task and return a JSON-ready result dict.
 
-    Raises AgentBusyError if another run holds the lock.
+    Raises AgentBusyError if another run holds the lock. Ask waits a
+    short queue window instead of instant 409: a slow provider step
+    (e.g. Gemini 503 -> fallback) can hold the lock past the moment a
+    normal sequential user sends their next question.
     """
-    if not _run_lock.acquire(blocking=False):
+    if lock_wait_seconds is None:
+        if mode == "ask":
+            try:
+                lock_wait_seconds = float(os.environ.get(
+                    "KODRA_ASK_LOCK_WAIT_SECONDS", "25"))
+            except ValueError:
+                lock_wait_seconds = 25.0
+        else:
+            lock_wait_seconds = 0.0
+    if lock_wait_seconds > 0:
+        acquired = _run_lock.acquire(timeout=lock_wait_seconds)
+    else:
+        acquired = _run_lock.acquire(blocking=False)
+    if not acquired:
         raise AgentBusyError("An agent task is already running. Wait for it to finish, then retry.")
     try:
         context = AgentContext.build(

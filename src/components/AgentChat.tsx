@@ -301,15 +301,26 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     setLoading(true);
     setTask("");
     setToolsOpen(false);
-    apiFetch("/api/agent/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        task: trimmed,
-        mode: entryMode,
-        approve_mutations: entryMode === "run" && approveMutations,
-      }),
-    })
+    const runOnce = () =>
+      apiFetch("/api/agent/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          task: trimmed,
+          mode: entryMode,
+          approve_mutations: entryMode === "run" && approveMutations,
+        }),
+      });
+    // One retry on 409 (another run briefly holding the server lock,
+    // e.g. a slow provider fallback) instead of an instant failure.
+    runOnce()
+      .then(async (res) => {
+        if (res.status === 409) {
+          await new Promise((r) => setTimeout(r, 4000));
+          return runOnce();
+        }
+        return res;
+      })
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         if (!res.ok) {

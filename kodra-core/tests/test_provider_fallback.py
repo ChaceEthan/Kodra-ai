@@ -17,6 +17,7 @@ from agent.providers import (
     OpenRouterProvider,
     ProviderError,
     build_provider,
+    clear_provider_cooldowns,
     configured_fallback_providers,
     last_brain_used,
 )
@@ -129,6 +130,12 @@ class TestOpenAICompatible(unittest.TestCase):
 
 
 class TestFallbackChain(unittest.TestCase):
+    def setUp(self):
+        clear_provider_cooldowns()
+
+    def tearDown(self):
+        clear_provider_cooldowns()
+
     def _router(self, gemini_code=429):
         calls = []
 
@@ -245,6 +252,39 @@ class TestFallbackChain(unittest.TestCase):
         self.assertIn("Gemini step failed", message)
         self.assertIn("Groq fallback also failed", message)
         self.assertIn("OpenRouter fallback also failed", message)
+
+    def test_ask_gemini_503_moves_to_openrouter(self):
+        # Live 2026-12-26: Gemini 503 high demand in Ask must reach
+        # OpenRouter next (external-first), not generic-fail.
+        calls, fake = self._router(gemini_code=503)
+        env = {"GEMINI_API_KEY": "gemini-test",
+               "OPENROUTER_API_KEY": "or-test"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            provider = build_provider("hybrid", local_factory=lambda: (_ for _ in ()).throw(AssertionError("kodra must be skipped in Ask")))
+            with mock.patch("agent.providers.urllib.request.urlopen", fake):
+                out = provider.complete("READ-ONLY MODE", TASK)
+                # Second step: Gemini is in cooldown, skipped entirely.
+                out2 = provider.complete("READ-ONLY MODE", TASK)
+        self.assertEqual(json.loads(out), {"final": "or answer"})
+        self.assertEqual(json.loads(out2), {"final": "or answer"})
+        self.assertEqual(provider.last_brain, "openrouter")
+        gemini_calls = [c for c in calls if "generativelanguage" in c]
+        self.assertEqual(len(gemini_calls), 1)
+
+    def test_factory_surprise_still_falls_through(self):
+        def boom():
+            raise RuntimeError("factory exploded")
+
+        def ok():
+            class P:
+                last_brain = "openrouter"
+                def complete(self, system_prompt, messages):
+                    return '{"final": "ok"}'
+            return P()
+
+        chain = FallbackChainProvider(
+            [("gemini", boom), ("openrouter", ok)], mode_name="gemini")
+        self.assertIn("ok", chain.complete("READ-ONLY", TASK))
 
 
 if __name__ == "__main__":

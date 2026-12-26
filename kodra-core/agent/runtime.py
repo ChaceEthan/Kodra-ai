@@ -192,6 +192,7 @@ class AgentRuntime:
                                   files_changed=list(files_changed))
 
         observations_seen = 0
+        synthesis_provider_failed = False
 
         def synthesize_final(reason: str) -> Optional[str]:
             """One last final-only provider call in Ask mode.
@@ -215,9 +216,11 @@ class AgentRuntime:
                             '{"final": "<answer>"}. If the observations '
                             "are incomplete, say what you found and what "
                             "remains uncertain. Do not call tools."})
+            nonlocal synthesis_provider_failed
             try:
                 out = provider.complete(system_prompt, compact)
             except ProviderError:
+                synthesis_provider_failed = True
                 return None
             try:
                 parsed = self.planner.parse(out)
@@ -391,6 +394,11 @@ class AgentRuntime:
             return finish("completed", answer, final_answer=answer)
         emit({"type": "max_steps_reached", "step": max_steps,
               "files_changed": list(files_changed)})
+        if read_only and synthesis_provider_failed:
+            # Providers (all of them) failed during synthesis: honest
+            # busy, not the generic "smaller task" failure.
+            return finish("provider_error",
+                          "All providers failed during Ask synthesis.")
         if files_changed:
             # A real change exists: callers (GitHub Fix) should still
             # commit/PR it instead of discarding the work.
