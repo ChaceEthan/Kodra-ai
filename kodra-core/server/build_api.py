@@ -621,7 +621,18 @@ def template_catalog():
             deployment = deployment_catalog()
         except Exception:
             deployment = {}
+    intelligence = {}
+    try:
+        from .intelligence_engine import intelligence_catalog
+        intelligence = intelligence_catalog()
+    except Exception:
+        try:
+            from intelligence_engine import intelligence_catalog
+            intelligence = intelligence_catalog()
+        except Exception:
+            intelligence = {}
     return {"templates": sorted(TEMPLATE_CHECKLISTS.keys()),
+            "intelligence": intelligence,
             "deployment": deployment,
             "qa": qa,
             "backend": backend,

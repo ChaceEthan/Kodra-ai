@@ -339,6 +339,29 @@ async function startServer() {
     }
     next();
   }, (req, res) => proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS));
+  app.get("/api/build/templates/catalog", proxyToPy);
+  // Admin dataset download: raw JSONL pass-through (proxyToPy is
+  // JSON-only); credentials forwarded, backend enforces admin.
+  app.get("/api/build/intelligence/dataset.jsonl", async (req, res) => {
+    try {
+      const headers: Record<string, string> = {};
+      if (req.headers.authorization) headers["Authorization"] = req.headers.authorization;
+      const k = req.headers["x-api-key"];
+      if (typeof k === "string") headers["X-API-Key"] = k;
+      const upstream = await fetch(
+        `${KODRA_BACKEND_URL}/api/build/intelligence/dataset.jsonl`,
+        { headers });
+      const body = await upstream.text();
+      const cd = upstream.headers.get("content-disposition");
+      if (cd) res.setHeader("Content-Disposition", cd);
+      res.status(upstream.status)
+        .type(upstream.headers.get("content-type") || "application/x-ndjson")
+        .send(body);
+    } catch {
+      res.status(503).json({ success: false, error: "Kodra is busy right now. Try again in a minute." });
+    }
+  });
+  app.post("/api/build/feedback", proxyToPy);
   app.get("/api/build/projects", proxyToPy);
   app.get("/api/build/projects/:projectId", proxyToPy);
   app.delete("/api/build/projects/:projectId", proxyToPy);

@@ -68,6 +68,9 @@ _REPAIR = {
     "backend": ("Generated backend package failed validation.",
                 "Regenerate/fix the backend files named in the "
                 "finding; keep tenant isolation and permissions."),
+    "hallucination": ("Invented library/package or fake/placeholder URL.",
+                      "Use only verified packages (allowlist) and real "
+                      "URLs, or implement it in plain JS/CSS."),
     "size": ("Page exceeds the size budget for fast mobile loads.",
              "Trim CSS/JS, reuse classes, lazy-load images."),
 }
@@ -361,6 +364,25 @@ def run_qa(html: str, blueprint: Optional[Dict[str, Any]] = None,
               "inline event handlers minimised",
               "passed" if inline <= 20 else "failed", "minor",
               "%d inline handler(s)" % inline))
+
+    # --- hallucination guard (Phase 09) ---
+    try:
+        from .intelligence_engine import hallucination_findings
+    except Exception:
+        from intelligence_engine import hallucination_findings
+    hall = hallucination_findings(doc)
+    hall_detail = []
+    if hall["unknown_packages"]:
+        hall_detail.append("unknown packages: "
+                           + ", ".join(hall["unknown_packages"][:6]))
+    if hall["fake_urls"]:
+        hall_detail.append("fake/placeholder URLs: "
+                           + ", ".join(hall["fake_urls"][:3]))
+    add(_case("hallucination", "security",
+              "no invented packages or fake URLs",
+              "failed" if hall_detail else "passed", "major",
+              "; ".join(hall_detail) if hall_detail
+              else "imports/CDN packages allowlisted, URLs real"))
 
     # --- performance ---
     size_kb = len(doc.encode("utf-8")) // 1024

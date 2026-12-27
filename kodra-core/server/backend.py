@@ -524,7 +524,48 @@ def build_template_catalog(authorization: Optional[str] = Header(default=None),
             "by_status": stats.get("by_status", {})}
     except Exception:
         pass
+    try:
+        catalog.setdefault("intelligence", {})["feedback"] = \
+            _get_storage().feedback_stats()
+    except Exception:
+        pass
     return catalog
+
+
+@app.get("/api/build/intelligence/dataset.jsonl")
+def build_dataset_download(
+        authorization: Optional[str] = Header(default=None),
+        x_api_key: Optional[str] = Header(default=None)):
+    """Admin-only cleaned JSONL dataset (verified sources only)."""
+    denied = _admin_denied(authorization, x_api_key)
+    if denied is not None:
+        return denied
+    from server.intelligence_engine import dataset_jsonl
+    return HTMLResponse(
+        content=dataset_jsonl(), media_type="application/x-ndjson",
+        headers={"Content-Disposition":
+                 "attachment; filename=kodra-dataset.jsonl"})
+
+
+@app.post("/api/build/feedback")
+def build_feedback(payload: Dict[str, Any] = Body(default={})):
+    """Anonymized build feedback: rating/category/consent only.
+    Prompt/code/comment fields are dropped server-side."""
+    import uuid as _uuid
+    from server.intelligence_engine import validate_feedback
+    try:
+        record = validate_feedback(payload or {})
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    record["id"] = _uuid.uuid4().hex
+    record["created_at"] = time.time()
+    try:
+        _get_storage().feedback_insert(record)
+    except Exception:
+        raise HTTPException(status_code=503,
+                            detail="Kodra is busy right now. "
+                                   "Try again in a minute.")
+    return {"ok": True, "stored": "rating/category/consent only"}
 
 
 @app.post("/api/build/generate")

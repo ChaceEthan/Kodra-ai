@@ -35,7 +35,7 @@ button{min-height:44px;padding:12px 16px}
 @media (max-width:600px){.wrap{padding:8px}}</style></head>
 <body><header><nav>%s</nav></header><main class="wrap">
 <h1>Welcome</h1>%s%s
-<img src="https://example.com/a.jpg" alt="Sample photo"
+<img src="https://images.unsplash.com/photo-1497366216548-37526070297c?w=800" alt="Sample photo"
  onerror="this.style.display='none'">
 <button id="goBtn" type="button">Get started</button>
 </main><footer>Footer</footer>
