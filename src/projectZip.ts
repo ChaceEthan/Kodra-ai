@@ -322,6 +322,134 @@ create policy "users create own bookings" on bookings
   ];
 }
 
+
+/** Phase 08 deploy config export. Kodra's Publish link is the
+ * only live deployment Kodra performs; these are real config
+ * files + steps for the owner's own Render/Vercel/Netlify/Docker
+ * account. Kodra creates no cloud resources and invents no URL. */
+export function deployFiles(title: string, hasBackend: boolean): ZipFile[] {
+  const slug = projectSlug(title);
+  const files: ZipFile[] = [
+    { name: "render.yaml", content:
+`# Render blueprint for ${title} (exported by Kodra).
+# Deploy: Render dashboard -> New -> Blueprint -> pick the
+# repo/folder containing this file.
+services:
+  - type: web
+    name: ${slug}
+    runtime: static
+    buildCommand: echo "static site, no build"
+    staticPublishPath: .
+${hasBackend ? `  - type: web
+    name: ${slug}-api
+    runtime: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: CORS_ORIGIN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+` : ""}` },
+    { name: "vercel.json", content: JSON.stringify({
+        $schema: "https://openapi.vercel.sh/vercel.json",
+        cleanUrls: true,
+        headers: [{ source: "/(.*)", headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "no-referrer" } ] }],
+      }, null, 2) + "\n" },
+    { name: "netlify.toml", content:
+`# Netlify config for ${title} (exported by Kodra).
+[build]
+  publish = "."
+  command = "echo 'static site, no build'"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+` },
+    { name: "DEPLOY.md", content:
+`# Deploy ${title}
+
+Exported by Kodra Build mode. Kodra also gives you a share
+link (Publish in Kodra); the options below put the site on
+YOUR OWN hosting account - you run these steps, Kodra does
+not create cloud resources for you.
+
+## Option 1: Netlify (easiest)
+Drag this whole folder onto https://app.netlify.com/drop
+or connect a Git repo - \`netlify.toml\` is already set.
+
+## Option 2: Vercel
+\`npx vercel\` in this folder, or import the repo at
+https://vercel.com/new - \`vercel.json\` is already set.
+Framework preset: Other. No build command.
+
+## Option 3: Render
+Render dashboard -> New -> Blueprint, pick the repo
+containing \`render.yaml\` (static site${hasBackend ? " + API service" : ""}).
+${hasBackend ? `
+## Backend API (server/)
+1. Database: create a Supabase project and run
+   \`supabase/schema.sql\` in its SQL editor.
+2. Copy \`server/.env.example\` to \`.env\` ON YOUR HOST
+   (never commit it, never put the service_role key in
+   browser code) and fill in the values.
+3. Deploy the API: Render/Railway/Fly with root directory
+   \`server\`, start \`npm start\` - or \`docker compose up\`
+   with the included Dockerfile.
+4. Set \`CORS_ORIGIN\` to your site URL and point the
+   page's fetch calls at the API URL.
+` : ""}
+## Custom domain
+Add the domain in your host's dashboard and create the DNS
+record it shows (usually a CNAME). The host issues the HTTPS
+certificate; the domain is live only after DNS + certificate
+verification succeed there.
+` },
+  ];
+  if (hasBackend) {
+    files.push(
+      { name: "Dockerfile", content:
+`# API image for ${title} (server/). Static files are served
+# by your static host; this runs only the Express API.
+FROM node:20-alpine
+WORKDIR /app
+COPY server/package*.json ./
+RUN npm install --omit=dev
+COPY server/ ./
+ENV PORT=3001
+EXPOSE 3001
+USER node
+CMD ["node", "index.js"]
+` },
+      { name: "docker-compose.yml", content:
+`# Local/full-stack run for ${title}: API on :3001, static
+# site on :8080. Copy server/.env.example to .env and fill
+# it in locally - never commit real secrets.
+services:
+  api:
+    build: .
+    ports:
+      - "3001:3001"
+    env_file:
+      - .env
+  web:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./:/usr/share/nginx/html:ro
+` });
+  }
+  return files;
+}
+
 export interface BackendPackage {
   needed?: boolean;
   files?: Record<string, string>;
@@ -357,5 +485,6 @@ export function projectZip(title: string, html: string,
   } else if (!backend && needsBackend(html)) {
     zipFiles.push(...backendFiles(title));
   }
+  zipFiles.push(...deployFiles(title, hasBackend));
   return createZip(zipFiles);
 }
