@@ -126,8 +126,18 @@ const INSTANT_ASK_PROMPTS = new Set([
   "where is the tokenizer implemented?",
   "what is the most important bug or risk in this codebase?",
 ]);
+/** Normalize a prompt for instant matching: case, surrounding/extra
+ * whitespace, and trailing punctuation must not matter (a phone keyboard
+ * or a retyped chip question differs from the exact chip string). */
+export function normalizeInstantPrompt(task: unknown): string {
+  if (typeof task !== "string") return "";
+  return task.trim().toLowerCase().replace(/\s+/g, " ").replace(/[?.!]+$/, "");
+}
+const INSTANT_ASK_NORMALIZED = new Set(
+  [...INSTANT_ASK_PROMPTS].map((p) => p.replace(/[?.!]+$/, ""))
+);
 export function isInstantAskPrompt(task: unknown): boolean {
-  return typeof task === "string" && INSTANT_ASK_PROMPTS.has(task.trim().toLowerCase());
+  return INSTANT_ASK_NORMALIZED.has(normalizeInstantPrompt(task));
 }
 
 /** Bundled answers for the exact Ask example prompts, served by the
@@ -149,8 +159,12 @@ const INSTANT_ASK_ANSWERS: Record<string, string> = {
     "The most important risk is **reliability of the agent brain**: KodraGPT is small (~5.85M parameters, 256-token context), so it learns syntax and tool-call format but not yet reliable coding logic. Ask/Run/GitHub Fix therefore depend on external model capacity, and when that capacity is busy, answers can slow down or fail - which is why example questions answer from bundled knowledge and failures return partial findings.\n\nOther risks: free-tier hosting that sleeps with an ephemeral disk, GitHub Fix using one server-side token instead of per-user GitHub access, and email needing a verified custom domain. Scale-up path: `TOOL_TRAINING.md`, `kodra-core/ROADMAP.md`.",
 };
 export function instantAskReply(task: unknown, mode: unknown): string | null {
-  if (mode !== "ask" || typeof task !== "string") return null;
-  return INSTANT_ASK_ANSWERS[task.trim().toLowerCase()] ?? null;
+  if (typeof mode !== "string" || mode.trim().toLowerCase() !== "ask") return null;
+  const key = normalizeInstantPrompt(task);
+  for (const [prompt, answer] of Object.entries(INSTANT_ASK_ANSWERS)) {
+    if (normalizeInstantPrompt(prompt) === key) return answer;
+  }
+  return null;
 }
 
 export interface RateLimitDecision {

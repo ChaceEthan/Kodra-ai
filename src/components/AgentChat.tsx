@@ -4,7 +4,7 @@ import { ArrowUp, Check, GitPullRequest, Loader2, Plus, ShieldAlert } from "luci
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
-import { friendlyError, hasInternals } from "../friendlyError";
+import { friendlyError, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
   GitHubFixMessage,
@@ -286,7 +286,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          const detail = data?.detail || data?.error?.message || `Request failed (HTTP ${res.status})`;
+          const detail = serverErrorMessage(data, res.status);
           updateFixEntry(index, { ...starting, status: "error", error: detail });
           return;
         }
@@ -346,7 +346,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       .then(async (res) => {
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          const detail = data?.detail || data?.error?.message || `Request failed (HTTP ${res.status})`;
+          const detail = serverErrorMessage(data, res.status);
           append({ task: trimmed, mode: entryMode, error: developerMode ? detail : friendlyError(detail) });
           return;
         }
@@ -446,8 +446,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                             // not sit in history forever.
                             if (!text.trim() || text.trim().replace(/[.\u2026\s]/g, "") === "")
                               return "Kodra couldn't complete that. Please try again.";
-                            return !developerMode && (entry.result?.success === false || hasInternals(text))
-                              ? friendlyError(text) : text; })()}
+                            return answerTextForDisplay(text, entry.result?.success, developerMode); })()}
                             animate={i >= initialEntryCount}
                             onReveal={scrollToBottom}
                             onDone={() => markTypedDone(i)}
