@@ -516,8 +516,12 @@ def build_template_catalog(authorization: Optional[str] = Header(default=None),
         pass
     try:
         from server.orchestrator import job_stats
-        catalog.setdefault("orchestration", {})["jobs"] = job_stats(
-            _get_storage().job_list_all())
+        jobs = _get_storage().job_list_all()
+        catalog.setdefault("orchestration", {})["jobs"] = job_stats(jobs)
+        stats = job_stats(jobs)
+        catalog.setdefault("qa", {})["stats"] = {
+            "generation_jobs": stats.get("total", 0),
+            "by_status": stats.get("by_status", {})}
     except Exception:
         pass
     return catalog
@@ -683,6 +687,14 @@ def build_generate(
                                        prompt)
     except Exception:
         pass
+    # Phase 07: full QA report (HTML + backend package) for the
+    # preview Quality panel + downloadable test report.
+    qa_report = result.get("qa")
+    try:
+        from server.qa_engine import run_qa
+        qa_report = run_qa(result["html"], blueprint, backend_pkg)
+    except Exception:
+        pass
     return {
         "success": True,
         "title": result["title"],
@@ -692,6 +704,7 @@ def build_generate(
             "blueprint": (blueprint_summary(blueprint)
                           if blueprint else None),
             "completeness": report,
+            "qa": qa_report,
             "attempts": result.get("attempts"),
             "job": public_job(job) if job else None,
         },
@@ -735,12 +748,16 @@ def build_project(project_id: str, request: Request):
     try:  # Phase 06 backend regenerated from the saved prompt
         from server.build_api import blueprint_for
         from server.backend_engine import generate_backend
+        bp = blueprint_for(record.get("prompt") or "")
         project["backend"] = generate_backend(
-            blueprint_for(record.get("prompt") or ""),
-            record.get("title") or "My Kodra project",
+            bp, record.get("title") or "My Kodra project",
             record.get("prompt") or "")
+        from server.qa_engine import run_qa
+        project["qa"] = run_qa(record.get("html") or "", bp,
+                               project["backend"])
     except Exception:
         project["backend"] = {"needed": False, "files": {}}
+        project["qa"] = None
     return {"project": project}
 
 
