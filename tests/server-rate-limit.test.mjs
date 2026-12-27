@@ -50,3 +50,23 @@ test("gateway instant Ask answers: exact chips only, ask mode only", () => {
   assert.equal(instantAskReply("fix my bug", "ask"), null);
   assert.equal(instantAskReply(undefined, "ask"), null);
 });
+
+test("user-facing Ask chips answer instantly with no internals", () => {
+  const chips = [
+    "How do I use Kodra to build an app or website?",
+    "How do I fix a bug in my GitHub repository?",
+    "How do I explain code or an error with Kodra?",
+    "How do plans, credits and the Kodra API work?",
+  ];
+  for (const q of chips) {
+    assert.equal(isInstantAskPrompt(q), true, q);
+    const a = instantAskReply(q, "ask");
+    assert.ok(a && a.length > 200, q);
+    assert.doesNotMatch(a, /tokenizer|checkpoint|parameter|provider|Gemini|OpenRouter/i, q);
+    assert.equal(instantAskReply(q, "run"), null);
+  }
+  assert.match(instantAskReply(chips[1], "ask"), /Fix target/);
+  assert.match(instantAskReply(chips[3], "ask"), /separate/);
+  // Old internal prompts still answer if typed.
+  assert.ok(instantAskReply("Where is the tokenizer implemented?", "ask"));
+});

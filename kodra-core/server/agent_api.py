@@ -255,6 +255,47 @@ _GITHUB_FIX_ANSWER = (
 )
 
 
+_BUILD_ANSWER = (
+    "You can build with Kodra right here in chat:\n"
+    "\n"
+    "1. **Describe what you want** - for example: \"Build a landing page for my shop with a contact form\" or \"Add a login page to my app\". Be specific about pages, features, and style.\n"
+    "2. **Use Ask** to plan and ask questions first - Ask is read-only, so nothing changes while you explore ideas.\n"
+    "3. **Attach your GitHub repository** with the **+** button (**Fix a GitHub repo**), pick the repository, and describe the change. Kodra makes the edit and opens a pull request you can review before it lands in your code.\n"
+    "4. **Review the pull request**, then merge it when it looks right - or choose **Open PR + Auto-merge** for that task if you want it merged for you.\n"
+    "\n"
+    "Tip: one clear task at a time works best. Start small (\"add a contact page\"), check the result, then ask for the next piece."
+)
+
+_FIX_REPO_ANSWER = (
+    "To fix a bug in your GitHub repository:\n"
+    "\n"
+    "1. Tap **+** in the chat and choose **Fix a GitHub repo**.\n"
+    "2. **Pick your repository** and check the **Fix target** line shows the right one.\n"
+    "3. Choose how the fix lands: **Dry run** (preview only, nothing pushed), **Open PR** (Kodra pushes a branch and opens a pull request for your review), or **Open PR + Auto-merge** (merges into `main` for you).\n"
+    "4. **Describe the bug in plain words** - what happens, what should happen, and any error message you saw. No issue number needed.\n"
+    "\n"
+    "Kodra works only on the repository you selected, and the selection clears after sending so the next task starts fresh. Review the pull request before merging unless you chose Auto-merge."
+)
+
+_EXPLAIN_ANSWER = (
+    "Paste the code or the error message right here in chat and ask your question - for example:\n"
+    "\n"
+    "- \"Explain what this code does, step by step\"\n"
+    "- \"Why am I getting this error, and how do I fix it?\"\n"
+    "- \"What does this function return?\"\n"
+    "\n"
+    "**Ask** mode is perfect for this: it is read-only, so Kodra explains without changing anything. If you then want the fix applied to your project, attach your GitHub repository with the **+** button and describe the change, and Kodra will open a pull request with it."
+)
+
+_PLANS_ANSWER = (
+    "Kodra has two separate subscriptions - buying one never includes the other:\n"
+    "\n"
+    "- **Kodra app** (Pro $19/month, Team $49/month) gives you access to use Kodra itself: Ask, Run, and GitHub Fix. It includes monthly credits (Pro 400, Team 1,200; Free 50) - an Ask question uses 1 credit, Run uses 5, and a GitHub Fix uses 10. Greetings are free.\n"
+    "- **Kodra API** (Pro $19/month, Team $49/month) is for developers who want to call Kodra from their own code. Create a key under **API** with just a key name, copy it when it is shown, and call `POST /v1/chat/completions` with model `kodra-1`.\n"
+    "\n"
+    "Manage both under **Billing** in the tools menu - app billing and API billing are shown separately, and your plan badges open the matching section."
+)
+
 def knowledge_reply(task: str) -> Optional[str]:
     """Instant answer for known project questions, else None.
 
@@ -265,6 +306,20 @@ def knowledge_reply(task: str) -> Optional[str]:
     q = _normalize_question(task)
     if not q or len(q) > 160:
         return None
+    # User-facing example prompts first: "fix a bug in my GitHub
+    # repository" must not fall into the internal bug/risk answer.
+    if "build an app" in q or "build a website" in q or \
+            ("use kodra" in q and "build" in q):
+        return _BUILD_ANSWER
+    if "fix a bug in my github" in q or \
+            ("fix" in q and "github repository" in q and "how" in q):
+        return _FIX_REPO_ANSWER
+    if "explain code" in q or "explain this code" in q or \
+            ("explain" in q and "error" in q and "kodra" in q):
+        return _EXPLAIN_ANSWER
+    if "plans" in q and "credits" in q or "kodra api work" in q or \
+            ("credits" in q and "api" in q):
+        return _PLANS_ANSWER
     if ("training" in q or "pretrain" in q or "fine tun" in q
             or "instruction tuning" in q or "how is kodra trained" in q
             or "how do you train" in q):

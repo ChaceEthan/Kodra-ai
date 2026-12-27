@@ -60,10 +60,10 @@ interface AgentChatProps {
 }
 
 const EXAMPLES = [
-  "How does training work in this project?",
-  "Explain the agent loop architecture",
-  "Where is the tokenizer implemented?",
-  "What is the most important bug or risk in this codebase?",
+  "How do I use Kodra to build an app or website?",
+  "How do I fix a bug in my GitHub repository?",
+  "How do I explain code or an error with Kodra?",
+  "How do plans, credits and the Kodra API work?",
 ];
 
 const FIX_EXAMPLES = [
