@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { planFromPrompt, buildStepIndex, formatElapsed, revealedLines, codeRevealUnits, buildLooksIncomplete } =
+const { planFromPrompt, blueprintFromPrompt, buildStepIndex, formatElapsed, revealedLines, codeRevealUnits, buildLooksIncomplete } =
   await import("../src/buildPlan.ts");
 
 // Isaac 2026-12-27: Allow plan card, generating steps, code reveal.
@@ -54,4 +54,17 @@ test("preview self-check flags empty body, passes rich static page", () => {
 test("reveal units chunk few-long-line html", () => {
   assert.ok(codeRevealUnits("<html>" + "x".repeat(2000) + "</html>").length > 5);
   assert.equal(codeRevealUnits(Array(50).fill("<p>x</p>").join("\n")).length, 50);
+});
+
+// Phase 05: plan card blueprint summary (pages/roles/agents).
+test("blueprint summary for school management and custom", () => {
+  const bp = blueprintFromPrompt("Build a complete school management system with students and fees");
+  assert.equal(bp.appType, "School management");
+  assert.ok(bp.pages.includes("Students"));
+  assert.ok(bp.roles.includes("teacher"));
+  assert.equal(bp.agents.length, 12);
+  const plan = planFromPrompt("Build an e-commerce store with cart and checkout");
+  assert.equal(plan.blueprint.appType, "E-commerce");
+  assert.ok(plan.blueprint.pages.includes("Checkout"));
+  assert.equal(blueprintFromPrompt("something unusual").appType, "Custom website / app");
 });

@@ -4,9 +4,69 @@
 // the plan and ask Allow, show what it is doing while generating
 // (not just dots), and let the code appear line by line.
 
+export interface BuildBlueprint {
+  appType: string;
+  pages: string[];
+  roles: string[];
+  agents: string[];
+}
+
 export interface BuildPlan {
   title: string;
   features: string[];
+  blueprint: BuildBlueprint;
+}
+
+export const BUILD_AGENTS = [
+  "Requirements", "Architecture", "Template", "UI/UX", "Frontend",
+  "Backend", "Database", "Integration", "Security", "Testing",
+  "Self-Repair", "Deployment",
+] as const;
+
+const BLUEPRINT_RULES: [RegExp, string, string[], string[]][] = [
+  [/school management|student management|school system/i, "School management",
+    ["Login", "Dashboard", "Students", "Staff/Teachers", "Classes", "Attendance", "Examinations", "Finance/Fees", "Reports", "Settings"],
+    ["admin", "teacher", "student", "parent"]],
+  [/church management|church system|manage members/i, "Church management",
+    ["Login", "Dashboard", "Members", "Groups/Ministries", "Events", "Offerings/Tithes", "Attendance", "Reports", "Settings"],
+    ["admin", "pastor", "member"]],
+  [/hospital|clinic|patient/i, "Hospital management",
+    ["Login", "Dashboard", "Patients", "Appointments", "Doctors", "Departments", "Billing", "Reports", "Settings"],
+    ["admin", "doctor", "receptionist", "patient"]],
+  [/shop|store|e-?commerce|cart|product|electronics/i, "E-commerce",
+    ["Home", "Shop/Catalog", "Product Detail", "Cart", "Checkout", "Orders", "Wishlist", "Login/Sign up", "Contact"],
+    ["customer", "admin"]],
+  [/movie|film|streaming|cinema/i, "Movie streaming",
+    ["Home", "Catalog", "Title Detail/Watch", "My List", "Login/Sign up"],
+    ["visitor", "member"]],
+  [/church|sermon|ministry|pastor/i, "Church website",
+    ["Home", "About", "Ministries", "Sermons", "Events", "Give", "Prayer Request", "Contact"],
+    ["visitor", "member"]],
+  [/business|company|agency|consulting|corporate/i, "Corporate website",
+    ["Home", "Services", "About/Team", "Projects", "Testimonials", "Pricing", "FAQ", "Contact"],
+    ["visitor", "member"]],
+  [/crm|leads|sales pipeline/i, "CRM",
+    ["Login", "Dashboard", "Leads", "Deals Pipeline", "Customers", "Tasks", "Reports", "Settings"],
+    ["admin", "sales", "viewer"]],
+  [/dashboard|admin|analytics/i, "Dashboard app",
+    ["Login", "Dashboard", "Analytics", "Data Table", "Activity", "Settings/Profile"],
+    ["admin", "viewer"]],
+];
+
+/** Local blueprint summary for the Allow plan card (Phase 05).
+ * The server builds the authoritative blueprint before generating
+ * and verifies the result against it. */
+export function blueprintFromPrompt(prompt: string): BuildBlueprint {
+  for (const [pattern, appType, pages, roles] of BLUEPRINT_RULES) {
+    if (pattern.test(prompt))
+      return { appType, pages, roles, agents: [...BUILD_AGENTS] };
+  }
+  return {
+    appType: "Custom website / app",
+    pages: ["Home", "Features/Services", "Gallery/Items", "Testimonials", "Contact/Booking"],
+    roles: ["visitor", "member"],
+    agents: [...BUILD_AGENTS],
+  };
 }
 
 const FEATURE_RULES: [RegExp, string][] = [
@@ -46,6 +106,7 @@ export function planFromPrompt(prompt: string, isUpdate = false): BuildPlan {
     features.push("Apply your change", "Keep everything that already works");
   }
   return {
+    blueprint: blueprintFromPrompt(text),
     title: isUpdate
       ? "Update your project"
       : named

@@ -359,6 +359,49 @@ class JsonStorage:
             records = _load_json_records(self._outcomes_path, "outcomes")
         return _outcome_stats(records)
 
+    # -- generation jobs (Phase 05 orchestration) --------------------
+    @property
+    def _jobs_path(self):
+        return (self.projects_path + ".jobs.json"
+                if self.projects_path else None)
+
+    def job_insert(self, record):
+        with self._projects_lock:
+            records = _load_json_records(self._jobs_path, "jobs")
+            records.append(record)
+            _save_json_records(self._jobs_path, "jobs", records[-500:])
+
+    def job_get(self, job_id):
+        with self._projects_lock:
+            records = _load_json_records(self._jobs_path, "jobs")
+        for r in records:
+            if r.get("id") == job_id:
+                return dict(r)
+        return None
+
+    def job_update(self, record):
+        with self._projects_lock:
+            records = _load_json_records(self._jobs_path, "jobs")
+            for i, r in enumerate(records):
+                if r.get("id") == record.get("id"):
+                    records[i] = record
+                    _save_json_records(self._jobs_path, "jobs", records)
+                    return True
+        return False
+
+    def job_list(self, user_id, limit=50):
+        with self._projects_lock:
+            records = _load_json_records(self._jobs_path, "jobs")
+        mine = [dict(r) for r in records
+                if r.get("user_id") == user_id]
+        return sorted(mine, key=lambda r: r.get("updated_at") or 0,
+                      reverse=True)[:limit]
+
+    def job_list_all(self, limit=500):
+        with self._projects_lock:
+            records = _load_json_records(self._jobs_path, "jobs")
+        return [dict(r) for r in records[-limit:]]
+
 
 _SCHEMA = [
     """
@@ -414,6 +457,16 @@ _SCHEMA = [
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS kodra_build_jobs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        record JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS kodra_build_jobs_user_idx "
+    "ON kodra_build_jobs (user_id)",
     """
     CREATE TABLE IF NOT EXISTS kodra_billing_claims (
         claim_hash TEXT PRIMARY KEY,
@@ -928,6 +981,50 @@ class PostgresStorage:
                 "ORDER BY created_at DESC LIMIT 1000")
             return [_as_record(r[0]) for r in cursor.fetchall()]
         return _outcome_stats([r for r in self._run(work) if r])
+
+    def job_insert(self, record):
+        def work(cursor):
+            cursor.execute(
+                "INSERT INTO kodra_build_jobs (id, user_id, record) "
+                "VALUES (%s, %s, %s::jsonb)",
+                (record["id"], record.get("user_id"),
+                 json.dumps(record)))
+        self._run(work)
+
+    def job_get(self, job_id):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_build_jobs WHERE id = %s",
+                (job_id,))
+            row = cursor.fetchone()
+            return _as_record(row[0]) if row else None
+        return self._run(work)
+
+    def job_update(self, record):
+        def work(cursor):
+            cursor.execute(
+                "UPDATE kodra_build_jobs SET record = %s::jsonb, "
+                "updated_at = now() WHERE id = %s",
+                (json.dumps(record), record["id"]))
+            return cursor.rowcount > 0
+        return self._run(work)
+
+    def job_list(self, user_id, limit=50):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_build_jobs "
+                "WHERE user_id = %s ORDER BY updated_at DESC "
+                "LIMIT %s", (user_id, limit))
+            return [_as_record(r[0]) for r in cursor.fetchall()]
+        return [r for r in self._run(work) if r]
+
+    def job_list_all(self, limit=500):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_build_jobs "
+                "ORDER BY updated_at DESC LIMIT %s", (limit,))
+            return [_as_record(r[0]) for r in cursor.fetchall()]
+        return [r for r in self._run(work) if r]
 
 
 def make_storage(keys_path: Optional[str] = None,
