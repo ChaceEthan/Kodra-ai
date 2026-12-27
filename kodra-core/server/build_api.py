@@ -46,18 +46,24 @@ MOBILE-FIRST LAYOUT (critical, test at 360px wide):
   only inside a relative parent with padding so text stays clear.
 - Touch targets >=44px, sticky header ok, footer complete.
 
-PHOTOS AND VIDEOS (test assets, must actually load):
-- Use real https test images: https://picsum.photos/seed/<word>/600/900
-  for posters/cards, /seed/<word>/1200/600 for heroes. Different seed
-  per item. Every <img> gets alt, loading="lazy", a CSS gradient
-  background behind it, and onerror="this.style.display='none'" so a
-  failed image shows the gradient + title, never a broken icon.
+PHOTOS AND VIDEOS (relevant test assets, must actually load):
+- NEVER random/nature stock for products, movies or food. The user
+  message includes a CURATED IMAGE LIBRARY for this site type: use
+  ONLY those Unsplash URLs, matched to each item (phone photo for a
+  phone, laptop for a laptop, cinema poster art for a movie).
+  Append ?auto=format&fit=crop&w=800&q=80 (w=1200 for heroes).
+- If no library image fits an item, use a CSS gradient card with a
+  large emoji/icon + title instead of a wrong photo.
+- Every <img> gets alt, loading="lazy", object-fit:cover, a CSS
+  gradient background behind it, and
+  onerror="this.style.display='none'" so a failed image shows the
+  gradient + title, never a broken icon.
 - Videos: use sample MP4s, e.g.
   https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4
   (also ElephantsDream, ForBiggerBlazes, ForBiggerEscapes,
   ForBiggerFun, ForBiggerJoyrides, ForBiggerMeltdowns, Sintel,
   SubaruOutbackOnStreetAndDirt, TearsOfSteel .mp4 in same folder).
-  <video controls preload="metadata" poster="picsum url">; Watch
+  <video controls preload="metadata" poster="curated image url">; Watch
   buttons open the player/modal and play the matching sample video.
 - No other external files/CDNs/fonts/APIs; inline <style>/<script>.
 
@@ -86,6 +92,17 @@ STATIC CONTENT FIRST (critical):
   search + footer. Every section the user asked for appears in
   the static HTML with its sample items visible.
 
+DESIGN SYSTEM (professional, consistent):
+- CSS variables for colors/radius; spacing scale 8/16/24/32px;
+  max-width 1200px container; sticky header with shadow; cards with
+  border-radius 16px, soft shadow, hover lift; badges (Sale/New/
+  -20%), star ratings (★★★★☆ + number), prices formatted $1,299
+  with old price struck through when on sale; primary/secondary
+  buttons consistent; section headings with subtitle; skeleton of
+  trust row (shipping/returns/secure) for shops.
+- Follow the TEMPLATE CHECKLIST in the user message for this site
+  type: every listed section must appear, in order, fully working.
+
 RULES:
 - Forms: onsubmit preventDefault, never navigate/submit anywhere.
 - COMPACT FIRST: target 14000-18000 characters total, hard max
@@ -94,6 +111,184 @@ RULES:
   that truncates. No secrets/API keys/tracking.
 - Accessible labels, aria-labels on icon buttons, focus states.
 """
+
+
+def _u(photo_id: str) -> str:
+    return "https://images.unsplash.com/photo-" + photo_id
+
+
+# Curated, category-matched Unsplash photos. Random stock (picsum)
+# put mountains on electronics cards for Isaac - never again.
+IMAGE_LIBRARY = {
+    "electronics": [
+        ("smartphone", _u("1511707171634-5f897ff02aa9")),
+        ("smartphone in hand", _u("1592750475338-74cb14b21085")),
+        ("laptop", _u("1496181133206-80ce9b88a853")),
+        ("macbook laptop", _u("1517336714731-489689fd1ca8")),
+        ("tv living room", _u("1593359677879-a4bb92f829d1")),
+        ("headphones", _u("1505740420928-5e560c06d30e")),
+        ("headphones product", _u("1583394838336-acd977736f90")),
+        ("smartwatch", _u("1546868871-7041f2a55e12")),
+        ("watch product", _u("1523275335684-37898b6baf30")),
+        ("camera", _u("1526170375885-4d8ecf77b99f")),
+        ("speaker", _u("1608043152269-423dbba4e7e1")),
+        ("desk setup gadgets", _u("1498049794561-7780e7231661")),
+    ],
+    "movies": [
+        ("cinema screen", _u("1489599849927-2ee91cede3ba")),
+        ("film projector", _u("1478720568477-152d9b164e26")),
+        ("movie camera", _u("1440404653325-ab127d49abc1")),
+        ("popcorn cinema", _u("1517604931442-7e0c8ed2963c")),
+        ("dark cinema seats", _u("1524985069026-dd778a71c7b4")),
+        ("film strip", _u("1594909122845-11baa439b7bf")),
+    ],
+    "food": [
+        ("plated dish", _u("1504674900247-0877df9cc836")),
+        ("restaurant interior", _u("1517248135467-4c7edcad34c4")),
+        ("fine dining", _u("1414235077428-338989a2e8c0")),
+        ("burger", _u("1568901346375-23c9450c58cd")),
+        ("pizza", _u("1513104890138-7c749659a591")),
+        ("coffee and pastry", _u("1495474472287-4d71bcdd2085")),
+    ],
+    "football": [
+        ("football ball", _u("1579952363873-27f3bade9f55")),
+        ("stadium", _u("1522778119026-d647f0596c20")),
+        ("players match", _u("1560272564-c83b66b1ad12")),
+        ("boots and ball", _u("1511886929837-354d827aae26")),
+    ],
+    "fashion": [
+        ("clothing store", _u("1441986300917-64674bd600d8")),
+        ("clothes rack", _u("1445205170230-053b83016050")),
+        ("sneaker", _u("1542291026-7eec264c27ff")),
+        ("sunglasses", _u("1572635196237-14b3f281503f")),
+    ],
+    "travel": [
+        ("traveler map", _u("1488646953014-85cb44e25828")),
+        ("mountain trip", _u("1503220317375-aaad61436b1b")),
+        ("beach resort", _u("1507525428034-b723cf961d3e")),
+        ("city hotel", _u("1566073771259-6a8506099945")),
+    ],
+    "business": [
+        ("office building", _u("1486406146926-c627a92ad1ab")),
+        ("modern office", _u("1497366216548-37526070297c")),
+        ("team meeting", _u("1522071820081-009f0129c71c")),
+        ("analytics dashboard", _u("1551288049-bebda4e38f71")),
+    ],
+    "blog": [
+        ("writing coffee laptop", _u("1499750310107-5fef28a66643")),
+        ("news papers", _u("1504711434969-e33886168f5c")),
+        ("workspace desk", _u("1499951360447-b19be8fe80f5")),
+    ],
+}
+
+TEMPLATE_CHECKLISTS = {
+    "ecommerce": (
+        "E-COMMERCE TEMPLATE - all sections required: sticky header "
+        "(logo, search, wishlist count, cart count, login) > hero "
+        "with featured product + Shop now > category chips/cards > "
+        "deals section with live countdown timer > product grid "
+        "(photo, badge, name, stars, price + old price, Add to "
+        "Cart, wishlist heart) > product detail modal (qty, specs) "
+        "> cart drawer (qty +/-, remove, subtotal, shipping, total) "
+        "> checkout form (name, address, payment choice, Place "
+        "order -> success + order number, orders saved per user) > "
+        "auth signup/login/logout > trust row > footer with "
+        "newsletter signup. Search + category filter + sort by "
+        "price/rating all working."),
+    "streaming": (
+        "STREAMING TEMPLATE - all required: sticky header (logo, "
+        "search, My List, login) > hero featured title with Watch "
+        "Now + More Info > genre chips > Trending row > New "
+        "Releases row > catalog grid (poster, title, year, rating, "
+        "duration) > detail modal with sample video player > My "
+        "List per user > auth signup/login/logout > footer. Search "
+        "+ genre filter working, Watch plays the sample video."),
+    "restaurant": (
+        "RESTAURANT TEMPLATE - all required: header (logo, nav, "
+        "Reserve button, login) > hero with dish photo > menu "
+        "categories > dish cards (photo, name, description, price, "
+        "Add) > cart/order drawer with total > checkout/reservation "
+        "form (date, time, guests) with success > about/chef "
+        "section > reviews > opening hours + location > footer. "
+        "Search + category filter working."),
+    "blog": (
+        "BLOG/NEWS TEMPLATE - all required: header (logo, nav "
+        "categories, search, subscribe) > featured story hero > "
+        "latest articles grid (photo, category badge, title, "
+        "excerpt, author, date, read time) > article reader modal/"
+        "view with full text > trending sidebar/list > newsletter "
+        "signup with success > footer. Search + category filter "
+        "working."),
+    "portfolio": (
+        "PORTFOLIO TEMPLATE - all required: header nav > hero "
+        "(name, role, photo, CTA) > about > skills with bars > "
+        "projects grid (photo, title, tags, detail modal) > "
+        "services > testimonials > contact form with success > "
+        "footer with socials."),
+    "dashboard": (
+        "DASHBOARD TEMPLATE - all required: sidebar/topbar nav > "
+        "stat cards (value, change badge) > chart (inline SVG/canvas"
+        " bars or line) > data table with search + sort > recent "
+        "activity list > settings/profile form > auth login/logout "
+        "> footer/status row."),
+    "general": (
+        "GENERAL TEMPLATE - all required: sticky header nav > hero "
+        "with photo + CTA > features/services grid > gallery or "
+        "items grid with detail modal > testimonials > pricing or "
+        "info section if relevant > contact/booking form with "
+        "success > footer with newsletter. Search/filter when "
+        "there is a catalog."),
+}
+
+_TYPE_KEYWORDS = [
+    ("ecommerce", ("shop", "store", "e-commerce", "ecommerce",
+                   "buy", "cart", "product", "electronics",
+                   "igurisha", "iduka")),
+    ("streaming", ("movie", "film", "streaming", "watch", "cinema",
+                   "series")),
+    ("restaurant", ("restaurant", "food", "menu", "cafe", "coffee",
+                    "burger", "pizza")),
+    ("blog", ("blog", "news", "amakuru", "article", "magazine")),
+    ("portfolio", ("portfolio", "resume", "cv ", "freelancer")),
+    ("dashboard", ("dashboard", "admin", "analytics", "crm")),
+]
+
+_IMAGE_KEYWORDS = [
+    ("electronics", ("electronic", "phone", "laptop", "tv",
+                     "headphone", "gadget", "computer", "tech")),
+    ("movies", ("movie", "film", "streaming", "cinema")),
+    ("food", ("restaurant", "food", "menu", "cafe", "burger",
+              "pizza", "coffee")),
+    ("football", ("football", "soccer", "umupira", "stadium")),
+    ("fashion", ("fashion", "cloth", "shoe", "sneaker", "dress")),
+    ("travel", ("travel", "hotel", "tour", "flight", "beach")),
+    ("business", ("business", "company", "office", "agency",
+                  "dashboard", "analytics", "finance")),
+    ("blog", ("blog", "news", "amakuru", "article")),
+]
+
+
+def detect_build_type(prompt: str) -> str:
+    low = " " + (prompt or "").lower() + " "
+    for kind, words in _TYPE_KEYWORDS:
+        if any(w in low for w in words):
+            return kind
+    return "general"
+
+
+def image_library_for(prompt: str) -> str:
+    low = " " + (prompt or "").lower() + " "
+    chosen = []
+    for cat, words in _IMAGE_KEYWORDS:
+        if any(w in low for w in words):
+            chosen.append(cat)
+    if not chosen:
+        chosen = ["business", "blog"]
+    lines = []
+    for cat in chosen[:2]:
+        for label, url in IMAGE_LIBRARY[cat]:
+            lines.append("- %s (%s): %s" % (label, cat, url))
+    return "\n".join(lines)
 
 
 COMPACT_SUFFIX = """
@@ -130,9 +325,19 @@ def build_messages(prompt: str,
             "the request. Return the COMPLETE updated HTML document "
             "only, keeping what already works.\n\nRequest: "
             + prompt.strip()
+            + "\n\nCURATED IMAGE LIBRARY (replace any wrong/"
+              "random photos with these, matched to each item):\n"
+            + image_library_for(prompt)
             + "\n\nCurrent HTML:\n" + current_html[:60000])
     else:
-        user = "Build this website/app:\n\n" + prompt.strip()
+        kind = detect_build_type(prompt)
+        user = ("Build this website/app:\n\n" + prompt.strip()
+                + "\n\nTEMPLATE CHECKLIST:\n"
+                + TEMPLATE_CHECKLISTS[kind]
+                + "\n\nCURATED IMAGE LIBRARY (use only these, "
+                  "matched to each item; append "
+                  "?auto=format&fit=crop&w=800&q=80):\n"
+                + image_library_for(prompt))
     return [{"role": "user", "content": user}]
 
 
