@@ -342,6 +342,29 @@ async function startServer() {
   app.get("/api/build/projects", proxyToPy);
   app.get("/api/build/projects/:projectId", proxyToPy);
   app.delete("/api/build/projects/:projectId", proxyToPy);
+  app.post("/api/build/projects/:projectId/publish", proxyToPy);
+  app.post("/api/build/projects/:projectId/unpublish", proxyToPy);
+  // Public share link for a published Build site. Raw proxy: the
+  // backend serves generated HTML with a sandbox CSP; forward the
+  // body and the security headers untouched (never JSON-wrapped).
+  app.get("/p/:slug", async (req, res) => {
+    try {
+      const upstream = await fetch(
+        `${KODRA_BACKEND_URL}/p/${encodeURIComponent(req.params.slug)}`);
+      const body = await upstream.text();
+      for (const h of ["content-security-policy", "x-content-type-options",
+                       "referrer-policy", "cache-control"]) {
+        const v = upstream.headers.get(h);
+        if (v) res.setHeader(h, v);
+      }
+      res.status(upstream.status)
+        .type(upstream.headers.get("content-type") || "text/html")
+        .send(body);
+    } catch {
+      res.status(503).type("text/html")
+        .send("<h1>Kodra is busy right now. Try again in a minute.</h1>");
+    }
+  });
   // GitHub Fix: can push branches/open PRs with the server-side
   // GITHUB_TOKEN. Backend enforces admin KODRA_API_KEY OR a paid
   // Kodra app subscription session; gateway forwards credentials.

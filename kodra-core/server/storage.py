@@ -297,6 +297,14 @@ class JsonStorage:
                 return dict(r)
         return None
 
+    def project_get_by_slug(self, slug):
+        with self._projects_lock:
+            records = _load_json_records(self.projects_path, "projects")
+        for r in records:
+            if r.get("public_slug") == slug and r.get("published"):
+                return dict(r)
+        return None
+
     def project_update(self, record):
         with self._projects_lock:
             records = _load_json_records(self.projects_path, "projects")
@@ -835,6 +843,16 @@ class PostgresStorage:
             cursor.execute(
                 "SELECT record FROM kodra_build_projects WHERE id = %s",
                 (project_id,))
+            row = cursor.fetchone()
+            return _as_record(row[0]) if row else None
+        return self._run(work)
+
+    def project_get_by_slug(self, slug):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_build_projects "
+                "WHERE record->>'public_slug' = %s "
+                "AND record->>'published' = 'true'", (slug,))
             row = cursor.fetchone()
             return _as_record(row[0]) if row else None
         return self._run(work)

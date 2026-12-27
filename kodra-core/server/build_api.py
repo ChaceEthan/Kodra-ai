@@ -8,6 +8,7 @@ production, JSON file locally).
 """
 import html as _html
 import re
+import secrets
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -112,6 +113,8 @@ def new_project(user_id: str, title: str, prompt: str,
         "html": doc,
         "created_at": now,
         "updated_at": now,
+        "published": False,
+        "public_slug": None,
     }
 
 
@@ -123,7 +126,46 @@ def public_project(record: Dict[str, Any],
         "prompt": record.get("prompt") or "",
         "created_at": record.get("created_at"),
         "updated_at": record.get("updated_at"),
+        "published": bool(record.get("published")),
+        "public_slug": (record.get("public_slug")
+                        if record.get("published") else None),
+        "public_path": ("/p/" + record["public_slug"]
+                        if record.get("published")
+                        and record.get("public_slug") else None),
     }
     if include_html:
         out["html"] = record.get("html") or ""
     return out
+
+
+SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+# Published sites are user-generated code served from Kodra's own
+# origin, so they run in an opaque-origin sandbox: scripts work,
+# but the page cannot read Kodra cookies, storage, or DOM, and
+# cannot call out to the network or submit forms anywhere.
+PUBLIC_SITE_CSP = (
+    "sandbox allow-scripts; default-src 'none'; "
+    "style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+    "img-src data: blob:; media-src data: blob:; "
+    "font-src data:; connect-src 'none'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'self'")
+
+
+def new_public_slug() -> str:
+    """Unguessable share slug (~96 bits)."""
+    return secrets.token_urlsafe(12)
+
+
+def publish_project(record: Dict[str, Any]) -> Dict[str, Any]:
+    if not record.get("public_slug"):
+        record["public_slug"] = new_public_slug()
+    record["published"] = True
+    record["updated_at"] = time.time()
+    return record
+
+
+def unpublish_project(record: Dict[str, Any]) -> Dict[str, Any]:
+    record["published"] = False
+    record["updated_at"] = time.time()
+    return record
