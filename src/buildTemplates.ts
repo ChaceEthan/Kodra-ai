@@ -12,12 +12,14 @@ export interface BuildTemplate {
   gradient: string;
   /** Lucide icon name key, mapped in AgentChat. */
   icon: string;
+  category: "Websites" | "Applications";
   prompt: string;
 }
 
 export const BUILD_TEMPLATES: BuildTemplate[] = [
   {
     id: "ecommerce",
+    category: "Websites",
     title: "E-commerce Store",
     description: "Shop with cart, checkout and orders",
     features: ["Cart + checkout", "Login", "Deals"],
@@ -28,6 +30,7 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
   },
   {
     id: "streaming",
+    category: "Websites",
     title: "Movie Streaming",
     description: "Netflix-style films with player",
     features: ["Video player", "My List", "Login"],
@@ -38,6 +41,7 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
   },
   {
     id: "restaurant",
+    category: "Websites",
     title: "Restaurant",
     description: "Menu, ordering and reservations",
     features: ["Menu + prices", "Reserve table", "Reviews"],
@@ -48,6 +52,7 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
   },
   {
     id: "football-blog",
+    category: "Websites",
     title: "Football Blog",
     description: "News, fixtures and teams worldwide",
     features: ["News articles", "Fixtures", "Kinyarwanda"],
@@ -58,6 +63,7 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
   },
   {
     id: "portfolio",
+    category: "Websites",
     title: "Portfolio",
     description: "Personal brand, projects, contact",
     features: ["Projects", "Skills", "Testimonials"],
@@ -68,6 +74,7 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
   },
   {
     id: "saas",
+    category: "Websites",
     title: "SaaS Landing",
     description: "Product landing with pricing",
     features: ["Pricing plans", "FAQ", "Sign up"],
@@ -78,6 +85,7 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
   },
   {
     id: "dashboard",
+    category: "Applications",
     title: "Dashboard App",
     description: "Stats, charts and data table",
     features: ["Charts", "Table search", "Login"],
@@ -88,6 +96,7 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
   },
   {
     id: "booking",
+    category: "Websites",
     title: "Booking / Hotel",
     description: "Rooms, availability and booking",
     features: ["Room cards", "Booking form", "Reviews"],
@@ -96,4 +105,14 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
     prompt:
       "Build a complete professional hotel booking website called Lakeview Hotel, premium calm design, perfect on mobile. Include: sticky header with Book now and login, hero with hotel photo and booking search (check-in, check-out, guests), 8 room cards with photo, size, amenities, rating and price per night, room detail modal, booking form with total calculation and confirmation number, amenities section, guest reviews, gallery, FAQ, Sign up / Log in / Log out, newsletter and footer. Use English.",
   },
+
+  { id: "business", category: "Websites", title: "Business Website", description: "Company, services, team, contact", features: ["Services", "Team", "Testimonials"], gradient: "from-blue-800 to-sky-500", icon: "briefcase", prompt: "Build a complete professional business website for a consulting company, premium design, perfect on mobile. Include: sticky nav, hero with office photo and stats, services grid, about and team, case studies, testimonials, pricing packages, FAQ, contact form with success, newsletter and multi-column footer. Use English." },
+  { id: "church", category: "Websites", title: "Church Website", description: "Sermons, ministries, giving, events", features: ["Sermons", "Events", "Give"], gradient: "from-purple-700 to-amber-500", icon: "heart", prompt: "Build a complete professional church website, warm premium design, perfect on mobile. Include: nav, hero Welcome Home with Watch online, service times, ministries cards, sermons list with sample video player, events list, giving/donate form with success, prayer request form, pastor section, location and footer. Use English." },
+  { id: "school", category: "Websites", title: "School Website", description: "Programs, admissions, news", features: ["Admissions", "Programs", "News"], gradient: "from-indigo-600 to-violet-400", icon: "book", prompt: "Build a complete professional school website, premium design, perfect on mobile. Include: nav, hero with students photo and Apply now, stats, about mission vision, programs grid, admissions steps with application form and success, news and events, gallery, parent testimonials, FAQ and footer. Use English." },
+  { id: "school-mgmt", category: "Applications", title: "School Management", description: "Students, teachers, fees, attendance", features: ["CRUD table", "Fees", "Charts"], gradient: "from-teal-600 to-emerald-400", icon: "book", prompt: "Build a complete school management system web app, premium dashboard design, perfect on mobile. Include: Sign up / Log in / Log out, sidebar dashboard with students teachers classes fees stat cards and chart, students table with add edit delete search saved, teachers table, attendance marking, fees payments list with record payment form, reports and settings. Use English." },
+  { id: "church-mgmt", category: "Applications", title: "Church Management", description: "Members, offerings, events", features: ["Members CRUD", "Offerings", "Events"], gradient: "from-fuchsia-700 to-purple-500", icon: "heart", prompt: "Build a complete church management system web app, premium dashboard design, perfect on mobile. Include: Sign up / Log in / Log out, dashboard with members offerings events stat cards and chart, members table add edit delete search, ministries groups, events management, offerings and tithes records with add form, attendance, reports and settings. Use English." },
+  { id: "hospital", category: "Applications", title: "Hospital / Clinic", description: "Patients, appointments, doctors", features: ["Patients", "Appointments", "Billing"], gradient: "from-rose-600 to-orange-400", icon: "heart", prompt: "Build a complete hospital management web app, premium dashboard design, perfect on mobile. Include: Sign up / Log in / Log out, dashboard with patients appointments doctors stat cards and chart, patients table add edit delete search, appointment booking form and list with status, doctors list, departments, billing invoices list and settings. Use English." },
+  { id: "crm", category: "Applications", title: "CRM System", description: "Leads, deals pipeline, customers", features: ["Pipeline", "Leads CRUD", "Reports"], gradient: "from-cyan-600 to-blue-500", icon: "chart", prompt: "Build a complete CRM web app, premium dashboard design, perfect on mobile. Include: Sign up / Log in / Log out, dashboard with leads deals revenue stat cards and chart, leads table add edit delete search with status filter, deals pipeline columns New Contacted Won Lost with move deal, customers list, tasks reminders, reports and settings. Use English." },
+  { id: "finance", category: "Applications", title: "Finance Manager", description: "Income, expenses, budgets, invoices", features: ["Transactions", "Budgets", "Charts"], gradient: "from-emerald-600 to-lime-500", icon: "chart", prompt: "Build a complete finance management web app, premium dashboard design, perfect on mobile. Include: Sign up / Log in / Log out, dashboard with balance income expenses stat cards and chart, transactions table add edit delete search category filter, add income expense form, budgets with progress bars, invoices list, reports and settings. Use English." },
+  { id: "inventory", category: "Applications", title: "Inventory System", description: "Stock, suppliers, low-stock alerts", features: ["Stock CRUD", "Suppliers", "Alerts"], gradient: "from-amber-600 to-yellow-500", icon: "cart", prompt: "Build a complete inventory management web app, premium dashboard design, perfect on mobile. Include: Sign up / Log in / Log out, dashboard with products stock value low stock stat cards and chart, products table add edit delete search category filter stock badges, suppliers list, stock movements, low-stock alerts, reports and settings. Use English." },
 ];

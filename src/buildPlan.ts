@@ -56,9 +56,13 @@ export function planFromPrompt(prompt: string, isUpdate = false): BuildPlan {
 }
 
 export const BUILD_STEPS = [
-  "Planning design",
-  "Writing code",
-  "Adding features",
+  "Requirements",
+  "Architecture",
+  "UI/UX design",
+  "Frontend",
+  "Backend + database",
+  "Security check",
+  "Testing + repair",
   "Preparing preview",
 ] as const;
 
@@ -66,10 +70,9 @@ export const BUILD_STEPS = [
  * server generates in one request, so steps are time-based staging,
  * honestly labeled "Building" - never fake streamed tokens. */
 export function buildStepIndex(elapsedSec: number): number {
-  if (elapsedSec < 4) return 0;
-  if (elapsedSec < 18) return 1;
-  if (elapsedSec < 45) return 2;
-  return 3;
+  const marks = [3, 7, 14, 26, 40, 52, 68];
+  for (let i = 0; i < marks.length; i++) if (elapsedSec < marks[i]) return i;
+  return 7;
 }
 
 export function formatElapsed(elapsedSec: number): string {

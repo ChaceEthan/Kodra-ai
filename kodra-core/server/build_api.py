@@ -268,6 +268,53 @@ TEMPLATE_CHECKLISTS = {
         "number, bookings saved per user > amenities/features > "
         "reviews > gallery > FAQ > auth signup/login/logout > "
         "newsletter > footer. Search/filter by guests/price."),
+
+    "business": ("BUSINESS TEMPLATE - all required: sticky nav > hero "
+        "with office photo + stats > services grid > about/team > "
+        "projects/case studies > testimonials > pricing/packages > "
+        "FAQ > contact form with success > multi-column footer."),
+    "church": ("CHURCH TEMPLATE - all required: nav > warm hero "
+        "'Welcome Home' + Watch online > service times > ministries "
+        "cards (kids/youth/women/men) > sermons list with sample "
+        "video/audio player > events calendar list > giving/donate "
+        "form with success > prayer request form > pastor/about > "
+        "footer with location + contact."),
+    "school": ("SCHOOL WEBSITE TEMPLATE - all required: nav > hero "
+        "with students photo + Apply now > stats (students/teachers/"
+        "results) > about/mission/vision > programs/classes grid > "
+        "admissions steps + application form with success > news/"
+        "events > gallery > testimonials (parents) > FAQ > footer."),
+    "school_mgmt": ("SCHOOL MANAGEMENT APP - all required: login > "
+        "sidebar dashboard (students/teachers/classes/fees stat "
+        "cards + chart) > students table CRUD (add/edit/delete/"
+        "search, saved) > teachers table > classes list > attendance "
+        "marking > fees/payments list + record payment > reports > "
+        "settings > logout. Role shown (admin/teacher)."),
+    "church_mgmt": ("CHURCH MANAGEMENT APP - all required: login > "
+        "dashboard (members/offerings/events stat cards + chart) > "
+        "members table CRUD search > groups/ministries > events CRUD "
+        "> offerings/tithes records + add > attendance > reports > "
+        "settings > logout."),
+    "hospital": ("HOSPITAL/CLINIC APP - all required: login > "
+        "dashboard (patients/appointments/doctors stat cards + chart) "
+        "> patients table CRUD search > appointments booking form + "
+        "list with status > doctors list > departments > billing/"
+        "invoices list > settings > logout. No real medical advice."),
+    "crm": ("CRM APP - all required: login > dashboard (leads/deals/"
+        "revenue stat cards + chart) > leads table CRUD search + "
+        "status filter > deals pipeline columns (New/Contacted/Won/"
+        "Lost, move deal) > customers list > tasks/reminders > "
+        "reports > settings > logout."),
+    "finance": ("FINANCE APP - all required: login > dashboard "
+        "(balance/income/expenses stat cards + chart) > transactions "
+        "table CRUD search + category filter > add income/expense "
+        "form > budgets with progress bars > invoices list > reports "
+        "> settings > logout. Money formatted."),
+    "inventory": ("INVENTORY APP - all required: login > dashboard "
+        "(products/stock value/low stock stat cards + chart) > "
+        "products table CRUD search + category filter + stock badges "
+        "> add/edit product form > suppliers list > stock movements "
+        "list > low-stock alerts > reports > settings > logout."),
     "general": (
         "GENERAL TEMPLATE - all required: sticky header nav > hero "
         "with photo + CTA > features/services grid > gallery or "
@@ -278,6 +325,21 @@ TEMPLATE_CHECKLISTS = {
 }
 
 _TYPE_KEYWORDS = [
+    ("school_mgmt", ("school management", "student management",
+                     "manage students", "school system", "attendance system")),
+    ("church_mgmt", ("church management", "manage members",
+                     "church system", "tithe system")),
+    ("hospital", ("hospital", "clinic", "patient", "doctor appointment",
+                  "medical")),
+    ("crm", ("crm", "leads", "sales pipeline", "customers management")),
+    ("finance", ("finance app", "accounting", "expenses", "budget app",
+                 "invoicing", "financial management")),
+    ("inventory", ("inventory", "stock management", "warehouse")),
+    ("church", ("church", "itorero", "sermon", "ministry", "pastor")),
+    ("school", ("school website", "school", "academy", "ishuri",
+                "university", "college website")),
+    ("business", ("business website", "company website", "agency",
+                  "consulting", "corporate")),
     ("ecommerce", ("shop", "store", "e-commerce", "ecommerce",
                    "buy", "cart", "product", "electronics",
                    "igurisha", "iduka")),
@@ -287,7 +349,7 @@ _TYPE_KEYWORDS = [
                     "burger", "pizza")),
     ("blog", ("blog", "news", "amakuru", "article", "magazine")),
     ("portfolio", ("portfolio", "resume", "cv ", "freelancer")),
-    ("dashboard", ("dashboard", "admin", "analytics", "crm")),
+    ("dashboard", ("dashboard", "admin", "analytics")),
     ("booking", ("booking", "hotel", "reserve a room", "reservation",
                  "guest house", "airbnb")),
     ("saas", ("saas", "landing page", "software", "app landing",
@@ -310,12 +372,106 @@ _IMAGE_KEYWORDS = [
 
 
 def detect_build_type(prompt: str) -> str:
-    low = " " + (prompt or "").lower() + " "
-    for kind, words in _TYPE_KEYWORDS:
-        if any(w in low for w in words):
-            return kind
-    return "general"
+    return select_engine_plan(prompt)["template"]
 
+
+
+# --- Production Engine Phase 1 (Isaac 2026-12-27) ---
+# Honest scope: keyword-scored template/module selection + curated
+# knowledge retrieval (NOT vector RAG), one provider generation with
+# per-agent prompt sections, quality-gate self-repair retry.
+PIPELINE_STAGES = ["Requirements", "Architecture", "UI/UX",
+                   "Frontend", "Backend", "Database", "Security",
+                   "Testing", "Repair", "Preview"]
+
+MODULES = {
+    "auth": ("login", "sign up", "signup", "account", "register",
+             "management", "dashboard", "crm", "system"),
+    "payments": ("pay", "payment", "checkout", "fees", "tithe",
+                 "offering", "donate", "giving", "invoice", "billing"),
+    "crud_table": ("manage", "management", "table", "records",
+                   "students", "members", "patients", "inventory",
+                   "leads", "products list"),
+    "charts": ("dashboard", "report", "analytics", "statistics",
+               "chart", "finance"),
+    "search_filter": ("search", "filter", "catalog", "list"),
+    "booking": ("book", "booking", "appointment", "reservation",
+                "reserve"),
+    "notifications": ("notification", "reminder", "alert", "email"),
+    "reports": ("report", "export", "print", "summary"),
+}
+MODULE_GUIDANCE = {
+    "auth": "AUTH module: signup/login/logout, validation, wrong-password error, session, gated actions, hashed password in safe storage.",
+    "payments": "PAYMENTS module: amount summary, payment method choice, confirm -> success + reference number, records saved per user (demo, no real charge).",
+    "crud_table": "CRUD module: data table with search, add/edit/delete via modal form with validation, changes saved and reflected in stat cards.",
+    "charts": "CHARTS module: inline SVG bar/line chart from the sample data, stat cards with change badges.",
+    "search_filter": "SEARCH module: live search + category/status filter + sort, empty state message.",
+    "booking": "BOOKING module: date/time form, availability/total calculation, confirmation number, bookings saved per user.",
+    "notifications": "NOTIFICATIONS module: toast messages for every action + notifications list/panel.",
+    "reports": "REPORTS module: summary cards + printable report view (window.print) from current data.",
+}
+
+# Curated knowledge base: verified patterns retrieved by keyword.
+KNOWLEDGE_BASE = [
+    (("login", "sign up", "account", "auth"), "Safe demo auth pattern",
+     "store users in safeStorage wrapper (try localStorage, catch -> memory); hash password with simple hash fn; session key; gate buttons; logout clears session only."),
+    (("cart", "shop", "checkout", "store"), "Cart pattern",
+     "cart array {id,qty}; drawer render() recomputes subtotal/shipping/total; qty +/- and remove; checkout validates form then order number + clear cart."),
+    (("table", "manage", "records", "students", "members", "patients", "inventory", "leads"), "CRUD table pattern",
+     "records array + renderTable(filter); modal form for add/edit with required-field validation; delete with confirm; persist via safeStorage; stat cards recomputed from records."),
+    (("chart", "dashboard", "report", "analytics"), "Chart pattern",
+     "inline SVG bars from data array with max scaling and labels; no external chart library (CSP blocks it)."),
+    (("form", "contact", "apply", "register", "book"), "Form validation pattern",
+     "preventDefault; check required + email regex + min lengths; inline error text; success toast + reset; never submit to network."),
+    (("api", "fetch", "backend", "database"), "API-ready pattern",
+     "wrap data access in api object (list/create/update/remove) backed by safeStorage now, so fetch() to the ZIP backend can replace it later; handle loading + error states."),
+    (("video", "movie", "stream", "watch", "sermon"), "Video pattern",
+     "modal with <video controls> sample MP4, poster image, close stops playback; My List per user."),
+    (("search", "filter", "catalog"), "Search/filter pattern",
+     "input event -> filter items by name+category; chips set active category; show count + empty state."),
+]
+
+def select_engine_plan(prompt: str):
+    """Intelligent selection: score templates by keywords, combine
+    modules, retrieve knowledge patterns. Returns dict."""
+    low = " " + (prompt or "").lower() + " "
+    scores = {}
+    for kind, words in _TYPE_KEYWORDS:
+        scores[kind] = sum(2 if " " in w else 1 for w in words if w in low)
+    kind = max(scores, key=lambda k: scores[k]) if scores and max(scores.values()) else "general"
+    modules = [m for m, words in MODULES.items()
+               if any(w in low for w in words)]
+    knowledge = [(t, b) for words, t, b in KNOWLEDGE_BASE
+                 if any(w in low for w in words)][:4]
+    return {"template": kind, "modules": modules, "knowledge": knowledge}
+
+def engine_prompt_block(prompt: str) -> str:
+    plan = select_engine_plan(prompt)
+    lines = ["\n\nPRODUCTION ENGINE PLAN (follow every agent section):",
+             "Selected template: " + plan["template"],
+             "Modules: " + (", ".join(plan["modules"]) or "core"),
+             "Requirements agent: include every feature the user asked, nothing placeholder.",
+             "Architecture agent: single-file app, sections in template order, data arrays at top of script.",
+             "UI/UX agent: premium design system, mobile-first, loading/empty/error states.",
+             "Frontend agent: all buttons/forms/filters working, static sample content first.",
+             "Backend agent: data layer object ready for the ZIP Express API; demo storage now.",
+             "Database agent: sample records shaped like tables (id + fields), saved per user where relevant.",
+             "Security agent: escape user text, validate inputs, no external scripts, hashed demo passwords.",
+             "Testing agent: mentally click every button; no dead links, no broken JS.",
+             "TEMPLATE CHECKLIST:\n" + TEMPLATE_CHECKLISTS[plan["template"]]]
+    for m in plan["modules"]:
+        lines.append(MODULE_GUIDANCE[m])
+    if plan["knowledge"]:
+        lines.append("KNOWLEDGE RETRIEVED (apply these verified patterns):")
+        for title, body in plan["knowledge"]:
+            lines.append("- %s: %s" % (title, body))
+    return "\n".join(lines)
+
+def template_catalog():
+    return {"templates": sorted(TEMPLATE_CHECKLISTS.keys()),
+            "modules": sorted(MODULES.keys()),
+            "knowledge_patterns": len(KNOWLEDGE_BASE),
+            "pipeline": PIPELINE_STAGES}
 
 def image_library_for(prompt: str) -> str:
     low = " " + (prompt or "").lower() + " "
@@ -371,10 +527,8 @@ def build_messages(prompt: str,
             + image_library_for(prompt)
             + "\n\nCurrent HTML:\n" + current_html[:60000])
     else:
-        kind = detect_build_type(prompt)
         user = ("Build this website/app:\n\n" + prompt.strip()
-                + "\n\nTEMPLATE CHECKLIST:\n"
-                + TEMPLATE_CHECKLISTS[kind]
+                + engine_prompt_block(prompt)
                 + "\n\nCURATED IMAGE LIBRARY (use only these, "
                   "matched to each item; append "
                   "?auto=format&fit=crop&w=800&q=80):\n"
@@ -590,6 +744,10 @@ def generate_build(provider, prompt: str,
     document is kept as salvage, one compact retry runs (the chain
     falls through to the next brain), and only then do we return the
     salvage or raise BuildFailed with an honest busy message."""
+    log.warning("kodra build pipeline stages=%s template=%s modules=%s",
+                ">".join(PIPELINE_STAGES),
+                select_engine_plan(prompt)["template"],
+                ",".join(select_engine_plan(prompt)["modules"]) or "core")
     salvage: Optional[str] = None
     last_reason = "no attempt"
     quality_note = ""
@@ -630,7 +788,7 @@ def generate_build(provider, prompt: str,
             saw_busy_failure = True
             last_reason = "quality gate: " + "; ".join(problems)
             quality_note = (
-                "\nQUALITY FIX: the previous attempt was rejected: "
+                "\nSELF-REPAIR (Testing agent failed, Repair agent): fix exactly these errors: "
                 + "; ".join(problems)
                 + ". Render all sample items as static HTML, keep "
                 "the JavaScript valid, and include every requested "

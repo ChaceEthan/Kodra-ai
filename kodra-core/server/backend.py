@@ -499,6 +499,18 @@ def agent_run(
 
 
 # --- Build mode v1: describe a website/app, preview it here ---
+@app.get("/api/build/templates/catalog")
+def build_template_catalog(authorization: Optional[str] = Header(default=None),
+                           x_api_key: Optional[str] = Header(default=None)):
+    """Admin-only Template Control Centre data (Phase 1): template,
+    module and knowledge inventory. Normal users never see it."""
+    denied = _admin_denied(authorization, x_api_key)
+    if denied is not None:
+        return denied
+    from server.build_api import template_catalog
+    return template_catalog()
+
+
 @app.post("/api/build/generate")
 def build_generate(
     request: Request,
