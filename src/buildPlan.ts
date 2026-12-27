@@ -86,6 +86,29 @@ export function revealedLines(totalLines: number, elapsedMs: number): number {
   return Math.min(totalLines, Math.ceil(totalLines * ratio));
 }
 
+/** Preview self-check (Isaac 2026-12-27: published Zira Movies was
+ * header + search + footer, body empty). The sandboxed iframe has
+ * no same-origin access, so check the HTML statically: visible
+ * text outside header/footer/nav/script/style must be substantial,
+ * mirroring the server quality gate. */
+export function buildLooksIncomplete(html: string): boolean {
+  if (!html) return true;
+  let body = html;
+  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i);
+  if (bodyMatch) body = bodyMatch[1];
+  const main = body.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
+  const fragment = main
+    ? main[1]
+    : body.replace(/<(header|footer|nav)\b[\s\S]*?<\/\1>/gi, " ");
+  const text = fragment
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length < 150;
+}
+
 /** Units for the code reveal: real lines when the file has them,
  * otherwise fixed-size chunks (generated HTML can be few long lines). */
 export function codeRevealUnits(html: string): string[] {
