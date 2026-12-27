@@ -514,6 +514,12 @@ def build_template_catalog(authorization: Optional[str] = Header(default=None),
             _get_storage().outcome_stats()
     except Exception:
         pass
+    try:
+        from server.orchestrator import job_stats
+        catalog.setdefault("orchestration", {})["jobs"] = job_stats(
+            _get_storage().job_list_all())
+    except Exception:
+        pass
     return catalog
 
 
@@ -533,9 +539,12 @@ def build_generate(
     """
     from agent.providers import ProviderError, build_provider
     from server.build_api import (
-        BuildFailed, MAX_PROJECTS_PER_USER, generate_build,
-        new_project, project_memory, public_project,
+        BuildFailed, MAX_PROJECTS_PER_USER, blueprint_for,
+        generate_build, new_project, project_memory, public_project,
         select_engine_plan)
+    from server.orchestrator import (
+        advance_job, blueprint_summary, new_job, public_job,
+        snapshot_project)
     from server.friendly_errors import BUSY, log_and_friendly
     from server.usage_meter import MeteringProvider
 
@@ -566,6 +575,39 @@ def build_generate(
         return denied
     memory = (project or {}).get("memory") if project else None
     plan = select_engine_plan(prompt)
+    blueprint = blueprint_for(prompt, plan)
+    # Persistent generation job (owner-only; anonymous previews are
+    # not stored). Blueprint agents that already ran for real:
+    # requirements/architecture/template/uiux.
+    job = None
+    if user and blueprint:
+        try:
+            job = new_job(user["id"], prompt, blueprint,
+                          project.get("id") if project else None)
+            advance_job(job, ["requirements", "architecture",
+                              "template", "uiux"],
+                        running_agent="frontend")
+            storage.job_insert(job)
+        except Exception:
+            job = None
+
+    def _finish_job(status, attempts=None, report=None, error=None):
+        if not job:
+            return
+        try:
+            done = ["requirements", "architecture", "template",
+                    "uiux", "frontend", "backend", "database",
+                    "integration", "security", "testing"]
+            if attempts and attempts > 1:
+                done.append("repair")
+            if status == "completed":
+                done.append("deployment")
+            advance_job(job, done if status == "completed" else
+                        done[:4], status=status, attempts=attempts,
+                        completeness_report=report, error=error)
+            storage.job_update(job)
+        except Exception:
+            pass
 
     def _record_outcome(success):
         # Continuous learning stats only: template/style/outcome.
@@ -586,6 +628,7 @@ def build_generate(
         metered = MeteringProvider(build_provider())
         result = generate_build(metered, prompt, current_html, memory)
     except ProviderError as e:
+        _finish_job("failed", error="provider busy")
         _record_outcome(False)
         _settle_app_credits(meter_user, "build", 0.0, refund=True)
         import logging
@@ -593,6 +636,7 @@ def build_generate(
             "kodra build provider failed: %s", str(e)[:300])
         raise HTTPException(status_code=503, detail=BUSY)
     except BuildFailed as e:
+        _finish_job("failed", attempts=2, error=e.kind)
         _record_outcome(False)
         # Honest busy/invalid message (never "more specifically" for a
         # provider failure); generate_build already logged the reason.
@@ -609,6 +653,7 @@ def build_generate(
         try:
             import time as _time
             if project:
+                snapshot_project(project)
                 project.update(title=result["title"], prompt=prompt,
                                html=result["html"],
                                memory=project_memory(
@@ -626,10 +671,20 @@ def build_generate(
             import logging
             logging.getLogger("kodra.accounts").warning(
                 "kodra build save failed type=%s", type(e).__name__)
+    report = result.get("completeness")
+    _finish_job("completed", attempts=result.get("attempts"),
+                report=report)
     return {
         "success": True,
         "title": result["title"],
         "html": result["html"],
+        "orchestration": {
+            "blueprint": (blueprint_summary(blueprint)
+                          if blueprint else None),
+            "completeness": report,
+            "attempts": result.get("attempts"),
+            "job": public_job(job) if job else None,
+        },
         "saved": saved,
         "project": (public_project(saved_project)
                     if saved_project else None),
@@ -713,6 +768,80 @@ def build_project_unpublish(project_id: str, request: Request):
     if not _get_storage().project_update(record):
         raise HTTPException(status_code=404, detail="Project not found.")
     return {"success": True, "project": public_project(record)}
+
+
+def _owned_job(job_id: str, request: Request):
+    user = _require_login(request)
+    record = _get_storage().job_get(job_id)
+    if not record or record.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return record
+
+
+@app.get("/api/build/jobs")
+def build_jobs(request: Request):
+    from server.orchestrator import public_job
+    user = _require_login(request)
+    return {"jobs": [public_job(j) for j in
+                     _get_storage().job_list(user["id"])]}
+
+
+@app.get("/api/build/jobs/{job_id}")
+def build_job(job_id: str, request: Request):
+    from server.orchestrator import public_job
+    return {"job": public_job(_owned_job(job_id, request))}
+
+
+@app.post("/api/build/jobs/{job_id}/cancel")
+def build_job_cancel(job_id: str, request: Request):
+    """Owner-only cancel: marks the persistent job cancelled.
+    Generation itself is one request, so this stops resumability
+    bookkeeping, not an in-flight provider call."""
+    from server.orchestrator import advance_job, public_job
+    record = _owned_job(job_id, request)
+    if record.get("status") in ("running", "planned"):
+        advance_job(record, [], status="cancelled")
+        _get_storage().job_update(record)
+    return {"success": True, "job": public_job(record)}
+
+
+@app.post("/api/build/jobs/{job_id}/resume")
+def build_job_resume(job_id: str, request: Request):
+    """Owner-only resume: returns the saved prompt + blueprint so
+    the client can re-run with Allow (credits charge on the new
+    run, never silently)."""
+    from server.orchestrator import advance_job, public_job
+    record = _owned_job(job_id, request)
+    if record.get("status") not in ("failed", "cancelled", "planned"):
+        raise HTTPException(
+            status_code=409,
+            detail="This job is not resumable.")
+    advance_job(record, [], status="planned", error=None)
+    _get_storage().job_update(record)
+    return {"success": True, "job": public_job(record),
+            "prompt": record.get("prompt") or ""}
+
+
+@app.get("/api/build/projects/{project_id}/versions")
+def build_project_versions(project_id: str, request: Request):
+    from server.orchestrator import public_versions
+    record = _owned_project(project_id, request)
+    return {"versions": public_versions(record)}
+
+
+@app.post("/api/build/projects/{project_id}/versions/{version_id}/restore")
+def build_project_restore(project_id: str, version_id: str,
+                          request: Request):
+    from server.build_api import public_project
+    from server.orchestrator import restore_version
+    record = _owned_project(project_id, request)
+    if restore_version(record, version_id) is None:
+        raise HTTPException(status_code=404,
+                            detail="Version not found.")
+    if not _get_storage().project_update(record):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"success": True,
+            "project": public_project(record, include_html=True)}
 
 
 @app.get("/p/{slug}")

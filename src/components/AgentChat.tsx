@@ -47,6 +47,14 @@ export interface BuildProjectState {
   message?: string;
   published?: boolean;
   publicPath?: string | null;
+  versionsCount?: number;
+  orchestration?: {
+    completeness?: { status?: string; score?: number;
+                     implemented?: string[]; missing?: string[] } | null;
+    attempts?: number | null;
+    job?: { id?: string; status?: string;
+            agents_completed?: string[] } | null;
+  } | null;
 }
 
 export interface ChatEntry {
@@ -62,6 +70,8 @@ export interface ChatEntry {
   buildPlan?: {
     title: string;
     features: string[];
+    blueprint?: { appType: string; pages: string[]; roles: string[];
+                  agents: string[] };
     status: "plan" | "building" | "revealing";
     startedAt?: number;
     pendingBuild?: BuildProjectState;
@@ -387,7 +397,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const index = entries.length;
     append({
       task: trimmed, mode: "build",
-      buildPlan: { title: plan.title, features: plan.features, status: "plan" },
+      buildPlan: { title: plan.title, features: plan.features, blueprint: plan.blueprint, status: "plan" },
     });
     setTask("");
     setToolsOpen(false);
@@ -415,6 +425,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     append({
       task: prompt, mode: "build",
       buildPlan: { title: plan.title, features: plan.features,
+                   blueprint: plan.blueprint,
                    status: "plan", fresh: true },
     });
     window.setTimeout(() => {
@@ -438,6 +449,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     onEntriesChange((prev) => prev.map((e, i) => i === index
       ? { task: e.task, mode: "build" as AgentMode,
           buildPlan: { title: plan.title, features: plan.features,
+                       blueprint: plan.blueprint,
                        status: "plan" as const, fresh: true } }
       : e));
     runBuild(index, entry.task, true);
@@ -477,6 +489,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           message: data.message,
           published: !!data.project?.published,
           publicPath: data.project?.public_path || null,
+          versionsCount: data.project?.versions_count || 0,
+          orchestration: data.orchestration || null,
         };
         onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
           ? { ...e, buildPlan: { ...e.buildPlan, status: "revealing" as const,
@@ -517,7 +531,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         build: { title: data.project.title, html: data.project.html,
                  projectId: data.project.id, saved: true,
                  published: !!data.project.published,
-                 publicPath: data.project.public_path || null },
+                 publicPath: data.project.public_path || null,
+                 versionsCount: data.project.versions_count || 0 },
       }]);
     } catch { /* sidebar keeps the list; user can tap again */ }
   }, [onEntriesChange]);
@@ -549,6 +564,28 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       }
     } catch { /* button stays; user can retry */ }
     setPublishBusy(null);
+  };
+
+  const restorePrevious = async (index: number, build: BuildProjectState) => {
+    if (!build.projectId) return;
+    try {
+      const listRes = await apiFetch(`/api/build/projects/${build.projectId}/versions`);
+      const list = await listRes.json().catch(() => null);
+      const latest = list?.versions?.[0];
+      if (!listRes.ok || !latest?.id) return;
+      const res = await apiFetch(
+        `/api/build/projects/${build.projectId}/versions/${latest.id}/restore`,
+        { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.project?.html) {
+        onEntriesChange((prev) => prev.map((e, i) => i === index && e.build
+          ? { ...e, build: { ...e.build, title: data.project.title,
+              html: data.project.html,
+              versionsCount: data.project.versions_count || 0,
+              message: "Restored the previous version. Restore again to undo." } }
+          : e));
+      }
+    } catch { /* button stays; user can retry */ }
   };
 
   const copyShareLink = async (index: number, publicPath: string) => {
@@ -687,7 +724,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       <b>Template Control Centre (admin)</b> — {BUILD_TEMPLATES.length} templates
                       ({BUILD_TEMPLATES.filter((t) => t.category === "Websites").length} websites,{" "}
                       {BUILD_TEMPLATES.filter((t) => t.category === "Applications").length} applications).
-                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, learning stats in catalog API: GET /api/build/templates/catalog (admin key).
+                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, 12-agent orchestrator + blueprint completeness + persistent jobs/versions, learning + job stats in catalog API: GET /api/build/templates/catalog (admin key).
                       <span className="mt-1 block text-amber-200/70">{BUILD_TEMPLATES.map((t) => t.id).join(" · ")}</span>
                     </div>
                   )}
@@ -874,10 +911,21 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                                 className={`h-[480px] bg-white ${device[i] === "mobile" ? "w-[390px] max-w-full" : "w-full"}`} />
                             </div>
                           )}
-                          <p className="px-3.5 py-2.5 text-xs text-slate-400">
-                            {entry.build.saved ? "Saved to your projects. " : ""}
-                            {entry.build.message || "Ask for changes in the next message."}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
+                            <p className="min-w-0 flex-1 text-xs text-slate-400">
+                              {entry.build.saved ? "Saved to your projects. " : ""}
+                              {entry.build.orchestration?.completeness
+                                ? `Completeness: ${entry.build.orchestration.completeness.status} (${entry.build.orchestration.completeness.score}% of blueprint pages)${entry.build.orchestration.completeness.missing?.length ? ` · missing: ${entry.build.orchestration.completeness.missing.join(", ")}` : ""}. `
+                                : ""}
+                              {entry.build.message || "Ask for changes in the next message."}
+                            </p>
+                            {!!entry.build.versionsCount && entry.build.projectId && (
+                              <button onClick={() => restorePrevious(i, entry.build!)}
+                                className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
+                                <RotateCcw className="h-3 w-3" /> Restore previous version
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ) : entry.githubFix ? (
                         <GitHubFixMessage
@@ -1161,6 +1209,13 @@ const BuildPlanCard: React.FC<{
             Kodra will build this for you. Nothing is charged until you allow it
             (5 credits when logged in).
           </p>
+          {plan.blueprint && (
+            <div className="mt-3 space-y-1.5 text-[12px] leading-relaxed text-slate-400">
+              <p><b className="text-slate-200">{plan.blueprint.appType} blueprint</b> · Roles: {plan.blueprint.roles.join(", ")}</p>
+              <p>Pages: {plan.blueprint.pages.join(" → ")}</p>
+              <p>Agents: {plan.blueprint.agents.join(" → ")}</p>
+            </div>
+          )}
           <ul className="mt-3 space-y-1.5">
             {plan.features.map((f) => (
               <li key={f} className="flex items-start gap-2 text-[13px] text-slate-200">
@@ -1232,10 +1287,9 @@ const BuildPlanCard: React.FC<{
             </li>
           ))}
         </ul>
-        <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/10">
-          <div className="h-full rounded-full bg-cyan-400 transition-all duration-500"
-            style={{ width: `${Math.min(92, 12 + elapsedSec * 1.6)}%` }} />
-        </div>
+        <p className="mt-3 text-[11px] text-slate-500">
+          Pipeline stage {step + 1} of {BUILD_STEPS.length} · 12 agents coordinated by the orchestrator blueprint.
+        </p>
         <p className="mt-2.5 text-[11px] text-slate-500">
           Big sites usually take 20–60 seconds. Keep this page open.
         </p>

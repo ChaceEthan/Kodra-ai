@@ -489,6 +489,17 @@ def select_engine_plan(prompt: str):
             "master_template": master, "modules_added_for_dependencies": added,
             "design": design, "pages": pages}
 
+def blueprint_for(prompt: str, plan=None):
+    try:
+        from .orchestrator import build_blueprint
+    except Exception:
+        try:
+            from orchestrator import build_blueprint
+        except Exception:
+            return None
+    return build_blueprint(prompt, plan or select_engine_plan(prompt))
+
+
 def engine_prompt_block(prompt: str) -> str:
     plan = select_engine_plan(prompt)
     lines = ["\n\nPRODUCTION ENGINE PLAN (follow every agent section):",
@@ -530,6 +541,13 @@ def engine_prompt_block(prompt: str) -> str:
         lines.append("KNOWLEDGE RETRIEVED (apply these verified patterns):")
         for title, body in plan["knowledge"]:
             lines.append("- %s: %s" % (title, body))
+    blueprint = blueprint_for(prompt, plan)
+    if blueprint:
+        try:
+            from .orchestrator import blueprint_prompt_block
+        except Exception:
+            from orchestrator import blueprint_prompt_block
+        lines.append(blueprint_prompt_block(blueprint))
     return "\n".join(lines)
 
 def template_catalog():
@@ -563,7 +581,18 @@ def template_catalog():
             knowledge = knowledge_catalog()
         except Exception:
             knowledge = {}
+    orchestration = {}
+    try:
+        from .orchestrator import agents_catalog
+        orchestration = agents_catalog()
+    except Exception:
+        try:
+            from orchestrator import agents_catalog
+            orchestration = agents_catalog()
+        except Exception:
+            orchestration = {}
     return {"templates": sorted(TEMPLATE_CHECKLISTS.keys()),
+            "orchestration": orchestration,
             "design": design,
             "master_templates": master,
             "modules": sorted(MODULES.keys()),
@@ -859,6 +888,7 @@ def generate_build(provider, prompt: str,
                 ">".join(PIPELINE_STAGES),
                 select_engine_plan(prompt)["template"],
                 ",".join(select_engine_plan(prompt)["modules"]) or "core")
+    blueprint = blueprint_for(prompt)
     salvage: Optional[str] = None
     last_reason = "no attempt"
     quality_note = ""
@@ -881,10 +911,24 @@ def generate_build(provider, prompt: str,
                         attempt + 1, last_reason)
             continue
         problems = validate_build_html(doc, prompt)
+        report = None
+        if blueprint:
+            try:
+                from .orchestrator import completeness
+            except Exception:
+                from orchestrator import completeness
+            report = completeness(doc, blueprint)
+            # Missing a critical blueprint page = not complete:
+            # feed self-repair, never present as success.
+            problems = problems + [
+                "blueprint critical page missing: " + name
+                for name in report["missing_critical"]]
         if not problems and _is_complete(text):
             if attempt:
                 log.warning("kodra build recovered on compact retry")
-            return {"title": title_from_html(doc), "html": doc}
+            return {"title": title_from_html(doc), "html": doc,
+                    "attempts": attempt + 1,
+                    "blueprint": blueprint, "completeness": report}
         if not problems and len(_main_visible_text(doc)) >= 600:
             # Truncated after rich static content and valid JS:
             # accept the salvage now instead of spending a second
@@ -892,7 +936,9 @@ def generate_build(provider, prompt: str,
             log.warning(
                 "kodra build accepting rich salvaged document "
                 "(%d chars)", len(doc))
-            return {"title": title_from_html(doc), "html": doc}
+            return {"title": title_from_html(doc), "html": doc,
+                    "attempts": attempt + 1,
+                    "blueprint": blueprint, "completeness": report}
         if problems:
             # Broken/empty document: never save/publish it as
             # success. Retry compact with the problems named.
@@ -926,7 +972,16 @@ def generate_build(provider, prompt: str,
                     attempt + 1, last_reason)
     if salvage is not None:
         log.warning("kodra build returning salvaged document")
-        return {"title": title_from_html(salvage), "html": salvage}
+        report = None
+        if blueprint:
+            try:
+                from .orchestrator import completeness
+            except Exception:
+                from orchestrator import completeness
+            report = completeness(salvage, blueprint)
+        return {"title": title_from_html(salvage), "html": salvage,
+                "attempts": 2, "blueprint": blueprint,
+                "completeness": report}
     log.warning("kodra build failed after retry reason=%s", last_reason)
     busy = saw_busy_failure or any(k in last_reason.lower() for k in (
         "timeout", "timed out", "429", "503", "quota", "busy",
@@ -1001,7 +1056,17 @@ def public_project(record: Dict[str, Any],
                         and record.get("public_slug") else None),
         "memory": {k: (record.get("memory") or {}).get(k) for k in
                    ("template", "style", "modules", "industry_pack")},
+        "versions_count": len(record.get("versions") or []),
     }
+    try:
+        from .orchestrator import public_versions
+    except Exception:
+        try:
+            from orchestrator import public_versions
+        except Exception:
+            public_versions = None
+    if public_versions:
+        out["versions"] = public_versions(record)
     if include_html:
         out["html"] = record.get("html") or ""
     return out
