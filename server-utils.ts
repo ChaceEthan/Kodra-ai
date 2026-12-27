@@ -116,6 +116,20 @@ export function agentRunRequiresApiKey(mode: unknown): boolean {
   return mode !== "ask";
 }
 
+/** Exact Ask example prompts answered instantly from bundled knowledge
+ * in the backend (no provider/credit). Exempt from the gateway Ask
+ * rate limiter so they can never show "busy" - keep in sync with
+ * knowledge_reply() in kodra-core/server/agent_api.py. */
+const INSTANT_ASK_PROMPTS = new Set([
+  "how does training work in this project?",
+  "explain the agent loop architecture",
+  "where is the tokenizer implemented?",
+  "what is the most important bug or risk in this codebase?",
+]);
+export function isInstantAskPrompt(task: unknown): boolean {
+  return typeof task === "string" && INSTANT_ASK_PROMPTS.has(task.trim().toLowerCase());
+}
+
 export interface RateLimitDecision {
   allowed: boolean;
   remaining: number;

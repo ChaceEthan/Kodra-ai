@@ -398,6 +398,9 @@ def agent_status():
         # "postgres" = keys/claims persistent (DATABASE_URL set);
         # "file" = ephemeral JSON fallback. Kind only, never the URL.
         "storage": _storage_kind(),
+        # Deploy verification: Render injects RENDER_GIT_COMMIT; lets us
+        # prove which commit is live instead of guessing from timing.
+        "build_commit": os.environ.get("RENDER_GIT_COMMIT", "")[:12] or None,
         "vector_db_provider": RUNTIME.vector_db_provider,
     }
 
@@ -446,6 +449,7 @@ def agent_run(
                 "mode": req.mode,
                 "provider_mode": "kodra",
                 "last_brain": None,
+                "instant": True,
             }
 
     if requires_api_key(req.mode):

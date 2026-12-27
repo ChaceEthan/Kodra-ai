@@ -13,6 +13,7 @@ import {
   exceedsFileSizeLimit,
   isApiKeyAuthorized,
   agentRunRequiresApiKey,
+  isInstantAskPrompt,
   createRateLimiter,
   isSpaRoute,
 } from "./server-utils";
@@ -179,6 +180,8 @@ async function startServer() {
       next();
       return;
     }
+    // Instant knowledge prompts spend no provider quota: never rate-limit.
+    if (isInstantAskPrompt((req.body as any)?.task)) { next(); return; }
     const decision = askRateLimiter.check(req.ip || req.socket.remoteAddress || "unknown");
     if (!decision.allowed) {
       res.setHeader("Retry-After", String(Math.ceil(decision.retryAfterMs / 1000)));
