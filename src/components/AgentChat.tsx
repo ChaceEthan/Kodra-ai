@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Check, Code2, Copy, Download, Eye, FileArchive, Globe, GitPullRequest, Loader2, Maximize2, Monitor, Plus, ShieldAlert, Smartphone } from "lucide-react";
+import { ArrowUp, Check, Code2, Copy, Download, Eye, FileArchive, Globe, GitPullRequest, Loader2, Maximize2, Monitor, Plus, ShieldAlert, Smartphone, Pencil, Play } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
 import { projectSlug, projectZip, splitProject } from "../projectZip";
-import { friendlyError, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
+import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
+import { BUILD_STEPS, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, revealedLines } from "../buildPlan";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
   GitHubFixMessage,
@@ -55,6 +56,15 @@ export interface ChatEntry {
   /** Present when the task was sent with a GitHub repo attached. */
   githubFix?: GitHubFixState;
   build?: BuildProjectState;
+  /** Plan-approval / generating state for a Build request. The user
+   * prompt entry appears immediately; credits charge only on Allow. */
+  buildPlan?: {
+    title: string;
+    features: string[];
+    status: "plan" | "building" | "revealing";
+    startedAt?: number;
+    pendingBuild?: BuildProjectState;
+  };
 }
 
 export type EntriesUpdate = ChatEntry[] | ((prev: ChatEntry[]) => ChatEntry[]);
@@ -123,6 +133,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [codeTab, setCodeTab] = useState<Record<number, string>>({});
   const [device, setDevice] = useState<Record<number, "mobile" | "desktop">>({});
   const previewRefs = useRef(new Map<number, HTMLDivElement>());
+  const entryRefs = useRef(new Map<number, HTMLDivElement>());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const buildingActive = entries.some(
+    (e) => e.buildPlan?.status === "building" || e.buildPlan?.status === "revealing");
+  useEffect(() => {
+    if (!buildingActive) return;
+    const t = window.setInterval(() => setNowMs(Date.now()), 250);
+    return () => window.clearInterval(t);
+  }, [buildingActive]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pollersRef = useRef(new Map<string, number>());
@@ -152,7 +171,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           !initialSummaryIndexes.has(i) &&
           !summaryTypedDone.has(i))),
   );
-  const busy = loading || fixRunning || typingPending;
+  const buildPending = entries.some((e) => e.buildPlan);
+  const busy = loading || fixRunning || typingPending || buildPending;
 
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
@@ -261,6 +281,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   // a "starting" entry with no job id can no longer be confirmed.
   useEffect(() => {
     entries.forEach((entry, index) => {
+      if (entry.buildPlan?.status === "building" ||
+          entry.buildPlan?.status === "revealing") {
+        // Reloaded mid-build: the request is gone. A saved project
+        // (if it finished server-side) is under My projects.
+        onEntriesChange((prev) => prev.map((e, i) => i === index
+          ? { task: e.task, mode: e.mode,
+              error: "That build was interrupted. If it finished, it is saved under My projects in the menu - otherwise tap Build and send it again." }
+          : e));
+      }
       const fix = entry.githubFix;
       if (!fix || !isFixActive(fix)) return;
       if (fix.jobId) {
@@ -341,11 +370,44 @@ export const AgentChat: React.FC<AgentChatProps> = ({
 
   const currentBuild = [...entries].reverse().find((e) => e.build)?.build;
 
+  // Build flow (Isaac 2026-12-27, like other AIs): the prompt shows
+  // immediately and stays fully visible, Kodra shows a short plan
+  // and asks Allow (credits charge only then), generating shows
+  // progress steps + timer, then the received code appears line by
+  // line before the preview.
   const sendBuild = (trimmed: string) => {
-    stickToBottomRef.current = true;
-    setLoading(true);
+    const plan = planFromPrompt(trimmed, !!currentBuild);
+    const index = entries.length;
+    append({
+      task: trimmed, mode: "build",
+      buildPlan: { title: plan.title, features: plan.features, status: "plan" },
+    });
     setTask("");
     setToolsOpen(false);
+    // Keep the whole prompt visible above the plan card.
+    window.setTimeout(() => {
+      stickToBottomRef.current = false;
+      entryRefs.current.get(index)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    }, 60);
+  };
+
+  const editBuildPlan = (index: number) => {
+    const prompt = entries[index]?.task || "";
+    onEntriesChange((prev) => prev.filter((_, i) => i !== index));
+    setTask(prompt);
+    window.setTimeout(() => textareaRef.current?.focus(), 60);
+  };
+
+  const allowBuild = (index: number) => {
+    const entry = entries[index];
+    if (!entry?.buildPlan || entry.buildPlan.status !== "plan") return;
+    const trimmed = entry.task;
+    stickToBottomRef.current = false;
+    entryRefs.current.get(index)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
+      ? { ...e, buildPlan: { ...e.buildPlan, status: "building" as const, startedAt: Date.now() } }
+      : e));
+    setLoading(true);
     apiFetch("/api/build/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -359,29 +421,48 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.html) {
           const detail = serverErrorMessage(data, res.status);
-          append({ task: trimmed, mode: "build", error: friendlyError(detail) });
+          onEntriesChange((prev) => prev.map((e, i) => i === index
+            ? { task: trimmed, mode: "build" as AgentMode,
+                error: hasInternals(detail) ? friendlyError(detail) : detail }
+            : e));
           return;
         }
-        append({
-          task: trimmed,
-          mode: "build",
-          build: {
-            title: data.title || "My Kodra project",
-            html: data.html,
-            projectId: data.project?.id || currentBuild?.projectId || null,
-            saved: !!data.saved,
-            message: data.message,
-            published: !!data.project?.published,
-            publicPath: data.project?.public_path || null,
-          },
-        });
+        const build: BuildProjectState = {
+          title: data.title || "My Kodra project",
+          html: data.html,
+          projectId: data.project?.id || currentBuild?.projectId || null,
+          saved: !!data.saved,
+          message: data.message,
+          published: !!data.project?.published,
+          publicPath: data.project?.public_path || null,
+        };
+        onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
+          ? { ...e, buildPlan: { ...e.buildPlan, status: "revealing" as const,
+                                 startedAt: Date.now(), pendingBuild: build } }
+          : e));
       })
-      .catch(() => append({
-        task: trimmed, mode: "build",
-        error: "Kodra couldn't build that. Please try again.",
-      }))
+      .catch(() => onEntriesChange((prev) => prev.map((e, i) => i === index
+        ? { task: trimmed, mode: "build" as AgentMode,
+            error: "Kodra couldn't build that. Please try again." }
+        : e)))
       .finally(() => setLoading(false));
   };
+
+  // Staged code reveal: when the received code has fully appeared,
+  // swap the plan card for the preview card.
+  useEffect(() => {
+    const idx = entries.findIndex((e) => e.buildPlan?.status === "revealing");
+    if (idx < 0) return;
+    const plan = entries[idx].buildPlan!;
+    const total = codeRevealUnits(plan.pendingBuild?.html || "").length;
+    if (revealedLines(total, nowMs - (plan.startedAt || nowMs)) >= total) {
+      onEntriesChange((prev) => prev.map((e, i) => i === idx && e.buildPlan?.pendingBuild
+        ? { task: e.task, mode: e.mode, build: e.buildPlan.pendingBuild }
+        : e));
+      stickToBottomRef.current = true;
+      window.setTimeout(scrollToBottom, 60);
+    }
+  }, [entries, nowMs, onEntriesChange, scrollToBottom]);
 
   const openProject = useCallback(async (id: string) => {
     try {
@@ -561,7 +642,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           ) : (
             <div className="space-y-7 py-8">
               {entries.map((entry, i) => (
-                <div key={i} className="space-y-5">
+                <div key={i} ref={(el) => { if (el) entryRefs.current.set(i, el); }} className="scroll-mt-4 space-y-5">
                   {/* User message */}
                   <div className="flex flex-col items-end gap-1.5">
                     {entry.githubFix && (
@@ -581,7 +662,14 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                   <div className="flex gap-3">
                     <KodraLogo className="mt-0.5 h-7 w-7" />
                     <div className="min-w-0 flex-1 pt-0.5">
-                      {entry.build ? (
+                      {entry.buildPlan ? (
+                        <BuildPlanCard
+                          plan={entry.buildPlan}
+                          nowMs={nowMs}
+                          onAllow={() => allowBuild(i)}
+                          onEdit={() => editBuildPlan(i)}
+                        />
+                      ) : entry.build ? (
                         <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#1c1c1c]">
                           <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3.5 py-2.5">
                             <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">{entry.build.title}</span>
@@ -732,7 +820,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 </div>
               ))}
 
-              {loading && (
+              {loading && !buildingActive && (
                 <div className="flex gap-3">
                   <KodraLogo className="mt-0.5 h-7 w-7" />
                   <div className="flex items-center gap-1.5 pt-2">
@@ -930,6 +1018,105 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             Kodra can make mistakes — check important code.
           </p>
         </div>
+      </div>
+    </div>
+  );
+};
+
+
+const BuildPlanCard: React.FC<{
+  plan: NonNullable<ChatEntry["buildPlan"]>;
+  nowMs: number;
+  onAllow: () => void;
+  onEdit: () => void;
+}> = ({ plan, nowMs, onAllow, onEdit }) => {
+  if (plan.status === "plan") {
+    return (
+      <div className="overflow-hidden rounded-2xl border border-cyan-500/25 bg-[#1c1c1c]">
+        <div className="px-4 py-3.5">
+          <p className="text-sm font-semibold text-white">{plan.title}</p>
+          <p className="mt-1 text-xs text-slate-400">
+            Kodra will build this for you. Nothing is charged until you allow it
+            (5 credits when logged in).
+          </p>
+          <ul className="mt-3 space-y-1.5">
+            {plan.features.map((f) => (
+              <li key={f} className="flex items-start gap-2 text-[13px] text-slate-200">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-400" /> {f}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button onClick={onAllow}
+              className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-400">
+              <Play className="h-4 w-4" /> Allow build
+            </button>
+            <button onClick={onEdit}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-sm text-slate-200 hover:text-white">
+              <Pencil className="h-4 w-4" /> Edit prompt
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  const elapsedSec = Math.max(0, (nowMs - (plan.startedAt || nowMs)) / 1000);
+  if (plan.status === "revealing" && plan.pendingBuild) {
+    const lines = codeRevealUnits(plan.pendingBuild.html);
+    const shown = revealedLines(lines.length, nowMs - (plan.startedAt || nowMs));
+    return (
+      <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#1c1c1c]">
+        <div className="flex items-center gap-2 border-b border-white/10 px-3.5 py-2.5">
+          <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+          <span className="text-sm font-semibold text-white">
+            Building {plan.pendingBuild.title} — writing code…
+          </span>
+          <span className="ml-auto font-mono text-[11px] text-slate-400">
+            {shown}/{lines.length} lines
+          </span>
+        </div>
+        <pre ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}
+          className="max-h-[380px] overflow-auto whitespace-pre-wrap break-all p-3.5 font-mono text-[11px] leading-relaxed text-slate-300">
+          {lines.slice(0, shown).join(lines.length >= 40 ? "\n" : "")}
+          <span className="kodra-typing-cursor ml-0.5 inline-block h-[1em] w-[7px] translate-y-[2px] rounded-[1px] bg-cyan-300" />
+        </pre>
+      </div>
+    );
+  }
+  const step = buildStepIndex(elapsedSec);
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#1c1c1c]">
+      <div className="px-4 py-3.5">
+        <div className="flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+          <p className="text-sm font-semibold text-white">Building your project…</p>
+          <span className="ml-auto font-mono text-xs text-slate-400">
+            {formatElapsed(elapsedSec)}
+          </span>
+        </div>
+        <ul className="mt-3.5 space-y-2">
+          {BUILD_STEPS.map((label, j) => (
+            <li key={label} className={`flex items-center gap-2.5 text-[13px] ${
+              j < step ? "text-slate-400" : j === step ? "font-medium text-white" : "text-slate-500"}`}>
+              {j < step ? (
+                <Check className="h-4 w-4 shrink-0 text-cyan-400" />
+              ) : j === step ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-cyan-400" />
+              ) : (
+                <span className="h-4 w-4 shrink-0 rounded-full border border-white/15" />
+              )}
+              {label}
+              {j === step && <span className="animate-pulse text-cyan-300">…</span>}
+            </li>
+          ))}
+        </ul>
+        <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/10">
+          <div className="h-full rounded-full bg-cyan-400 transition-all duration-500"
+            style={{ width: `${Math.min(92, 12 + elapsedSec * 1.6)}%` }} />
+        </div>
+        <p className="mt-2.5 text-[11px] text-slate-500">
+          Big sites usually take 20–60 seconds. Keep this page open.
+        </p>
       </div>
     </div>
   );

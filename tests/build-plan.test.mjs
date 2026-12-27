@@ -1,0 +1,41 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const { planFromPrompt, buildStepIndex, formatElapsed, revealedLines, codeRevealUnits } =
+  await import("../src/buildPlan.ts");
+
+// Isaac 2026-12-27: Allow plan card, generating steps, code reveal.
+test("plan derived locally from Zira Movies prompt", () => {
+  const plan = planFromPrompt(
+    "Build a complete movie streaming website called Zira Movies with search, genre filters, Watch Now video, Sign up / Log in / Log out, My List");
+  assert.match(plan.title, /Zira Movies/);
+  for (const f of ["Sign up / Log in / Log out", "Search",
+                   "Video player with test videos"])
+    assert.ok(plan.features.includes(f), f);
+});
+
+test("update plan and default plan", () => {
+  assert.equal(planFromPrompt("add fixtures", true).title, "Update your project");
+  assert.ok(planFromPrompt("build something nice").features.length >= 2);
+});
+
+test("generating steps advance with elapsed time", () => {
+  assert.equal(buildStepIndex(0), 0);
+  assert.equal(buildStepIndex(10), 1);
+  assert.equal(buildStepIndex(30), 2);
+  assert.equal(buildStepIndex(90), 3);
+  assert.equal(formatElapsed(75), "1:15");
+});
+
+test("code reveal is progressive and completes", () => {
+  assert.equal(revealedLines(500, 0), 0);
+  const mid = revealedLines(500, 1000);
+  assert.ok(mid > 0 && mid < 500);
+  assert.equal(revealedLines(500, 60000), 500);
+  assert.equal(revealedLines(0, 1000), 0);
+});
+
+test("reveal units chunk few-long-line html", () => {
+  assert.ok(codeRevealUnits("<html>" + "x".repeat(2000) + "</html>").length > 5);
+  assert.equal(codeRevealUnits(Array(50).fill("<p>x</p>").join("\n")).length, 50);
+});

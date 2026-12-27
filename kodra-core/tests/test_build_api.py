@@ -8,9 +8,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from agent.providers import ScriptedProvider  # noqa: E402
 from server.build_api import (  # noqa: E402
-    PUBLIC_SITE_CSP, SLUG_RE, build_messages, extract_html,
-    generate_build, new_project, public_project, publish_project,
-    title_from_html, unpublish_project)
+    PUBLIC_SITE_CSP, SLUG_RE, BuildFailed, build_messages,
+    extract_html, generate_build, new_project, public_project,
+    publish_project, title_from_html,
+    unpublish_project)
 from server.storage import JsonStorage  # noqa: E402
 from server.usage_meter import ACTION_CREDITS  # noqa: E402
 
@@ -101,6 +102,54 @@ class BuildApiTests(unittest.TestCase):
         self.assertIn("img-src https:", PUBLIC_SITE_CSP)
         self.assertIn("media-src https:", PUBLIC_SITE_CSP)
         self.assertIn("form-action 'none'", PUBLIC_SITE_CSP)
+
+    def test_salvage_closes_truncated_document(self):
+        doc = extract_html(
+            "<!DOCTYPE html><html><head><title>Zira</title></head>"
+            "<body><h1>Zira Movies streaming</h1><script>var x=1")
+        self.assertTrue(doc.endswith("</script></body></html>"))
+
+    def test_generate_retries_compact_after_provider_failure(self):
+        class Flaky:
+            def __init__(self):
+                self.calls = 0
+            def complete(self, system, messages):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RuntimeError("provider timeout 503")
+                self.system = system
+                return DOC
+        provider = Flaky()
+        out = generate_build(provider, "Build Zira Movies with login")
+        self.assertEqual(provider.calls, 2)
+        self.assertIn("COMPACT RETRY", provider.system)
+        self.assertEqual(out["title"], "Umupira News")
+
+    def test_generate_truncated_then_complete_retry_wins(self):
+        truncated = ("<!DOCTYPE html><html><head><title>Half</title>"
+                     "</head><body><h1>Half built site here</h1>")
+        provider = ScriptedProvider([truncated, DOC])
+        out = generate_build(provider, "Build a movie site")
+        self.assertEqual(out["title"], "Umupira News")
+
+    def test_generate_salvage_when_retry_also_truncates(self):
+        truncated = ("<!DOCTYPE html><html><head><title>Half</title>"
+                     "</head><body><h1>Half built site here</h1>"
+                     "<script>go()")
+        provider = ScriptedProvider([truncated, "no html at all"])
+        out = generate_build(provider, "Build a movie site")
+        self.assertTrue(out["html"].endswith("</html>"))
+
+    def test_generate_busy_message_never_more_specifically(self):
+        class Down:
+            def complete(self, system, messages):
+                raise RuntimeError("HTTP 503 overloaded")
+        with self.assertRaises(BuildFailed) as ctx:
+            generate_build(Down(), "Build a big movie site")
+        self.assertEqual(ctx.exception.kind, "busy")
+        self.assertIn("busy building", str(ctx.exception))
+        self.assertNotIn("specifically", str(ctx.exception))
+        self.assertIn("not charged", str(ctx.exception))
 
     def test_system_prompt_v2_complete_sites(self):
         from server.build_api import SYSTEM_PROMPT
