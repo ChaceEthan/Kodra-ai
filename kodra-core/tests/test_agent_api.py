@@ -15,8 +15,11 @@ if SYS_DIR not in sys.path:
 
 from agent.providers import ScriptedProvider
 from server.agent_api import (
+    clean_final_answer,
     effective_max_steps,
     greeting_reply,
+    knowledge_reply,
+    partial_answer_from_steps,
     make_approval_callback,
     requires_api_key,
     run_agent_task,
@@ -136,6 +139,79 @@ class TestGreetingReply(unittest.TestCase):
         self.assertIsNone(greeting_reply("How does training work?"))
         self.assertIsNone(greeting_reply("hi, explain the tokenizer please"))
         self.assertIsNone(greeting_reply("hello " + "x" * 40))
+
+
+class TestKnowledgeReply(unittest.TestCase):
+    """Ask example prompts must answer without any provider call."""
+
+    EXAMPLES = [
+        "How does training work in this project?",
+        "Explain the agent loop architecture",
+        "Where is the tokenizer implemented?",
+        "What is the most important bug or risk in this codebase?",
+    ]
+
+    def test_all_example_prompts_answer(self):
+        for q in self.EXAMPLES:
+            reply = knowledge_reply(q)
+            self.assertIsNotNone(reply, q)
+            self.assertGreater(len(reply), 200, q)
+            for name in ("Gemini", "Groq", "OpenRouter"):
+                self.assertNotIn(name, reply, q)
+
+    def test_training_answer_names_stages_and_docs(self):
+        reply = knowledge_reply(self.EXAMPLES[0])
+        for needle in ("Pretraining", "Instruction tuning",
+                       "Tool-calling", "TRAINING.md", "256"):
+            self.assertIn(needle, reply)
+
+    def test_real_code_questions_fall_through(self):
+        for q in ("How does auth work in server.ts?",
+                  "fix the login bug",
+                  "Why does checkout fail for Team users?"):
+            self.assertIsNone(knowledge_reply(q), q)
+
+    def test_ask_example_never_calls_provider(self):
+        # Empty script: any provider call would raise ProviderError.
+        provider = ScriptedProvider([])
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_agent_task(
+                self.EXAMPLES[0], "ask", False, 12, provider, tmp)
+        self.assertTrue(result["success"])
+        self.assertEqual(result["status"], "completed")
+        self.assertIn("Pretraining", result["final_answer"])
+        self.assertEqual(provider.calls, [])
+
+    def test_clean_final_answer_drops_provider_names(self):
+        text = "Real answer.\n(Note: uses Gemini as its brain.)\nMore."
+        cleaned = clean_final_answer(text)
+        self.assertNotIn("Gemini", cleaned)
+        self.assertIn("Real answer.", cleaned)
+
+    def test_partial_answer_from_observations(self):
+        steps = [{"type": "observation", "status": "ok",
+                  "observation": "Observation: tool 'read_file' "
+                  "status=ok\ndata:\n" + "auth code " * 40}]
+        partial = partial_answer_from_steps(steps)
+        self.assertIsNotNone(partial)
+        self.assertIn("what I found", partial)
+        self.assertIsNone(partial_answer_from_steps([]))
+
+    def test_ask_failure_with_observations_returns_partial(self):
+        # Provider reads a file, then dies: synthesis also dies.
+        # User gets partial findings, not the generic failure.
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "a.txt"), "w") as f:
+                f.write("important auth logic " * 30)
+            provider = ScriptedProvider([
+                '{"tool": "read_file", "args": '
+                '{"relative_path": "a.txt"}}',
+            ])
+            result = run_agent_task(
+                "explain a.txt please", "ask", False, 8, provider, tmp)
+        self.assertTrue(result["success"])
+        self.assertIn("important auth logic", result["final_answer"])
+        self.assertNotIn("couldn't complete", result["final_answer"])
 
 
 if __name__ == "__main__":
