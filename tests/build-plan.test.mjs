@@ -20,10 +20,11 @@ test("update plan and default plan", () => {
 });
 
 test("generating steps advance with elapsed time", () => {
-  assert.equal(buildStepIndex(0), 0);
+  // Real stages only: stays on "Creating files" while the single
+  // server request runs; never fakes later completion.
+  assert.equal(buildStepIndex(0), 1);
   assert.equal(buildStepIndex(10), 2);
-  assert.equal(buildStepIndex(30), 4);
-  assert.equal(buildStepIndex(90), 7);
+  assert.equal(buildStepIndex(90), 2);
   assert.equal(formatElapsed(75), "1:15");
 });
 
@@ -62,7 +63,7 @@ test("blueprint summary for school management and custom", () => {
   assert.equal(bp.appType, "School management");
   assert.ok(bp.pages.includes("Students"));
   assert.ok(bp.roles.includes("teacher"));
-  assert.equal(bp.agents.length, 12);
+  assert.equal(bp.agents.length, 12); // management needs all
   const plan = planFromPrompt("Build an e-commerce store with cart and checkout");
   assert.equal(plan.blueprint.appType, "E-commerce");
   assert.ok(plan.blueprint.pages.includes("Checkout"));
@@ -77,7 +78,7 @@ test("auth only when requested or inherent", () => {
   assert.ok(!saas.blueprint.pages.some((p) => /^login/i.test(p)));
   const shop = blueprintFromPrompt("Build an e-commerce store with cart");
   assert.equal(shop.auth.included, false);
-  assert.deepEqual(shop.roles, ["visitor"]);
+  assert.deepEqual(shop.roles, []);
   const mgmt = blueprintFromPrompt("Build a school management system");
   assert.equal(mgmt.auth.included, true);
   assert.ok(mgmt.pages.includes("Login"));
@@ -87,4 +88,23 @@ test("auth only when requested or inherent", () => {
   const forbidden = blueprintFromPrompt("Build a dashboard app, no login");
   assert.equal(forbidden.auth.included, false);
   assert.ok(!forbidden.pages.some((p) => /^login/i.test(p)));
+});
+
+// PR #89 prompt-first: distinct blueprints, justified pages only,
+// static projects get no backend/database agents.
+test("prompt-first distinct blueprints and agent selection", () => {
+  const portfolio = blueprintFromPrompt("Build a professional developer portfolio");
+  const school = blueprintFromPrompt("Build a school management system with students and fees");
+  const church = blueprintFromPrompt("Build a church management system with members and offerings");
+  const custom = blueprintFromPrompt("Build a pet grooming appointment app");
+  const sets = new Set([portfolio, school, church, custom].map((b) => b.pages.join("|")));
+  assert.equal(sets.size, 4);
+  assert.ok(portfolio.pages.includes("Projects"));
+  assert.ok(!portfolio.agents.includes("Database"));
+  assert.ok(!portfolio.agents.includes("Backend"));
+  assert.deepEqual(portfolio.roles, []);
+  assert.ok(school.agents.includes("Database"));
+  assert.ok(church.roles.includes("pastor"));
+  assert.ok(!custom.pages.includes("Testimonials"));
+  assert.ok(!custom.pages.includes("Gallery/Items"));
 });

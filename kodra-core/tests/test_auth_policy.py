@@ -102,7 +102,7 @@ class AuthDecisionTest(unittest.TestCase):
             build_api.select_engine_plan(
                 "Build a SaaS landing page called FlowDesk"))
         self.assertFalse(bp["auth"]["included"])
-        self.assertEqual([r["name"] for r in bp["roles"]], ["visitor"])
+        self.assertEqual([r["name"] for r in bp["roles"]], [])  # no auto visitor/member
         self.assertNotIn("auth", bp["features"])
         qa = run_qa(WITH_LOGIN, bp)
         case = [c for c in qa["cases"] if c["id"] == "auth-unwanted"]

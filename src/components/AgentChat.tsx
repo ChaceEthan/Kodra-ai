@@ -152,6 +152,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [templateQuery, setTemplateQuery] = useState("");
   const [templateCategory, setTemplateCategory] = useState<"All" | "Websites" | "Applications">("All");
   const [buildStyle, setBuildStyle] = useState<string>("auto");
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState<Record<number, "chat"|"preview"|"code"|"files">>({});
+  const buildAbortRef = useRef<AbortController | null>(null);
+  const importRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   // GitHub Fix attachment: repo chip above the composer, same chat.
@@ -420,6 +424,30 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   // and asks Allow (credits charge only then), generating shows
   // progress steps + timer, then the received code appears line by
   // line before the preview.
+  const importProjectFile = async (file: File) => {
+    if (file.size > 1_000_000) {
+      append({ task: `Import project: ${file.name}`, mode: "build",
+        error: "File is larger than 1 MB - import a single HTML file under 1 MB." });
+      return;
+    }
+    try {
+      const html = await file.text();
+      const res = await apiFetch("/api/build/projects/import", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, html }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.project) {
+        append({ task: `Import project: ${file.name}`, mode: "build",
+          error: typeof data?.detail === "string" ? data.detail : "Import failed - try another .html file." });
+        return;
+      }
+      await openProject(data.project.id);
+    } catch {
+      append({ task: `Import project: ${file.name}`, mode: "build", error: "Import failed - try again." });
+    }
+  };
+
   const sendBuild = (raw: string) => {
     const trimmed = buildStyle !== "auto" && !/design style:/i.test(raw)
       ? `${raw} Design style: ${buildStyle}.` : raw;
@@ -492,8 +520,11 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       ? { ...e, buildPlan: { ...e.buildPlan, status: "building" as const, startedAt: Date.now() } }
       : e));
     setLoading(true);
+    const controller = new AbortController();
+    buildAbortRef.current = controller;
     apiFetch("/api/build/generate", {
       method: "POST",
+      signal: controller.signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt: trimmed,
@@ -529,11 +560,13 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                                  startedAt: Date.now(), pendingBuild: build } }
           : e));
       })
-      .catch(() => onEntriesChange((prev) => prev.map((e, i) => i === index
+      .catch((err) => onEntriesChange((prev) => prev.map((e, i) => i === index
         ? { task: trimmed, mode: "build" as AgentMode,
-            error: "Kodra couldn't build that. Please try again." }
+            error: err?.name === "AbortError"
+              ? "Build cancelled. If the server had already finished, the project is saved under My projects."
+              : "Kodra couldn't build that. Please try again." }
         : e)))
-      .finally(() => setLoading(false));
+      .finally(() => { setLoading(false); buildAbortRef.current = null; });
   };
 
   // Staged code reveal: when the received code has fully appeared,
@@ -795,20 +828,40 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           {empty ? (
             <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
               <KodraLogo className="mb-5 h-16 w-16" />
-              <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-                Hello! How can Kodra help?
+              <h2 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+                {mode === "build" && !fixAttached
+                  ? "What do you want to build?"
+                  : "Hello! How can Kodra help?"}
               </h2>
               <p className="mt-2 max-w-md text-sm text-slate-400">
                 {fixAttached
                   ? `Describe what to fix${fixRepo.trim() ? ` in ${fixRepo.trim()}` : ""} and Kodra will do it right here in this chat.`
                   : mode === "build"
-                    ? "Describe the website or app you want and Kodra builds it here with a live preview."
+                    ? "Turn your ideas into real websites and applications."
                     : "Ask about the code, switch to Build to create a website or app, or attach a GitHub repo from the + menu."}
               </p>
               {mode === "build" && !fixAttached ? (
-                <div className="mt-7 w-full text-left">
-                  <p className="mb-3 text-center text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    Start from a template
+                <div className="mt-6 w-full text-left">
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button onClick={() => { setTask("Build a website for "); textareaRef.current?.focus(); }}
+                      className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[13px] text-slate-200 hover:border-cyan-500/40">Build a website</button>
+                    <button onClick={() => { setTask("Create an app that "); textareaRef.current?.focus(); }}
+                      className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[13px] text-slate-200 hover:border-cyan-500/40">Create an app</button>
+                    <button onClick={() => importRef.current?.click()}
+                      className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[13px] text-slate-200 hover:border-cyan-500/40">Import project</button>
+                    <button onClick={() => setShowTemplates((v) => !v)} aria-expanded={showTemplates}
+                      className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[13px] text-slate-200 hover:border-cyan-500/40">
+                      {showTemplates ? "Hide templates" : "Explore templates"}</button>
+                  </div>
+                  <input ref={importRef} type="file" accept=".html,text/html" className="hidden"
+                    aria-label="Import project HTML file"
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void importProjectFile(f); e.target.value = ""; }} />
+                  <p className="mt-3 text-center text-xs text-slate-500">
+                    Describe anything below - no template needed. Kodra works out the pages, design and backend.
+                  </p>
+                  {showTemplates && (<>
+                  <p className="mb-3 mt-6 text-center text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Template Library (optional) · Design settings
                   </p>
                   <div className="mb-3 flex flex-wrap items-center justify-center gap-2">
                     {(["All", "Websites", "Applications"] as const).map((c) => (
@@ -859,9 +912,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       );
                     })}
                   </div>
-                  <p className="mt-3 text-center text-xs text-slate-500">
-                    Or describe your own website below.
-                  </p>
+                  </>)}
                 </div>
               ) : (
               <div className="mt-7 flex flex-wrap justify-center gap-2">
@@ -913,6 +964,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                           nowMs={nowMs}
                           onAllow={() => allowBuild(i)}
                           onEdit={() => editBuildPlan(i)}
+                          onCancel={() => buildAbortRef.current?.abort()}
                         />
                       ) : entry.build ? (
                         <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#1c1c1c]">
@@ -947,6 +999,24 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                                 {publishBusy === i ? "Publishing..." : "Publish"}
                               </button>
                             )}
+                          </div>
+                          <div className="flex gap-1 overflow-x-auto border-b border-white/10 px-3 pt-2" role="tablist" aria-label="Project workspace">
+                            {(["chat", "preview", "code", "files"] as const).map((tab) => {
+                              const active = (workspaceTab[i] || (codeView.has(i) ? "code" : "preview")) === tab;
+                              return (
+                                <button key={tab} role="tab" aria-selected={active}
+                                  onClick={() => {
+                                    if (tab === "chat") { textareaRef.current?.focus(); return; }
+                                    setWorkspaceTab((prev) => ({ ...prev, [i]: tab }));
+                                    setCodeView((prev) => { const n = new Set(prev);
+                                      if (tab === "code") n.add(i); else n.delete(i); return n; });
+                                  }}
+                                  className={`shrink-0 rounded-t-lg px-3 py-1.5 text-xs capitalize ${active ? "bg-white/10 font-semibold text-white" : "text-slate-400 hover:text-white"}`}>
+                                  {tab}
+                                </button>
+                              );
+                            })}
+                            <span className="ml-auto hidden shrink-0 py-1.5 text-[10px] text-slate-500 sm:block">Ask for changes in chat below</span>
                           </div>
                           {entry.build.published && entry.build.publicPath && (
                             <div className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-cyan-500/5 px-3.5 py-2.5">
@@ -1023,7 +1093,22 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               </button>
                             </div>
                           )}
-                          {codeView.has(i) ? (() => {
+                          {workspaceTab[i] === "files" ? (
+                            <div className="p-3.5">
+                              <p className="text-xs font-semibold text-white">Project files (in Download ZIP)</p>
+                              <ul className="mt-2 space-y-1 font-mono text-[11px] text-slate-300">
+                                {["index.html", "styles.css", "app.js", "README.md",
+                                  ...(entry.build.backend?.needed && entry.build.backend.files
+                                    ? Object.keys(entry.build.backend.files) : []),
+                                  "render.yaml", "vercel.json", "netlify.toml", "DEPLOY.md",
+                                ].map((name) => <li key={name} className="rounded bg-white/5 px-2 py-1">{name}</li>)}
+                              </ul>
+                              <button onClick={() => downloadZip(entry.build!)}
+                                className="mt-3 inline-flex items-center gap-1 rounded-full bg-cyan-500 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-cyan-400">
+                                <FileArchive className="h-3 w-3" /> Download ZIP
+                              </button>
+                            </div>
+                          ) : codeView.has(i) ? (() => {
                             const files = splitProject(entry.build.html);
                             const tabs: [string, string][] = [
                               ["index.html", files.indexHtml],
@@ -1372,10 +1457,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                   fixAttached
                     ? "Describe what to fix…"
                     : mode === "build"
-                      ? currentBuild ? "Describe a change…" : "Describe the website or app to build…"
+                      ? currentBuild ? "Ask Kodra to make changes…" : "Describe anything you want to build…"
                       : "Ask Kodra…"
                 }
-                className="max-h-40 flex-1 resize-none bg-transparent px-1.5 py-2 text-[15px] text-white placeholder:text-slate-500 focus:outline-none"
+                className={`max-h-40 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-[15px] text-white placeholder:text-slate-500 focus:outline-none ${mode === "build" && !currentBuild && entries.length === 0 ? "min-h-[72px]" : ""}`}
               />
               <button
                 onClick={() => send(task)}
@@ -1418,7 +1503,8 @@ const BuildPlanCard: React.FC<{
   nowMs: number;
   onAllow: () => void;
   onEdit: () => void;
-}> = ({ plan, nowMs, onAllow, onEdit }) => {
+  onCancel?: () => void;
+}> = ({ plan, nowMs, onAllow, onEdit, onCancel }) => {
   if (plan.status === "plan") {
     return (
       <div className="overflow-hidden rounded-2xl border border-cyan-500/25 bg-[#1c1c1c]">
@@ -1430,7 +1516,7 @@ const BuildPlanCard: React.FC<{
           </p>
           {plan.blueprint && (
             <div className="mt-3 space-y-1.5 text-[12px] leading-relaxed text-slate-400">
-              <p><b className="text-slate-200">{plan.blueprint.appType} blueprint</b> · Roles: {plan.blueprint.roles.join(", ")}</p>
+              <p><b className="text-slate-200">{plan.blueprint.appType} blueprint</b> · Roles: {plan.blueprint.roles.length ? plan.blueprint.roles.join(", ") : "none (public)"}</p>
               <p>Pages: {plan.blueprint.pages.join(" → ")}</p>
               {plan.blueprint.auth && (
                 <p>Auth: {plan.blueprint.auth.included
@@ -1511,8 +1597,15 @@ const BuildPlanCard: React.FC<{
           ))}
         </ul>
         <p className="mt-3 text-[11px] text-slate-500">
-          Pipeline stage {step + 1} of {BUILD_STEPS.length} · 12 agents coordinated by the orchestrator blueprint.
+          Agents selected for this project: {plan.blueprint?.agents.join(" → ") || "selected automatically"}.
+          Server stages complete only when the response arrives - no fake progress.
         </p>
+        {onCancel && (
+          <button onClick={onCancel}
+            className="mt-3 rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-slate-200 hover:text-white">
+            Cancel build
+          </button>
+        )}
         <p className="mt-2.5 text-[11px] text-slate-500">
           Big sites usually take 20–60 seconds. Keep this page open.
         </p>

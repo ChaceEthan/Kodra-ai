@@ -251,6 +251,15 @@ def select_style(prompt: str, template: str = "") -> Dict:
 def design_prompt_block(prompt: str, template: str = "") -> str:
     style = select_style(prompt, template)
     pages = PAGE_PLANS.get(template, PAGE_PLANS["general"])
+    try:  # PR #89: only pages justified by the prompt
+        from .orchestrator import prune_pages
+    except Exception:
+        try:
+            from orchestrator import prune_pages
+        except Exception:
+            prune_pages = None
+    if prune_pages:
+        pages = prune_pages(list(pages), prompt, template)
     brand = style["brand"]
     lines = [
         "\n\nDESIGN INTELLIGENCE (Phase 03, follow exactly):",

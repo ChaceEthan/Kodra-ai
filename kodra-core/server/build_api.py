@@ -489,6 +489,11 @@ def select_engine_plan(prompt: str):
                   "reason": st["reason"], "dark": st["dark"],
                   "primary": st["primary"], "accent": st["accent"]}
         pages = list(PAGE_PLANS.get(kind, PAGE_PLANS["general"]))
+        try:
+            from .orchestrator import prune_pages as _prune
+        except Exception:
+            from orchestrator import prune_pages as _prune
+        pages = _prune(pages, prompt, kind)
         if not auth["included"]:
             pages = [p for p in pages
                      if p.lower() not in ("login", "login/sign up")]
