@@ -273,6 +273,24 @@ class BuildApiTests(unittest.TestCase):
             "Nubakira blog y'amakuru y'umupira w'amaguru")[0]["content"]
         self.assertIn("football", user)
 
+    def test_premium_template_design_and_new_types(self):
+        from server.build_api import SYSTEM_PROMPT, detect_build_type
+        for needle in ("PREMIUM TEMPLATE LOOK", "testimonials",
+                       "FAQ accordion", "multi-column",
+                       "reveal-on-scroll", "never copy a paid template"):
+            self.assertIn(needle, SYSTEM_PROMPT)
+        self.assertEqual(
+            detect_build_type("SaaS landing page with pricing plans"),
+            "saas")
+        self.assertEqual(
+            detect_build_type("hotel booking website"), "booking")
+        user = build_messages(
+            "Build a SaaS landing page for my software")[0]["content"]
+        self.assertIn("SAAS LANDING TEMPLATE", user)
+        user = build_messages(
+            "Build a hotel booking website")[0]["content"]
+        self.assertIn("BOOKING TEMPLATE", user)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -92,6 +92,25 @@ STATIC CONTENT FIRST (critical):
   search + footer. Every section the user asked for appears in
   the static HTML with its sample items visible.
 
+PREMIUM TEMPLATE LOOK (like top template marketplaces, original
+design - never copy a paid template):
+- Gradient hero (brand gradient + photo or pattern), eyebrow badge,
+  big headline, subtext, two CTAs, stats row (e.g. 10k+ customers,
+  4.9 rating, 24/7 support) with animated count-up in JS.
+- Section rhythm: eyebrow + heading + subtitle, generous padding,
+  alternating section backgrounds, reveal-on-scroll animation
+  (IntersectionObserver adding a class; CSS opacity/translate
+  transition; content visible even if JS fails).
+- Social proof: testimonials with avatar initials, stars, names;
+  trust/logos row; pricing cards with popular plan highlighted and
+  monthly/yearly toggle when pricing fits; FAQ accordion (details
+  or JS toggle); newsletter signup with success; multi-column
+  footer (brand, links, contact, socials, copyright).
+- Micro-interactions: button hover lift, card hover shadow, smooth
+  scroll, sticky header that gains shadow on scroll, toast messages.
+- Pick the premium sections that fit the template checklist; keep
+  total size compact (shared classes, no repeated inline styles).
+
 DESIGN SYSTEM (professional, consistent):
 - CSS variables for colors/radius; spacing scale 8/16/24/32px;
   max-width 1200px container; sticky header with shadow; cards with
@@ -231,6 +250,24 @@ TEMPLATE_CHECKLISTS = {
         " bars or line) > data table with search + sort > recent "
         "activity list > settings/profile form > auth login/logout "
         "> footer/status row."),
+    "saas": (
+        "SAAS LANDING TEMPLATE - all required: sticky nav (logo, "
+        "features, pricing, FAQ, Log in, Get started) > gradient "
+        "hero (badge, headline, CTAs, dashboard visual, stats row) "
+        "> trust/logos row > features grid with icons > how it "
+        "works 3 steps > pricing (Free/Pro/Team, monthly/yearly "
+        "toggle, popular highlighted) > testimonials > FAQ "
+        "accordion > auth signup/login/logout > final CTA + "
+        "newsletter > multi-column footer."),
+    "booking": (
+        "BOOKING TEMPLATE - all required: sticky header (logo, "
+        "nav, Book now, login) > hero photo + booking search "
+        "(check-in, check-out, guests) > rooms/listings grid "
+        "(photo, amenities, rating, price/night) > detail modal > "
+        "booking form with nights x price total + confirmation "
+        "number, bookings saved per user > amenities/features > "
+        "reviews > gallery > FAQ > auth signup/login/logout > "
+        "newsletter > footer. Search/filter by guests/price."),
     "general": (
         "GENERAL TEMPLATE - all required: sticky header nav > hero "
         "with photo + CTA > features/services grid > gallery or "
@@ -251,6 +288,10 @@ _TYPE_KEYWORDS = [
     ("blog", ("blog", "news", "amakuru", "article", "magazine")),
     ("portfolio", ("portfolio", "resume", "cv ", "freelancer")),
     ("dashboard", ("dashboard", "admin", "analytics", "crm")),
+    ("booking", ("booking", "hotel", "reserve a room", "reservation",
+                 "guest house", "airbnb")),
+    ("saas", ("saas", "landing page", "software", "app landing",
+              "startup", "pricing plans")),
 ]
 
 _IMAGE_KEYWORDS = [

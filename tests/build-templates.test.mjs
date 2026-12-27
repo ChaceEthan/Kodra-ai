@@ -1,0 +1,32 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const { BUILD_TEMPLATES } = await import("../src/buildTemplates.ts");
+
+// Isaac 2026-12-27: template gallery like template marketplaces,
+// original Kodra templates (not copies of paid ones).
+test("gallery has 8 templates with complete prompts", () => {
+  assert.equal(BUILD_TEMPLATES.length, 8);
+  const ids = BUILD_TEMPLATES.map((t) => t.id);
+  for (const id of ["ecommerce", "streaming", "restaurant",
+    "football-blog", "portfolio", "saas", "dashboard", "booking"]) {
+    assert.ok(ids.includes(id), id);
+  }
+  for (const t of BUILD_TEMPLATES) {
+    assert.ok(t.title && t.description && t.gradient && t.icon);
+    assert.ok(t.features.length >= 3);
+    assert.ok(t.prompt.length > 200, t.id);
+    assert.ok(!/themeforest/i.test(t.prompt));
+  }
+});
+
+test("template prompts ask for complete working features", () => {
+  const byId = Object.fromEntries(BUILD_TEMPLATES.map((t) => [t.id, t]));
+  assert.match(byId.ecommerce.prompt, /cart drawer/i);
+  assert.match(byId.ecommerce.prompt, /checkout/i);
+  assert.match(byId.streaming.prompt, /sample test video/i);
+  assert.match(byId["football-blog"].prompt, /Kinyarwanda/);
+  assert.match(byId.saas.prompt, /pricing/i);
+  assert.match(byId.booking.prompt, /confirmation number/i);
+  assert.match(byId.dashboard.prompt, /chart/i);
+});

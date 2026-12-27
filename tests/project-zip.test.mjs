@@ -56,3 +56,23 @@ test("zip with login includes SUPABASE.md guide", () => {
     projectZip("Blog", "<html><body>hi</body></html>"));
   assert.ok(!plain.includes("SUPABASE.md"));
 });
+
+const { backendFiles, needsBackend } = await import("../src/projectZip.ts");
+
+test("zip with cart/login includes backend scaffold", () => {
+  const shop = "<html><body><button>Log in</button>Cart checkout order</body></html>";
+  assert.equal(needsBackend(shop), true);
+  assert.equal(needsBackend("<html><body>About me</body></html>"), false);
+  const text = new TextDecoder("latin1").decode(projectZip("TechNova", shop));
+  for (const name of ["server/index.js", "server/package.json",
+    "server/.env.example", "supabase/schema.sql"]) {
+    assert.ok(text.includes(name), name);
+  }
+  assert.ok(text.includes("/api/orders"));
+  assert.ok(text.includes("row level security"));
+  assert.ok(text.includes("never commit"));
+  const plain = new TextDecoder("latin1").decode(
+    projectZip("Blog", "<html><body>hi</body></html>"));
+  assert.ok(!plain.includes("server/index.js"));
+  assert.ok(backendFiles("TechNova").length >= 4);
+});
