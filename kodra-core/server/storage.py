@@ -108,6 +108,20 @@ def _save_json_records(path: str, field: str,
         pass
 
 
+def _outcome_stats(records):
+    total = len(records)
+    ok = sum(1 for r in records if r.get("success"))
+    by_template = {}
+    for r in records:
+        t = by_template.setdefault(r.get("template") or "general",
+                                   {"total": 0, "success": 0})
+        t["total"] += 1
+        t["success"] += 1 if r.get("success") else 0
+    return {"total": total, "success": ok,
+            "success_rate": round(ok / total, 3) if total else None,
+            "by_template": by_template}
+
+
 class JsonStorage:
     """Original JSON-file backend. One lock per file; atomic replace."""
 
@@ -327,6 +341,24 @@ class JsonStorage:
             _save_json_records(self.projects_path, "projects", kept)
             return True
 
+    # -- learning outcomes (stats only, never private code) ----------
+    @property
+    def _outcomes_path(self):
+        return (self.projects_path + ".outcomes.json"
+                if self.projects_path else None)
+
+    def outcome_insert(self, record):
+        with self._projects_lock:
+            records = _load_json_records(self._outcomes_path, "outcomes")
+            records.append(record)
+            _save_json_records(self._outcomes_path, "outcomes",
+                               records[-1000:])
+
+    def outcome_stats(self):
+        with self._projects_lock:
+            records = _load_json_records(self._outcomes_path, "outcomes")
+        return _outcome_stats(records)
+
 
 _SCHEMA = [
     """
@@ -375,6 +407,13 @@ _SCHEMA = [
     """,
     "CREATE INDEX IF NOT EXISTS kodra_build_projects_user_idx "
     "ON kodra_build_projects (user_id)",
+    """
+    CREATE TABLE IF NOT EXISTS kodra_learning_outcomes (
+        id TEXT PRIMARY KEY,
+        record JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
     """
     CREATE TABLE IF NOT EXISTS kodra_billing_claims (
         claim_hash TEXT PRIMARY KEY,
@@ -873,6 +912,22 @@ class PostgresStorage:
                 "WHERE id = %s AND user_id = %s", (project_id, user_id))
             return cursor.rowcount > 0
         return self._run(work)
+
+    def outcome_insert(self, record):
+        def work(cursor):
+            cursor.execute(
+                "INSERT INTO kodra_learning_outcomes (id, record) "
+                "VALUES (%s, %s::jsonb)",
+                (record["id"], json.dumps(record)))
+        self._run(work)
+
+    def outcome_stats(self):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_learning_outcomes "
+                "ORDER BY created_at DESC LIMIT 1000")
+            return [_as_record(r[0]) for r in cursor.fetchall()]
+        return _outcome_stats([r for r in self._run(work) if r])
 
 
 def make_storage(keys_path: Optional[str] = None,

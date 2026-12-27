@@ -1,0 +1,378 @@
+[
+ {
+  "id": "pattern-auth",
+  "title": "Safe demo auth pattern",
+  "category": "code-pattern",
+  "tags": [
+   "login",
+   "signup",
+   "auth",
+   "account",
+   "password",
+   "session"
+  ],
+  "content": "safeStorage wrapper (localStorage try/catch to memory); hash password before storing; session key separate from users; gate actions when logged out; wrong-password inline error; logout clears session only, keeps user data.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-cart",
+  "title": "Cart and checkout pattern",
+  "category": "code-pattern",
+  "tags": [
+   "cart",
+   "checkout",
+   "shop",
+   "store",
+   "order"
+  ],
+  "content": "Cart array {id,qty}; drawer render() recomputes subtotal, shipping, total; quantity +/- and remove; checkout validates name/email/address/payment choice, then order number, save order per user, clear cart, success view.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-crud",
+  "title": "CRUD table pattern",
+  "category": "code-pattern",
+  "tags": [
+   "crud",
+   "table",
+   "records",
+   "students",
+   "members",
+   "patients",
+   "inventory",
+   "leads",
+   "manage"
+  ],
+  "content": "Records array + renderTable(filter); search and status filter; modal add/edit form with required validation; delete with confirm; persist via safeStorage; stat cards recomputed from records; empty state when no rows.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-charts",
+  "title": "Inline SVG chart pattern",
+  "category": "code-pattern",
+  "tags": [
+   "chart",
+   "dashboard",
+   "analytics",
+   "report",
+   "statistics"
+  ],
+  "content": "Inline SVG bars/line from data array with max scaling, labels and values; no external chart library (CSP blocks it); stat cards with change badges computed from data.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-forms",
+  "title": "Form validation pattern",
+  "category": "code-pattern",
+  "tags": [
+   "form",
+   "contact",
+   "apply",
+   "register",
+   "booking",
+   "validation"
+  ],
+  "content": "preventDefault; required fields, email regex, minimum lengths, date not in past for bookings; inline error text under fields; success toast + reset; never submit to network in preview.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-api",
+  "title": "API-ready data layer pattern",
+  "category": "code-pattern",
+  "tags": [
+   "api",
+   "fetch",
+   "backend",
+   "database",
+   "express",
+   "supabase"
+  ],
+  "content": "Wrap data access in an api object list/create/update/remove backed by safeStorage in preview so fetch() to the ZIP Express API replaces it later; loading, error and empty states for every call; never embed secrets in frontend.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-video",
+  "title": "Video player pattern",
+  "category": "code-pattern",
+  "tags": [
+   "video",
+   "movie",
+   "stream",
+   "watch",
+   "sermon"
+  ],
+  "content": "Detail modal with video controls, sample MP4 and poster; closing modal pauses playback; My List saved per user; genre filter and search over static cards.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-search",
+  "title": "Search and filter pattern",
+  "category": "code-pattern",
+  "tags": [
+   "search",
+   "filter",
+   "catalog",
+   "sort"
+  ],
+  "content": "Input event filters items by name and category; chips set active category; sort select reorders; show result count and empty state; keep filters working after re-render.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-payments",
+  "title": "Payments demo pattern",
+  "category": "code-pattern",
+  "tags": [
+   "payment",
+   "pay",
+   "fees",
+   "tithe",
+   "donate",
+   "invoice",
+   "billing"
+  ],
+  "content": "Amount summary, method choice (card/mobile money/cash), confirm shows processing then success with reference number; record saved per user; clearly demo - no real charge, no card numbers stored.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-roles",
+  "title": "Roles and permissions pattern",
+  "category": "code-pattern",
+  "tags": [
+   "roles",
+   "permissions",
+   "admin",
+   "teacher",
+   "authorization",
+   "rbac"
+  ],
+  "content": "Role on user record; nav and actions filtered by role; admin sees all, teacher/staff limited, student/customer own records only; check role again inside each action handler, not only hiding buttons.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-notifications",
+  "title": "Notifications pattern",
+  "category": "code-pattern",
+  "tags": [
+   "notification",
+   "reminder",
+   "alert",
+   "toast",
+   "email"
+  ],
+  "content": "Toast for every action; notifications panel listing events with time and read state; reminders derived from due dates; persist read state per user.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-reports",
+  "title": "Reports and export pattern",
+  "category": "code-pattern",
+  "tags": [
+   "report",
+   "export",
+   "print",
+   "csv",
+   "summary"
+  ],
+  "content": "Summary cards from current data; printable report view with window.print and print CSS; CSV export via Blob download; filters apply to report too.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-audit",
+  "title": "Audit log pattern",
+  "category": "code-pattern",
+  "tags": [
+   "audit",
+   "log",
+   "history",
+   "activity"
+  ],
+  "content": "Append {time,user,action,entity} on create/update/delete/login; audit view admin-only; never log passwords or tokens.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-upload",
+  "title": "File upload pattern",
+  "category": "code-pattern",
+  "tags": [
+   "upload",
+   "file",
+   "image",
+   "photo",
+   "document"
+  ],
+  "content": "File input with type/size validation; image preview via URL.createObjectURL; store file name/size metadata only in demo; alt text required for images.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-messaging",
+  "title": "Messaging pattern",
+  "category": "code-pattern",
+  "tags": [
+   "message",
+   "chat",
+   "inbox",
+   "communication"
+  ],
+  "content": "Conversation list + thread view; send appends message with time; unread badges; persist per user; escape message text.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-settings",
+  "title": "Settings persistence pattern",
+  "category": "code-pattern",
+  "tags": [
+   "settings",
+   "preferences",
+   "profile",
+   "theme"
+  ],
+  "content": "Settings form saved to safeStorage and re-applied on load (theme, language, notifications); profile edit validates email; danger zone actions need confirm.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-multitenant",
+  "title": "Multi-tenant pattern",
+  "category": "code-pattern",
+  "tags": [
+   "saas",
+   "tenant",
+   "multi-tenant",
+   "organization",
+   "workspace"
+  ],
+  "content": "Every record carries tenant_id; queries always filter by current tenant; tenant switcher for admins; never trust tenant id from form input alone in real backend - derive from session.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-deployment",
+  "title": "Deployment pattern",
+  "category": "docs",
+  "tags": [
+   "deploy",
+   "render",
+   "hosting",
+   "docker",
+   "production"
+  ],
+  "content": "Static site to any static host; Express API to Render/Railway with env vars; Supabase for Postgres/auth; set CORS to site origin; health endpoint; never commit .env.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-testing",
+  "title": "Testing pattern",
+  "category": "docs",
+  "tags": [
+   "test",
+   "testing",
+   "qa",
+   "quality"
+  ],
+  "content": "Smoke test auth, CRUD, search, checkout/booking flows; check 360px layout no overflow; validate JS syntax; empty/loading/error states; reject build if main content empty.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-performance",
+  "title": "Performance pattern",
+  "category": "docs",
+  "tags": [
+   "performance",
+   "speed",
+   "optimization",
+   "loading"
+  ],
+  "content": "Static content first, lazy images with width/height, grouped CSS, small JS, no external scripts; compress images; cache published pages.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-logging",
+  "title": "Logging pattern",
+  "category": "docs",
+  "tags": [
+   "logging",
+   "errors",
+   "monitoring",
+   "debug"
+  ],
+  "content": "Log safe reason server-side only (type + short message, no secrets/PII); user sees friendly message; generation outcomes recorded as template/style/success only.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "pattern-state",
+  "title": "State management pattern",
+  "category": "code-pattern",
+  "tags": [
+   "state",
+   "data",
+   "render",
+   "react"
+  ],
+  "content": "Single state object + render functions per section; mutate then re-render affected section; persist slice that must survive refresh; derive totals, never store duplicates.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ }
+]

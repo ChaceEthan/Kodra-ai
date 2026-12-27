@@ -1,0 +1,230 @@
+[
+ {
+  "id": "industry-education",
+  "title": "Education industry pack",
+  "category": "industry",
+  "tags": [
+   "school",
+   "education",
+   "students",
+   "teacher",
+   "university",
+   "class"
+  ],
+  "content": "Entities: students, teachers, classes, subjects, attendance, exams, fees. Roles: admin, teacher, student, parent. Workflows: enroll student, mark attendance, enter grades, invoice fees, publish results. Pages: dashboard, students, staff, classes, attendance, examinations, finance, reports, settings. Reports: enrollment, attendance rate, grade distribution, fees collected vs outstanding. Security: student records private; teachers see own classes; parents see own children only.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-church",
+  "title": "Church and ministry industry pack",
+  "category": "industry",
+  "tags": [
+   "church",
+   "ministry",
+   "sermon",
+   "members",
+   "tithe",
+   "giving"
+  ],
+  "content": "Entities: members, sermons, events, groups, donations, volunteers. Roles: pastor/admin, leader, member, visitor. Workflows: publish sermon, register event, record giving, follow up visitor. Pages: home, about, sermons, events, groups, give, contact, member dashboard. Reports: attendance, giving by period, new members. Security: donor amounts private; member contact details role-restricted.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-healthcare",
+  "title": "Healthcare industry pack",
+  "category": "industry",
+  "tags": [
+   "hospital",
+   "clinic",
+   "patient",
+   "doctor",
+   "health",
+   "appointment"
+  ],
+  "content": "Entities: patients, doctors, appointments, prescriptions, wards, billing. Roles: admin, doctor, nurse, receptionist, patient. Workflows: book appointment, triage, prescribe, discharge, bill. Pages: dashboard, patients, appointments, doctors, pharmacy, billing, reports. Reports: appointments per day, bed occupancy, revenue. Security: patient data highly sensitive; role access + audit log; never expose records publicly.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-finance",
+  "title": "Banking and finance industry pack",
+  "category": "industry",
+  "tags": [
+   "finance",
+   "bank",
+   "accounting",
+   "invoice",
+   "loan",
+   "budget"
+  ],
+  "content": "Entities: accounts, transactions, invoices, loans, budgets. Roles: admin, accountant, manager, client. Workflows: record transaction, approve payment, reconcile, issue invoice. Pages: dashboard, accounts, transactions, invoices, budgets, reports. Reports: cash flow, profit/loss, outstanding invoices. Security: double-entry checks, approval for large payments, audit every change.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-retail",
+  "title": "Retail and e-commerce industry pack",
+  "category": "industry",
+  "tags": [
+   "shop",
+   "store",
+   "retail",
+   "ecommerce",
+   "products",
+   "orders"
+  ],
+  "content": "Entities: products, categories, orders, customers, coupons, inventory. Roles: admin, staff, customer. Workflows: browse, cart, checkout, fulfil order, return. Pages: home, shop, product, cart, checkout, orders, admin. Reports: sales by day/category, top products, low stock. Security: never store card numbers; order ownership checks.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-hr",
+  "title": "Human resources industry pack",
+  "category": "industry",
+  "tags": [
+   "hr",
+   "employees",
+   "payroll",
+   "leave",
+   "recruitment"
+  ],
+  "content": "Entities: employees, departments, leave, payroll, jobs, candidates. Roles: hr admin, manager, employee. Workflows: onboard, request/approve leave, run payroll, hire. Pages: dashboard, employees, attendance, leave, payroll, recruitment. Reports: headcount, leave balance, payroll cost. Security: salary data restricted; employee sees own record only.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-hospitality",
+  "title": "Hospitality and hotels industry pack",
+  "category": "industry",
+  "tags": [
+   "hotel",
+   "booking",
+   "rooms",
+   "guests",
+   "tourism",
+   "restaurant"
+  ],
+  "content": "Entities: rooms, guests, reservations, menus, orders. Roles: admin, receptionist, guest. Workflows: search rooms, reserve, check in/out, order food. Pages: home, rooms/menu, booking, gallery, contact, admin. Reports: occupancy, revenue per room, reservations today. Security: guest payment and ID data private.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-real-estate",
+  "title": "Real estate industry pack",
+  "category": "industry",
+  "tags": [
+   "real estate",
+   "property",
+   "houses",
+   "rent",
+   "agents"
+  ],
+  "content": "Entities: properties, agents, inquiries, viewings, contracts. Roles: admin, agent, buyer/tenant. Workflows: list property, search/filter, book viewing, make offer. Pages: home, listings, property detail, agents, contact, admin. Reports: listings by area, inquiries, viewings. Security: owner contact details protected until inquiry.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-logistics",
+  "title": "Logistics industry pack",
+  "category": "industry",
+  "tags": [
+   "logistics",
+   "delivery",
+   "fleet",
+   "warehouse",
+   "shipping"
+  ],
+  "content": "Entities: shipments, vehicles, drivers, warehouses, routes. Roles: admin, dispatcher, driver, customer. Workflows: create shipment, assign driver, track status, deliver. Pages: dashboard, shipments, fleet, drivers, tracking, reports. Reports: on-time rate, deliveries per driver, pending shipments. Security: customer addresses private; driver sees assigned jobs only.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-ngo",
+  "title": "NGO and nonprofit industry pack",
+  "category": "industry",
+  "tags": [
+   "ngo",
+   "nonprofit",
+   "charity",
+   "donors",
+   "projects",
+   "volunteers"
+  ],
+  "content": "Entities: projects, donors, donations, volunteers, beneficiaries. Roles: admin, staff, donor, volunteer. Workflows: publish project, donate, volunteer signup, report impact. Pages: home, projects, donate, volunteer, impact, contact. Reports: donations by project, beneficiaries reached. Security: beneficiary privacy; donor receipts; transparent totals.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-crm",
+  "title": "CRM industry pack",
+  "category": "industry",
+  "tags": [
+   "crm",
+   "leads",
+   "customers",
+   "sales",
+   "pipeline"
+  ],
+  "content": "Entities: leads, contacts, companies, deals, activities. Roles: admin, sales rep, manager. Workflows: capture lead, qualify, move deal stage, follow up. Pages: dashboard, leads, contacts, pipeline, activities, reports. Reports: conversion rate, pipeline value, activities due. Security: reps see own leads unless manager; export restricted.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-inventory",
+  "title": "Inventory industry pack",
+  "category": "industry",
+  "tags": [
+   "inventory",
+   "stock",
+   "warehouse",
+   "suppliers",
+   "products"
+  ],
+  "content": "Entities: products, stock levels, suppliers, purchase orders, movements. Roles: admin, storekeeper, manager. Workflows: receive stock, issue stock, reorder alert, stocktake. Pages: dashboard, products, movements, suppliers, orders, reports. Reports: low stock, stock value, movement history. Security: adjustments need reason + audit; negative stock blocked.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "industry-saas",
+  "title": "SaaS platform industry pack",
+  "category": "industry",
+  "tags": [
+   "saas",
+   "subscription",
+   "tenant",
+   "workspace",
+   "plans"
+  ],
+  "content": "Entities: tenants, users, subscriptions, plans, usage. Roles: super admin, tenant admin, member. Workflows: signup, choose plan, invite team, upgrade, cancel. Pages: landing, pricing, signup, dashboard, settings, billing, admin. Reports: MRR, active tenants, churn, usage vs quota. Security: tenant isolation on every query; billing webhooks verified.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ }
+]
