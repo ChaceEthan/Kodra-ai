@@ -11,7 +11,7 @@ import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
 import { BUILD_CREDIT_COST, BUILD_MODE_KEY, BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, resolveBuildModePref, revealedLines, type BuildModePref } from "../buildPlan";
 import { attachmentKind, IMAGE_ACCEPT, imageAttachmentContext, imagePayloads, processImageFile, sentImages, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment, type ImagePayload } from "../attachments";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
-import { appendTranscript, speechRecognitionCtor, transcriptFromResults, voiceErrorMessage, voiceLanguage, VOICE_UNSUPPORTED_MESSAGE, type SpeechRecognitionLike } from "../voice";
+import { appendTranscript, requestMicrophonePermission, speechRecognitionCtor, transcriptFromResults, voiceErrorMessage, voiceLanguage, VOICE_UNSUPPORTED_MESSAGE, type SpeechRecognitionLike } from "../voice";
 import {
   GitHubFixMessage,
   RepoAttachBar,
@@ -192,12 +192,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   // Voice input (Web Speech API): transcript lands in the composer,
   // editable before sending. No audio is stored or uploaded.
   const [listening, setListening] = useState(false);
+  const [micRequesting, setMicRequesting] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceRetryable, setVoiceRetryable] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const voiceBaseRef = useRef("");
   const voiceFinalRef = useRef("");
   const voiceLangRef = useRef("en-US");
   const voiceRetriedRef = useRef(false);
+  const voiceRequestRef = useRef(0);
   const [publishBusy, setPublishBusy] = useState<number | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [codeView, setCodeView] = useState<ReadonlySet<number>>(new Set());
@@ -318,16 +321,35 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     try { recognitionRef.current?.stop(); } catch { /* already stopped */ }
   }, []);
 
-  const startVoice = useCallback((langOverride?: string) => {
+  const startVoice = useCallback(async (langOverride?: string, skipPermissionCheck = false) => {
     const Ctor = speechRecognitionCtor(window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
     });
     if (!Ctor) {
       setVoiceError(VOICE_UNSUPPORTED_MESSAGE);
+      setVoiceRetryable(true);
       return;
     }
+    const requestId = ++voiceRequestRef.current;
     setVoiceError(null);
+    setVoiceRetryable(false);
+    // Android Chrome can answer SpeechRecognition with "not-allowed"
+    // without showing any prompt. Asking getUserMedia first shows the
+    // real browser microphone prompt; its tracks are stopped at once
+    // inside requestMicrophonePermission - nothing is recorded.
+    if (!skipPermissionCheck) {
+      setMicRequesting(true);
+      const permission = await requestMicrophonePermission(
+        navigator.mediaDevices, window.isSecureContext);
+      if (requestId !== voiceRequestRef.current) return;
+      setMicRequesting(false);
+      if (!permission.ok) {
+        setVoiceError(permission.message);
+        setVoiceRetryable(true);
+        return;
+      }
+    }
     voiceBaseRef.current = task;
     voiceFinalRef.current = "";
     const lang = langOverride || voiceLanguage(navigator.language, task);
@@ -345,14 +367,19 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     recognition.onerror = (event) => {
       setListening(false);
       // Some devices lack rw-RW: retry once in English, honestly.
+      // Permission was already granted, so skip the prompt check.
       if (event.error === "language-not-supported" &&
           voiceLangRef.current !== "en-US" && !voiceRetriedRef.current) {
         voiceRetriedRef.current = true;
         setVoiceError("Kinyarwanda voice isn't available on this device - listening in English instead.");
-        window.setTimeout(() => startVoice("en-US"), 50);
+        setVoiceRetryable(false);
+        window.setTimeout(() => { void startVoice("en-US", true); }, 50);
         return;
       }
-      if (event.error !== "aborted") setVoiceError(voiceErrorMessage(event.error));
+      if (event.error !== "aborted") {
+        setVoiceError(voiceErrorMessage(event.error));
+        setVoiceRetryable(true);
+      }
     };
     recognition.onend = () => {
       setListening(false);
@@ -366,17 +393,21 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     } catch {
       setListening(false);
       setVoiceError(voiceErrorMessage(undefined));
+      setVoiceRetryable(true);
     }
   }, [task]);
 
   const toggleVoice = () => {
     if (listening) { stopVoice(); return; }
+    if (micRequesting) return;
     voiceRetriedRef.current = false;
-    startVoice();
+    void startVoice();
   };
 
-  // Never leave the microphone running after leaving the chat.
+  // Never leave the microphone running after leaving the chat, and
+  // ignore a permission prompt that resolves after unmount.
   useEffect(() => () => {
+    voiceRequestRef.current += 1;
     try { recognitionRef.current?.abort(); } catch { /* noop */ }
   }, []);
 
@@ -1602,8 +1633,23 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             </p>
           )}
           {voiceError && !listening && (
-            <p role="alert" className="mb-2 rounded-2xl border border-amber-800/60 bg-amber-950/50 px-3.5 py-2.5 text-xs text-amber-200">
-              {voiceError}
+            <div role="alert" className="mb-2 rounded-2xl border border-amber-800/60 bg-amber-950/50 px-3.5 py-2.5 text-xs text-amber-200">
+              <p>{voiceError}</p>
+              {voiceRetryable && (
+                <button
+                  onClick={toggleVoice}
+                  disabled={micRequesting}
+                  className="mt-2 rounded-full bg-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-950 transition-opacity hover:opacity-85 disabled:opacity-50"
+                >
+                  Try mic again
+                </button>
+              )}
+            </div>
+          )}
+          {micRequesting && (
+            <p role="status" className="mb-2 flex items-center gap-2 rounded-2xl border border-cyan-800/60 bg-cyan-950/50 px-3.5 py-2.5 text-xs text-cyan-200">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+              Allow microphone access when your browser asks, then speak.
             </p>
           )}
           {listening && (
@@ -1795,6 +1841,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               />
               <button
                 onClick={toggleVoice}
+                disabled={micRequesting}
+                aria-busy={micRequesting}
                 aria-label={listening ? "Stop voice input" : "Voice input - speak your message"}
                 aria-pressed={listening}
                 title={listening ? "Stop listening" : "Speak your message"}
@@ -1804,9 +1852,11 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                     : "text-slate-300 hover:bg-white/10 hover:text-white"
                 }`}
               >
-                {listening
-                  ? <Square className="h-4 w-4" aria-hidden="true" />
-                  : <Mic className="h-5 w-5" aria-hidden="true" />}
+                {micRequesting
+                  ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                  : listening
+                    ? <Square className="h-4 w-4" aria-hidden="true" />
+                    : <Mic className="h-5 w-5" aria-hidden="true" />}
               </button>
               <button
                 onClick={() => send(task)}

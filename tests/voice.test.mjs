@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const { speechRecognitionCtor, voiceLanguage, appendTranscript,
-        transcriptFromResults, voiceErrorMessage,
+        transcriptFromResults, voiceErrorMessage, requestMicrophonePermission,
+        MIC_PERMISSION_DENIED_MESSAGE, VOICE_INSECURE_MESSAGE,
         VOICE_UNSUPPORTED_MESSAGE } = await import("../src/voice.ts");
 
 test("voice ctor: standard, webkit, or honest null", () => {
@@ -36,6 +37,8 @@ test("transcript appends editable text, never replaces silently", () => {
 
 test("voice errors are friendly and honest", () => {
   assert.match(voiceErrorMessage("not-allowed"), /permission was denied/);
+  assert.match(voiceErrorMessage("not-allowed"), /Site settings > Microphone > Allow/);
+  assert.match(voiceErrorMessage("not-allowed"), /Settings > Apps > Chrome > Permissions > Microphone/);
   assert.match(voiceErrorMessage("no-speech"), /didn't hear/);
   assert.match(voiceErrorMessage("audio-capture"), /No microphone/);
   assert.match(voiceErrorMessage("language-not-supported"), /doesn't support/);
@@ -53,4 +56,65 @@ test("image renders first above prompt text; mic in composer", () => {
   const previewAt = chat.indexOf("h-36 w-36");
   const textareaAt = chat.indexOf("ref={textareaRef}");
   assert.ok(previewAt > -1 && textareaAt > previewAt);
+});
+
+test("mic permission: getUserMedia prompt first, tracks stopped at once", async () => {
+  let constraints = null;
+  let stopped = 0;
+  const mediaDevices = {
+    getUserMedia: async (c) => {
+      constraints = c;
+      return { getTracks: () => [{ stop: () => { stopped += 1; } },
+                                 { stop: () => { stopped += 1; } }] };
+    },
+  };
+  const result = await requestMicrophonePermission(mediaDevices, true);
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(constraints, { audio: true });
+  assert.equal(stopped, 2, "stream released immediately, nothing recorded");
+});
+
+test("mic permission: denied gives clear Android steps", async () => {
+  const denied = { getUserMedia: async () => {
+    const e = new Error("denied"); e.name = "NotAllowedError"; throw e;
+  }};
+  const result = await requestMicrophonePermission(denied, true);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "denied");
+  assert.equal(result.message, MIC_PERMISSION_DENIED_MESSAGE);
+  assert.match(result.message, /lock icon/);
+  assert.match(result.message, /Try mic again/);
+});
+
+test("mic permission: insecure and unsupported handled honestly", async () => {
+  let called = false;
+  const mediaDevices = { getUserMedia: async () => { called = true; } };
+  const insecure = await requestMicrophonePermission(mediaDevices, false);
+  assert.equal(insecure.ok, false);
+  assert.equal(insecure.reason, "insecure");
+  assert.equal(insecure.message, VOICE_INSECURE_MESSAGE);
+  assert.equal(called, false, "no prompt attempted on insecure page");
+  for (const missing of [undefined, null, {}]) {
+    const result = await requestMicrophonePermission(missing, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, "unsupported");
+    assert.equal(result.message, VOICE_UNSUPPORTED_MESSAGE);
+  }
+  const noMic = { getUserMedia: async () => {
+    const e = new Error("none"); e.name = "NotFoundError"; throw e;
+  }};
+  assert.equal((await requestMicrophonePermission(noMic, true)).reason,
+    "no-microphone");
+});
+
+test("chat asks permission before recognition and offers retry", () => {
+  const chat = readFileSync("src/components/AgentChat.tsx", "utf8");
+  const permissionAt = chat.indexOf("requestMicrophonePermission(");
+  const startAt = chat.indexOf("recognition.start()");
+  assert.ok(permissionAt > -1 && startAt > permissionAt,
+    "getUserMedia prompt before SpeechRecognition.start()");
+  assert.match(chat, /navigator\.mediaDevices, window\.isSecureContext/);
+  assert.match(chat, /Try mic again/);
+  assert.match(chat, /Allow microphone access when your browser asks/);
+  assert.match(chat, /disabled=\{micRequesting\}/);
 });
