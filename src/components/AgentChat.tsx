@@ -3,7 +3,6 @@ import { apiFetch } from "../api";
 import { ArrowUp, Briefcase, CalendarCheck, Camera, Check, Code2, Copy, Download, Eye, FileArchive, FileText, Film, Globe, GitPullRequest, Image as ImageIcon, LayoutDashboard, Link2, Loader2, Maximize2, Mic, Pause, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown, X } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
-import { visibleTools } from "../tools";
 import { effectiveAgentMode } from "../adminAccess";
 import { projectSlug, projectZip, splitProject, type BackendPackage } from "../projectZip";
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
@@ -1845,7 +1844,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             {toolsOpen && (
               <>
                 <button
-                  aria-label="Close tools menu"
+                  aria-label="Close attach menu"
                   className="fixed inset-0 z-10 cursor-default"
                   onClick={() => setToolsOpen(false)}
                 />
@@ -1888,10 +1887,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       </span>
                     </li>
                   </ul>
-                  <p className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    Tools
-                  </p>
-                  <ul className="max-h-[50vh] overflow-y-auto pb-2">
+                  <ul className="pb-2">
                     <li>
                       <button
                         onClick={() => {
@@ -1917,26 +1913,6 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                         {fixAttached && <Check className="h-4 w-4 shrink-0 text-cyan-400" />}
                       </button>
                     </li>
-                    {visibleTools(developerMode).filter((tool) => tool.id !== "billing" && tool.id !== "api").map((tool) => {
-                      const Icon = tool.icon;
-                      return (
-                        <li key={tool.id}>
-                          <button
-                            onClick={() => {
-                              setToolsOpen(false);
-                              onOpenTool(tool.id);
-                            }}
-                            className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/5"
-                          >
-                            <Icon className="h-[18px] w-[18px] shrink-0 text-slate-300" />
-                            <span className="min-w-0">
-                              <span className="block truncate text-sm text-white">{tool.label}</span>
-                              <span className="block truncate text-[11px] text-slate-500">{tool.hint}</span>
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
                   </ul>
                 </div>
               </>
@@ -1973,7 +1949,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             <div className="flex items-end gap-1.5 rounded-[28px] border border-white/10 bg-[#2f2f2f] p-2 shadow-lg focus-within:border-white/20">
               <button
                 onClick={() => setToolsOpen((v) => !v)}
-                aria-label="Open tools menu"
+                aria-label="Open attach menu"
                 aria-expanded={toolsOpen}
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/10 hover:text-white ${
                   toolsOpen ? "rotate-45 bg-white/10" : ""

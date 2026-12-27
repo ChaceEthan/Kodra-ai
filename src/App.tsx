@@ -611,7 +611,7 @@ export default function App() {
                 {developerMode && view === "tokenizer" && <TokenizerWorkbench />}
                 {developerMode && view === "attention" && <AttentionVisualizer />}
                 {developerMode && view === "training" && <TrainingDashboard />}
-                {view === "generation" && <GenerationPlayground />}
+                {developerMode && view === "generation" && <GenerationPlayground />}
                 {view === "settings" && (
                   <SettingsPage
                     user={user}
