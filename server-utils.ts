@@ -234,14 +234,26 @@ export function isSpaRoute(pathname: string): boolean {
 /** Phase 10 gateway security headers. CSP is frame-ancestors only, so
  * Paddle checkout and generated-site iframes keep working; published
  * /p/<slug> sites keep their own stricter sandbox CSP from the
- * backend and must not be overwritten here. */
+ * backend and must not be overwritten here.
+ *
+ * Permissions-Policy: the Kodra app itself needs microphone=(self)
+ * for voice input (PR #93/#94) and camera=(self) for the attachment
+ * camera capture. Blocking them with () makes Chrome deny the mic
+ * silently - no permission prompt, even when the user allowed Chrome
+ * microphone access in Android settings (Isaac, 2026-12-27).
+ * (self) still blocks every cross-origin iframe. Geolocation stays
+ * blocked. Published /p/<slug> generated sites keep the fully
+ * blocked policy: user-generated code never gets mic/camera. */
 export function securityHeadersFor(pathname: string): Record<string, string> {
+  const isPublished = pathname.startsWith("/p/");
   const headers: Record<string, string> = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Permissions-Policy": isPublished
+      ? "camera=(), microphone=(), geolocation=()"
+      : "camera=(self), microphone=(self), geolocation=()",
   };
-  if (!pathname.startsWith("/p/")) {
+  if (!isPublished) {
     headers["Content-Security-Policy"] = "frame-ancestors 'self'";
   }
   return headers;

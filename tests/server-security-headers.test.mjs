@@ -10,7 +10,12 @@ test("gateway security headers on app and API routes", () => {
     assert.equal(headers["Content-Security-Policy"], "frame-ancestors 'self'", path);
     assert.equal(headers["X-Content-Type-Options"], "nosniff", path);
     assert.equal(headers["Referrer-Policy"], "strict-origin-when-cross-origin", path);
-    assert.match(headers["Permissions-Policy"], /camera=\(\)/, path);
+    // Voice input (mic) and attachment camera need (self); blocking
+    // them with () makes Chrome deny silently with no prompt.
+    assert.match(headers["Permissions-Policy"], /microphone=\(self\)/, path);
+    assert.match(headers["Permissions-Policy"], /camera=\(self\)/, path);
+    assert.match(headers["Permissions-Policy"], /geolocation=\(\)/, path);
+    assert.doesNotMatch(headers["Permissions-Policy"], /microphone=\(\)/, path);
   }
 });
 
@@ -18,6 +23,11 @@ test("published /p sites keep their backend sandbox CSP", () => {
   const headers = securityHeadersFor("/p/abc123");
   assert.equal(headers["Content-Security-Policy"], undefined);
   assert.equal(headers["X-Content-Type-Options"], "nosniff");
+  // Generated sites never get mic/camera/geolocation.
+  assert.equal(
+    headers["Permissions-Policy"],
+    "camera=(), microphone=(), geolocation=()",
+  );
 });
 
 test("support page is a public SPA route", () => {
