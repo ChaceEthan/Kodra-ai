@@ -52,7 +52,7 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   const withKey = (key: string | null): RequestInit => {
     const headers = new Headers(init.headers);
     if (key) headers.set("X-API-Key", key);
-    // Logged-in account session (paid app plan unlocks Run/GitHub Fix
+    // Logged-in account session (paid app plan unlocks Build/GitHub Fix
     // without the admin key).
     for (const [name, value] of Object.entries(sessionHeaders())) {
       headers.set(name, value);

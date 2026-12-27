@@ -22,24 +22,18 @@ test("admin account or validated admin key sees Developer mode", () => {
   assert.equal(effectiveDeveloperMode(false, { is_admin: true }, false), false);
 });
 
-// Isaac 2026-12-27: Run (approve file changes banner) confused users
-// now that Build exists. Ask/Build only for normal/paid users; Run
-// only for admin (is_admin or validated admin key, PR #67 gate).
-test("normal, anonymous and paid users see Ask/Build only", () => {
-  assert.deepEqual(visibleAgentModes(false), ["ask", "build"]);
-  assert.deepEqual(visibleAgentModes(canSeeDeveloperMode(null, false)), ["ask", "build"]);
-  assert.deepEqual(visibleAgentModes(canSeeDeveloperMode({ is_admin: false }, false)), ["ask", "build"]);
+// Isaac 2026-12-27: Run removed completely for everyone, admin
+// included. Ask/Build only; a stale persisted Run falls back to Ask.
+test("everyone sees Ask/Build only, admin included", () => {
+  assert.deepEqual(visibleAgentModes(), ["ask", "build"]);
+  assert.deepEqual(visibleAgentModes(true), ["ask", "build"]);
+  assert.deepEqual(visibleAgentModes(canSeeDeveloperMode({ is_admin: true }, false)), ["ask", "build"]);
+  assert.deepEqual(visibleAgentModes(canSeeDeveloperMode(null, true)), ["ask", "build"]);
 });
 
-test("admin account or validated admin key sees Run", () => {
-  assert.deepEqual(visibleAgentModes(true), ["ask", "build", "run"]);
-  assert.deepEqual(visibleAgentModes(canSeeDeveloperMode({ is_admin: true }, false)), ["ask", "build", "run"]);
-  assert.deepEqual(visibleAgentModes(canSeeDeveloperMode(null, true)), ["ask", "build", "run"]);
-});
-
-test("persisted Run falls back to Ask for non-admins", () => {
-  assert.equal(effectiveAgentMode("run", false), "ask");
-  assert.equal(effectiveAgentMode("run", true), "run");
-  assert.equal(effectiveAgentMode("build", false), "build");
-  assert.equal(effectiveAgentMode("ask", false), "ask");
+test("persisted Run always falls back to Ask", () => {
+  assert.equal(effectiveAgentMode("run"), "ask");
+  assert.equal(effectiveAgentMode("run", true), "ask");
+  assert.equal(effectiveAgentMode("build"), "build");
+  assert.equal(effectiveAgentMode("ask"), "ask");
 });

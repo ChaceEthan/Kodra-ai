@@ -102,8 +102,6 @@ interface AgentChatProps {
   entries: ChatEntry[];
   onEntriesChange: (update: EntriesUpdate) => void;
   mode: AgentMode;
-  /** Run (server file changes) is admin-only; others fall back to Ask. */
-  canUseRun?: boolean;
   developerMode: boolean;
   onOpenTool: (id: string) => void;
   /** Increment to attach the repo picker (e.g. from the sidebar). */
@@ -141,21 +139,19 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   entries,
   onEntriesChange,
   mode: requestedMode,
-  canUseRun = false,
   developerMode,
   onOpenTool,
   attachFixSignal = 0,
   onAttachFixConsumed,
   openProjectSignal = null,
 }) => {
-  // Defence in depth: even if a stale Run selection reaches here,
-  // a non-admin never sees the approve banner or sends a Run task.
-  const mode = effectiveAgentMode(requestedMode, canUseRun);
+  // Run was removed from the UI for everyone; a stale Run selection
+  // falls back to Ask and can never send a Run task from here.
+  const mode = effectiveAgentMode(requestedMode);
   const [task, setTask] = useState("");
   const [templateQuery, setTemplateQuery] = useState("");
   const [templateCategory, setTemplateCategory] = useState<"All" | "Websites" | "Applications">("All");
   const [buildStyle, setBuildStyle] = useState<string>("auto");
-  const [approveMutations, setApproveMutations] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   // GitHub Fix attachment: repo chip above the composer, same chat.
@@ -755,7 +751,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         body: JSON.stringify({
           task: trimmed,
           mode: entryMode,
-          approve_mutations: entryMode === "run" && approveMutations,
+          approve_mutations: false,
         }),
       });
     // One retry on 409 (another run briefly holding the server lock,
@@ -786,7 +782,6 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       })
       .finally(() => {
         setLoading(false);
-        setApproveMutations(false);
       });
   };
 
@@ -1261,24 +1256,6 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
       >
         <div className="mx-auto w-full max-w-3xl">
-          {mode === "run" && !fixAttached && (
-            <label className="mb-3 flex cursor-pointer items-start gap-2.5 rounded-2xl border border-amber-800/50 bg-amber-950/40 px-3.5 py-3">
-              <input
-                type="checkbox"
-                checked={approveMutations}
-                onChange={(e) => setApproveMutations(e.target.checked)}
-                disabled={loading}
-                className="mt-0.5 shrink-0 accent-cyan-500"
-              />
-              <span className="text-xs leading-relaxed text-amber-200">
-                <span className="inline-flex items-center gap-1 font-semibold">
-                  <ShieldAlert className="h-3.5 w-3.5" /> Approve file changes for this task.
-                </span>{" "}
-                Changes live on the server and reset on redeploy. Terminal stays disabled.
-              </span>
-            </label>
-          )}
-
           {fixAttached && (
             <RepoAttachBar
               repo={fixRepo}
@@ -1394,11 +1371,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 placeholder={
                   fixAttached
                     ? "Describe what to fix…"
-                    : mode === "ask"
-                      ? "Ask Kodra…"
-                      : mode === "build"
-                        ? currentBuild ? "Describe a change…" : "Describe the website or app to build…"
-                        : "Describe the task…"
+                    : mode === "build"
+                      ? currentBuild ? "Describe a change…" : "Describe the website or app to build…"
+                      : "Ask Kodra…"
                 }
                 className="max-h-40 flex-1 resize-none bg-transparent px-1.5 py-2 text-[15px] text-white placeholder:text-slate-500 focus:outline-none"
               />
@@ -1426,11 +1401,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               ? fixRepo.trim()
                 ? `Fix target: ${normalizeRepo(fixRepo)} · ${fixDryRun ? "Dry run, no PR" : fixAutoMerge ? "Open PR + Auto-merge — Kodra will merge into main without review" : "Open PR"} — check this is the right repository before sending.`
                 : "Pick a repository above first — Kodra will not reuse a previous one."
-              : mode === "ask"
-                ? "Ask is read-only and needs no key."
-                : mode === "build"
-                  ? "Build creates a website/app preview here (5 credits when logged in)."
-                  : "Run can change server files and asks for your API key."}{" "}
+              : mode === "build"
+                ? "Build creates a website/app preview here (5 credits when logged in)."
+                : "Ask is read-only and needs no key."}{" "}
             Kodra can make mistakes — check important code.
           </p>
         </div>
