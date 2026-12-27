@@ -1,0 +1,1 @@
+document.getElementById('f').addEventListener('submit',e=>{e.preventDefault();document.getElementById('msg').textContent='Thanks! We will reply soon.';e.target.reset();});

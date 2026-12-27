@@ -207,3 +207,11 @@ Blueprint:
 Notes: the free plan sleeps when idle and has limited RAM — PyTorch may
 need a paid instance if the backend runs out of memory. Checkpoints and
 training data are not persisted on Render's ephemeral disk.
+
+## Master Template Engine (Phase 02)
+Reference templates with real source + `manifest.json` live in `templates/`
+(business-website, school-management, ecommerce-store). Engine:
+`kodra-core/server/template_engine.py` (selection, module composition with
+dependency checks, customization, validation). Validate all:
+`python3 scripts/validate-templates.py`. Admin catalog:
+`GET /api/build/templates/catalog`.

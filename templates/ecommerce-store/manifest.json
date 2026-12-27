@@ -1,0 +1,45 @@
+{
+ "id": "ecommerce-store",
+ "name": "E-commerce Store",
+ "description": "E-commerce Store reference template",
+ "category": "websites",
+ "version": "1.0.0",
+ "stack": [
+  "html",
+  "css",
+  "js",
+  "express",
+  "postgres"
+ ],
+ "platforms": [
+  "web",
+  "mobile-web"
+ ],
+ "pages": [
+  "home",
+  "shop",
+  "cart",
+  "checkout",
+  "account"
+ ],
+ "modules": [
+  "auth",
+  "cart",
+  "payments",
+  "search",
+  "orders"
+ ],
+ "dependencies": [],
+ "env": [
+  "DATABASE_URL"
+ ],
+ "database": "postgres",
+ "integrations": [],
+ "build_command": "npm install",
+ "test_command": "node --check app.js",
+ "deploy": "Render/Railway + Supabase",
+ "compatibility": {
+  "requires_modules": []
+ },
+ "validation_status": "validated"
+}
