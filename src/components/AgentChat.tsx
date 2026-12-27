@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Briefcase, CalendarCheck, Camera, Check, Code2, Copy, Download, Eye, FileArchive, FileText, Film, Globe, GitPullRequest, Image as ImageIcon, LayoutDashboard, Link2, Loader2, Maximize2, Mic, Square, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown, X } from "lucide-react";
+import { ArrowUp, Briefcase, CalendarCheck, Camera, Check, Code2, Copy, Download, Eye, FileArchive, FileText, Film, Globe, GitPullRequest, Image as ImageIcon, LayoutDashboard, Link2, Loader2, Maximize2, Mic, Pause, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown, X } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
@@ -11,7 +11,7 @@ import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
 import { BUILD_CREDIT_COST, BUILD_MODE_KEY, BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, resolveBuildModePref, revealedLines, type BuildModePref } from "../buildPlan";
 import { attachmentKind, IMAGE_ACCEPT, imageAttachmentContext, imagePayloads, processImageFile, sentImages, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment, type ImagePayload } from "../attachments";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
-import { appendTranscript, requestMicrophonePermission, speechRecognitionCtor, transcriptFromResults, voiceErrorMessage, voiceLanguage, VOICE_UNSUPPORTED_MESSAGE, type SpeechRecognitionLike } from "../voice";
+import { blobToVoiceNote, formatDuration, MAX_RECORDING_SECONDS, normalizeAudioMime, openMicrophoneStream, pickRecordingMimeType, stopStream, voiceErrorMessage, VOICE_UNSUPPORTED_MESSAGE, waveformBars, type VoiceBubble, type VoiceNotePayload } from "../voice";
 import {
   GitHubFixMessage,
   RepoAttachBar,
@@ -40,6 +40,7 @@ interface AgentRunResponse {
   mode: AgentMode;
   provider_mode?: string;
   last_brain?: string | null;
+  transcript?: string;
 }
 
 export interface BuildProjectState {
@@ -81,6 +82,8 @@ export interface ChatEntry {
   /** Attached images shown large in the user bubble (processed
    * data URLs, persisted in local history with a size guard). */
   images?: { name: string; dataUrl: string }[];
+  /** Recorded voice note shown first in the user bubble. */
+  voice?: VoiceBubble;
   mode: AgentMode;
   result?: AgentRunResponse;
   error?: string;
@@ -174,6 +177,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   // Plan First: image payloads waiting for Allow, by entry index.
   const buildImagesRef = useRef<Map<number, ImagePayload[]>>(new Map());
+  const buildAudioRef = useRef<Map<number, VoiceNotePayload>>(new Map());
   const [websiteRef, setWebsiteRef] = useState("");
   const cameraRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
@@ -189,18 +193,22 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [fixDryRun, setFixDryRun] = useState(true);
   const [fixAutoMerge, setFixAutoMerge] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
-  // Voice input (Web Speech API): transcript lands in the composer,
-  // editable before sending. No audio is stored or uploaded.
-  const [listening, setListening] = useState(false);
+  // Voice notes (PR #96): mic RECORDS audio (MediaRecorder),
+  // send uploads it for transcription - no typing into composer.
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [micRequesting, setMicRequesting] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [voiceRetryable, setVoiceRetryable] = useState(false);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const voiceBaseRef = useRef("");
-  const voiceFinalRef = useRef("");
-  const voiceLangRef = useRef("en-US");
-  const voiceRetriedRef = useRef(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordStreamRef = useRef<MediaStream | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordStartRef = useRef(0);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordActionRef = useRef<"send" | "cancel">("cancel");
   const voiceRequestRef = useRef(0);
+  const [playingVoice, setPlayingVoice] = useState<number | null>(null);
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const [publishBusy, setPublishBusy] = useState<number | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [codeView, setCodeView] = useState<ReadonlySet<number>>(new Set());
@@ -317,16 +325,27 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachFixSignal]);
 
-  const stopVoice = useCallback(() => {
-    try { recognitionRef.current?.stop(); } catch { /* already stopped */ }
+  const cleanupRecording = useCallback(() => {
+    if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+    recordTimerRef.current = null;
+    stopStream(recordStreamRef.current);
+    recordStreamRef.current = null;
+    recorderRef.current = null;
+    setRecording(false);
+    setRecordSeconds(0);
   }, []);
 
-  const startVoice = useCallback(async (langOverride?: string, skipPermissionCheck = false) => {
-    const Ctor = speechRecognitionCtor(window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    });
-    if (!Ctor) {
+  const finishRecording = useCallback((action: "send" | "cancel") => {
+    recordActionRef.current = action;
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      try { recorder.stop(); return; } catch { /* fall through */ }
+    }
+    cleanupRecording();
+  }, [cleanupRecording]);
+
+  const startRecording = useCallback(async () => {
+    if (typeof MediaRecorder === "undefined") {
       setVoiceError(VOICE_UNSUPPORTED_MESSAGE);
       setVoiceRetryable(true);
       return;
@@ -334,81 +353,98 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const requestId = ++voiceRequestRef.current;
     setVoiceError(null);
     setVoiceRetryable(false);
-    // Android Chrome can answer SpeechRecognition with "not-allowed"
-    // without showing any prompt. Asking getUserMedia first shows the
-    // real browser microphone prompt; its tracks are stopped at once
-    // inside requestMicrophonePermission - nothing is recorded.
-    if (!skipPermissionCheck) {
-      setMicRequesting(true);
-      const permission = await requestMicrophonePermission(
-        navigator.mediaDevices, window.isSecureContext);
-      if (requestId !== voiceRequestRef.current) return;
-      setMicRequesting(false);
-      if (!permission.ok) {
-        setVoiceError(permission.message);
-        setVoiceRetryable(true);
-        return;
-      }
+    setMicRequesting(true);
+    const opened = await openMicrophoneStream(
+      navigator.mediaDevices, window.isSecureContext);
+    if (requestId !== voiceRequestRef.current) {
+      if (opened.ok) stopStream(opened.stream);
+      return;
     }
-    voiceBaseRef.current = task;
-    voiceFinalRef.current = "";
-    const lang = langOverride || voiceLanguage(navigator.language, task);
-    voiceLangRef.current = lang;
-    const recognition = new Ctor();
-    recognition.lang = lang;
-    recognition.interimResults = true;
-    recognition.continuous = true;
-    recognition.onresult = (event) => {
-      const { finalText, interimText } = transcriptFromResults(event);
-      if (finalText) voiceFinalRef.current = appendTranscript(voiceFinalRef.current, finalText);
-      const spoken = appendTranscript(voiceFinalRef.current, interimText);
-      setTask(appendTranscript(voiceBaseRef.current, spoken));
-    };
-    recognition.onerror = (event) => {
-      setListening(false);
-      // Some devices lack rw-RW: retry once in English, honestly.
-      // Permission was already granted, so skip the prompt check.
-      if (event.error === "language-not-supported" &&
-          voiceLangRef.current !== "en-US" && !voiceRetriedRef.current) {
-        voiceRetriedRef.current = true;
-        setVoiceError("Kinyarwanda voice isn't available on this device - listening in English instead.");
-        setVoiceRetryable(false);
-        window.setTimeout(() => { void startVoice("en-US", true); }, 50);
-        return;
-      }
-      if (event.error !== "aborted") {
-        setVoiceError(voiceErrorMessage(event.error));
-        setVoiceRetryable(true);
-      }
-    };
-    recognition.onend = () => {
-      setListening(false);
-      recognitionRef.current = null;
-      textareaRef.current?.focus();
-    };
-    recognitionRef.current = recognition;
+    setMicRequesting(false);
+    if (!opened.ok) {
+      setVoiceError(opened.message);
+      setVoiceRetryable(true);
+      return;
+    }
+    const stream = opened.stream as MediaStream;
+    recordStreamRef.current = stream;
+    recordChunksRef.current = [];
+    const mime = pickRecordingMimeType(
+      typeof MediaRecorder.isTypeSupported === "function"
+        ? (m) => MediaRecorder.isTypeSupported(m) : undefined);
+    let recorder: MediaRecorder;
     try {
-      recognition.start();
-      setListening(true);
+      recorder = mime ? new MediaRecorder(stream, { mimeType: mime })
+                      : new MediaRecorder(stream);
     } catch {
-      setListening(false);
+      cleanupRecording();
       setVoiceError(voiceErrorMessage(undefined));
       setVoiceRetryable(true);
+      return;
     }
-  }, [task]);
+    recorderRef.current = recorder;
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) recordChunksRef.current.push(e.data);
+    };
+    recorder.onstop = () => {
+      const seconds = (Date.now() - recordStartRef.current) / 1000;
+      const action = recordActionRef.current;
+      const blob = new Blob(recordChunksRef.current,
+        { type: normalizeAudioMime(recorder.mimeType || mime) });
+      cleanupRecording();
+      if (action !== "send") return; // cancelled: discard, send nothing
+      if (seconds < 0.5 || blob.size === 0) {
+        setVoiceError(voiceErrorMessage("too-short"));
+        setVoiceRetryable(true);
+        return;
+      }
+      void blobToVoiceNote(blob, seconds)
+        .then(({ payload, bubble }) => sendVoiceNote(payload, bubble))
+        .catch(() => {
+          setVoiceError(voiceErrorMessage(undefined));
+          setVoiceRetryable(true);
+        });
+    };
+    recordStartRef.current = Date.now();
+    setRecordSeconds(0);
+    setRecording(true);
+    recorder.start(250);
+    recordTimerRef.current = window.setInterval(() => {
+      const secs = (Date.now() - recordStartRef.current) / 1000;
+      setRecordSeconds(secs);
+      if (secs >= MAX_RECORDING_SECONDS) finishRecording("send");
+    }, 200);
+    // sendVoiceNote is defined below; hoisted via function ref pattern
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleanupRecording, finishRecording]);
 
   const toggleVoice = () => {
-    if (listening) { stopVoice(); return; }
-    if (micRequesting) return;
-    voiceRetriedRef.current = false;
-    void startVoice();
+    if (recording || micRequesting) return;
+    void startRecording();
   };
 
-  // Never leave the microphone running after leaving the chat, and
-  // ignore a permission prompt that resolves after unmount.
+  const togglePlayVoice = (index: number, dataUrl: string) => {
+    if (playingVoice === index) {
+      voiceAudioRef.current?.pause();
+      setPlayingVoice(null);
+      return;
+    }
+    voiceAudioRef.current?.pause();
+    const audio = new Audio(dataUrl);
+    voiceAudioRef.current = audio;
+    audio.onended = () => setPlayingVoice(null);
+    audio.onerror = () => setPlayingVoice(null);
+    setPlayingVoice(index);
+    void audio.play().catch(() => setPlayingVoice(null));
+  };
+
+  // Never leave the microphone recording after leaving the chat.
   useEffect(() => () => {
     voiceRequestRef.current += 1;
-    try { recognitionRef.current?.abort(); } catch { /* noop */ }
+    if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+    try { recorderRef.current?.stop(); } catch { /* noop */ }
+    stopStream(recordStreamRef.current);
+    voiceAudioRef.current?.pause();
   }, []);
 
   const append = (entry: ChatEntry) => onEntriesChange((prev) => [...prev, entry]);
@@ -646,16 +682,18 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       ? `\n📎 ${files.map((a) => a.name).join(", ")}` : "";
   };
 
-  const sendBuild = (raw: string, display?: string, images: ImagePayload[] = [], displayImages: { name: string; dataUrl: string }[] = []) => {
+  const sendBuild = (raw: string, display?: string, images: ImagePayload[] = [], displayImages: { name: string; dataUrl: string }[] = [], audio?: VoiceNotePayload, voiceBubble?: VoiceBubble) => {
     const trimmed = buildStyle !== "auto" && !/design style:/i.test(raw)
       ? `${raw} Design style: ${buildStyle}.` : raw;
     const plan = planFromPrompt(trimmed, !!currentBuild);
     const index = entries.length;
     if (images.length) buildImagesRef.current.set(index, images);
+    if (audio) buildAudioRef.current.set(index, audio);
     const auto = buildModePref === "auto";
     append({
       task: display || trimmed, mode: "build",
       images: displayImages.length ? displayImages : undefined,
+      voice: voiceBubble,
       buildPlan: { title: plan.title, features: plan.features, blueprint: plan.blueprint,
                    status: auto ? "building" : "plan" },
     });
@@ -668,7 +706,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     }, 60);
     // Auto Build: no Allow click - credit cost was shown in the
     // composer before sending. Plan First waits for Allow.
-    if (auto) runBuild(index, trimmed, false, images);
+    if (auto) runBuild(index, trimmed, false, images, audio);
   };
 
   const editBuildPlan = (index: number) => {
@@ -702,7 +740,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const allowBuild = (index: number) => {
     const entry = entries[index];
     if (!entry?.buildPlan || entry.buildPlan.status !== "plan") return;
-    runBuild(index, entry.task, !!entry.buildPlan.fresh, buildImagesRef.current.get(index) || []);
+    runBuild(index, entry.task, !!entry.buildPlan.fresh, buildImagesRef.current.get(index) || [], buildAudioRef.current.get(index));
   };
 
   // Busy/failed build: one-tap Retry resends the SAME prompt
@@ -720,7 +758,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     runBuild(index, entry.task, true);
   };
 
-  const runBuild = (index: number, trimmed: string, fresh: boolean, images: ImagePayload[] = []) => {
+  const runBuild = (index: number, trimmed: string, fresh: boolean, images: ImagePayload[] = [], audio?: VoiceNotePayload) => {
     stickToBottomRef.current = false;
     entryRefs.current.get(index)?.scrollIntoView({ block: "start", behavior: "smooth" });
     onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
@@ -736,6 +774,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       body: JSON.stringify({
         prompt: trimmed,
         images: images.length ? images : undefined,
+        audio: audio || undefined,
         project_id: fresh ? null : currentBuild?.projectId || null,
         current_html: fresh ? null : currentBuild?.html || null,
       }),
@@ -746,6 +785,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           const detail = serverErrorMessage(data, res.status);
           onEntriesChange((prev) => prev.map((e, i) => i === index
             ? { task: trimmed, mode: "build" as AgentMode,
+                images: e.images, voice: e.voice,
                 error: hasInternals(detail) ? friendlyError(detail) : detail }
             : e));
           return;
@@ -786,7 +826,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const total = codeRevealUnits(plan.pendingBuild?.html || "").length;
     if (revealedLines(total, nowMs - (plan.startedAt || nowMs)) >= total) {
       onEntriesChange((prev) => prev.map((e, i) => i === idx && e.buildPlan?.pendingBuild
-        ? { task: e.task, mode: e.mode, build: e.buildPlan.pendingBuild }
+        ? { task: e.task, mode: e.mode, images: e.images, voice: e.voice,
+            build: e.buildPlan.pendingBuild }
         : e));
       stickToBottomRef.current = true;
       window.setTimeout(scrollToBottom, 60);
@@ -972,7 +1013,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const send = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
-    if (listening) stopVoice();
+    if (recording) finishRecording("cancel");
     if (fixAttached) {
       sendFix(trimmed);
       return;
@@ -1037,6 +1078,73 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       .finally(() => {
         setLoading(false);
       });
+  };
+
+  // Voice note send: bubble first, audio to backend for
+  // transcription; Ask answers it, Build builds from it.
+  const sendVoiceNote = (payload: VoiceNotePayload, bubble: VoiceBubble) => {
+    if (busy) return;
+    if (fixAttached) {
+      setVoiceError("Voice notes work in Ask and Build. Remove the repo attachment, or type the fix task.");
+      setVoiceRetryable(false);
+      return;
+    }
+    const typed = task.trim();
+    if (mode === "build") {
+      const images = imagePayloads(attachments);
+      const displayImages = sentImages(attachments);
+      setAttachments([]);
+      sendBuild(typed || "Voice message", typed || "Voice message",
+                images, displayImages, payload, bubble);
+      return;
+    }
+    const askImages = imagePayloads(attachments);
+    const askDisplayImages = sentImages(attachments);
+    setAttachments([]);
+    stickToBottomRef.current = true;
+    setLoading(true);
+    setTask("");
+    setToolsOpen(false);
+    const runOnce = () => apiFetch("/api/agent/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        task: typed || "Voice message",
+        mode: "ask",
+        approve_mutations: false,
+        images: askImages.length ? askImages : undefined,
+        audio: payload,
+      }),
+    });
+    runOnce()
+      .then(async (res) => {
+        if (res.status === 409) {
+          await new Promise((r) => setTimeout(r, 4000));
+          return runOnce();
+        }
+        return res;
+      })
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          const detail = serverErrorMessage(data, res.status);
+          append({ task: typed || "Voice message", mode: "ask",
+                   images: askDisplayImages.length ? askDisplayImages : undefined,
+                   voice: bubble,
+                   error: developerMode ? detail : friendlyError(detail) });
+          return;
+        }
+        append({ task: typed || "Voice message", mode: "ask",
+                 images: askDisplayImages.length ? askDisplayImages : undefined,
+                 voice: data?.transcript
+                   ? { ...bubble, transcript: data.transcript } : bubble,
+                 result: data });
+      })
+      .catch(() => append({
+        task: typed || "Voice message", mode: "ask", voice: bubble,
+        error: "Kodra couldn't hear that voice message. Please try again.",
+      }))
+      .finally(() => setLoading(false));
   };
 
   const empty = entries.length === 0 && !loading;
@@ -1173,13 +1281,43 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                     )}
                     {/* Attached image FIRST, large above the prompt
                         text - like Muse - then the text bubble. */}
+                    {entry.voice && (
+                      <div className="max-w-[85%] rounded-3xl bg-[#2f2f2f] px-3.5 py-2.5 text-white sm:max-w-[75%]">
+                        <div className="flex items-center gap-2.5">
+                          <button disabled={!entry.voice.dataUrl}
+                            onClick={() => togglePlayVoice(i, entry.voice!.dataUrl)}
+                            aria-label={playingVoice === i ? "Pause voice message" : "Play voice message"}
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cyan-500 text-white hover:bg-cyan-400">
+                            {playingVoice === i
+                              ? <Pause className="h-4 w-4" aria-hidden="true" />
+                              : <Play className="h-4 w-4" aria-hidden="true" />}
+                          </button>
+                          <span className="flex h-6 items-center gap-[2px]" aria-hidden="true">
+                            {waveformBars(entry.voice.durationSeconds + i).map((h, n) => (
+                              <span key={n} style={{ height: `${h}px` }}
+                                className={`w-[3px] rounded-full ${playingVoice === i ? "bg-cyan-300" : "bg-slate-400"}`} />
+                            ))}
+                          </span>
+                          <span className="shrink-0 text-xs text-slate-300">
+                            {formatDuration(entry.voice.durationSeconds)}
+                          </span>
+                        </div>
+                        {entry.voice.transcript && (
+                          <p className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-slate-300">
+                            {entry.voice.transcript}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {entry.images?.map((img, n) => (
                       <img key={n} src={img.dataUrl} alt={img.name}
                         className="max-h-[440px] w-auto max-w-[85%] rounded-3xl object-contain sm:max-w-lg" />
                     ))}
+                    {!(entry.voice && entry.task === "Voice message") && (
                     <div className="max-w-[85%] rounded-3xl bg-[#2f2f2f] px-4 py-2.5 text-white sm:max-w-[75%]">
                       <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{entry.task}</p>
                     </div>
+                    )}
                   </div>
                   {/* Kodra message: plain text, no bubble */}
                   <div className="flex gap-3">
@@ -1632,7 +1770,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               {attachError}
             </p>
           )}
-          {voiceError && !listening && (
+          {voiceError && !recording && (
             <div role="alert" className="mb-2 rounded-2xl border border-amber-800/60 bg-amber-950/50 px-3.5 py-2.5 text-xs text-amber-200">
               <p>{voiceError}</p>
               {voiceRetryable && (
@@ -1649,13 +1787,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           {micRequesting && (
             <p role="status" className="mb-2 flex items-center gap-2 rounded-2xl border border-cyan-800/60 bg-cyan-950/50 px-3.5 py-2.5 text-xs text-cyan-200">
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-              Allow microphone access when your browser asks, then speak.
-            </p>
-          )}
-          {listening && (
-            <p role="status" className="mb-2 flex items-center gap-2 rounded-2xl border border-red-800/60 bg-red-950/50 px-3.5 py-2.5 text-xs text-red-200">
-              <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-red-500" />
-              Listening… speak now. Tap the stop button when you finish - you can edit the text before sending.
+              Allow microphone access when your browser asks, then record your voice message.
             </p>
           )}
 
@@ -1807,6 +1939,34 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               </>
             )}
 
+            {recording ? (
+            <div role="status" aria-label="Recording voice message"
+              className="flex items-center gap-2 rounded-[28px] border border-red-500/40 bg-[#2f2f2f] p-2 shadow-lg">
+              <button onClick={() => finishRecording("cancel")}
+                aria-label="Cancel recording" title="Cancel recording"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-red-300 hover:bg-white/10 hover:text-red-200">
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+              <span className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+              <span className="shrink-0 text-sm font-medium tabular-nums text-white">
+                {formatDuration(recordSeconds)}
+              </span>
+              <span className="flex h-6 min-w-0 flex-1 items-center gap-[2px] overflow-hidden" aria-hidden="true">
+                {waveformBars(Math.floor(recordSeconds) + 3, 36).map((h, n) => (
+                  <span key={n} style={{ height: `${h}px` }}
+                    className="w-[3px] shrink-0 animate-pulse rounded-full bg-red-400/80" />
+                ))}
+              </span>
+              <span className="hidden shrink-0 text-[11px] text-slate-400 sm:block">
+                Recording… max 2:00
+              </span>
+              <button onClick={() => finishRecording("send")}
+                aria-label="Send voice message" title="Send voice message"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-black transition-opacity hover:opacity-85">
+                <ArrowUp className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            ) : (
             <div className="flex items-end gap-1.5 rounded-[28px] border border-white/10 bg-[#2f2f2f] p-2 shadow-lg focus-within:border-white/20">
               <button
                 onClick={() => setToolsOpen((v) => !v)}
@@ -1843,20 +2003,13 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 onClick={toggleVoice}
                 disabled={micRequesting}
                 aria-busy={micRequesting}
-                aria-label={listening ? "Stop voice input" : "Voice input - speak your message"}
-                aria-pressed={listening}
-                title={listening ? "Stop listening" : "Speak your message"}
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
-                  listening
-                    ? "animate-pulse bg-red-500 text-white hover:bg-red-400"
-                    : "text-slate-300 hover:bg-white/10 hover:text-white"
-                }`}
+                aria-label="Record voice message"
+                title="Record voice message"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
               >
                 {micRequesting
                   ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-                  : listening
-                    ? <Square className="h-4 w-4" aria-hidden="true" />
-                    : <Mic className="h-5 w-5" aria-hidden="true" />}
+                  : <Mic className="h-5 w-5" aria-hidden="true" />}
               </button>
               <button
                 onClick={() => send(task)}
@@ -1875,6 +2028,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 )}
               </button>
             </div>
+            )}
           </div>
 
           <p className="mt-2.5 text-center text-[11px] text-slate-500">

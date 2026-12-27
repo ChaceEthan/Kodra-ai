@@ -30,6 +30,15 @@ class ImageAttachmentReq(BaseModel):
     data: str = Field(min_length=1, max_length=6_000_000)
 
 
+class AudioAttachmentReq(BaseModel):
+    """One recorded voice note, base64, request-scoped only. Real
+    validation (mime whitelist, 6 MB, magic bytes, <=2 min) lives
+    in server/voice_notes.py; length cap here is a first bound."""
+    mime_type: str = Field(max_length=60)
+    data: str = Field(min_length=1, max_length=9_000_000)
+    duration_seconds: Optional[float] = Field(default=None, ge=0, le=600)
+
+
 class AgentRunReq(BaseModel):
     """Dashboard Agent Chat request. mode='ask' is read-only; mode='run'
     may mutate only when approve_mutations is explicitly true for this
@@ -40,6 +49,7 @@ class AgentRunReq(BaseModel):
     max_steps: int = Field(default=12, ge=1, le=20)
     images: List[ImageAttachmentReq] = Field(default_factory=list,
                                              max_length=3)
+    audio: Optional[AudioAttachmentReq] = None
 
 
 class GitHubFixReq(BaseModel):

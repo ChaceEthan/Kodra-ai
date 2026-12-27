@@ -294,3 +294,38 @@ export function hasImageAttachments(body: unknown): boolean {
   const images = (body as any)?.images;
   return Array.isArray(images) && images.length > 0;
 }
+
+// --- Voice notes (PR #96): recorded audio, transcribed server-side.
+// Mirrors kodra-core/server/voice_notes.py: webm/mp4/wav/ogg only,
+// max 6 MB decoded, <=2 minutes. Base64 forwarded for the request
+// only, never logged or stored here.
+export const MAX_AUDIO_BYTES = 6 * 1024 * 1024;
+export const MAX_AUDIO_SECONDS = 125;
+const AUDIO_MIME_TYPES = new Set(["audio/webm", "audio/mp4", "audio/wav", "audio/ogg"]);
+
+export function validateAudioAttachment(body: unknown): string | null {
+  const audio = (body as any)?.audio;
+  if (audio === undefined || audio === null) return null;
+  if (typeof audio !== "object" || Array.isArray(audio))
+    return "Voice message was malformed.";
+  let mime = String(audio.mime_type || audio.type || "").toLowerCase().split(";")[0].trim();
+  if (mime === "audio/x-wav" || mime === "audio/wave") mime = "audio/wav";
+  if (mime === "audio/m4a") mime = "audio/mp4";
+  if (!AUDIO_MIME_TYPES.has(mime))
+    return "That voice format can't be read. Record again in Kodra.";
+  const data = typeof audio.data === "string" ? audio.data : "";
+  const b64 = data.startsWith("data:") ? data.slice(data.indexOf(",") + 1) : data;
+  if (!b64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64))
+    return "Voice message data is missing or malformed.";
+  if (Math.floor((b64.length * 3) / 4) > MAX_AUDIO_BYTES)
+    return "Voice message is too long - keep it under 2 minutes.";
+  const duration = Number(audio.duration_seconds);
+  if (Number.isFinite(duration) && duration > MAX_AUDIO_SECONDS)
+    return "Voice message is too long - keep it under 2 minutes.";
+  return null;
+}
+
+export function hasAudioAttachment(body: unknown): boolean {
+  const audio = (body as any)?.audio;
+  return !!audio && typeof audio === "object";
+}

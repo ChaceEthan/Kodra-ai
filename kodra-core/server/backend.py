@@ -454,10 +454,15 @@ def agent_run(
              else dict(img) for img in (req.images or [])])
     except ImageValidationError as e:
         raise HTTPException(status_code=422, detail=str(e))
-    # Instant replies only when no image is attached: an image
-    # question must be answered from the image, never from canned
-    # codebase knowledge.
-    if req.mode == "ask" and not images:
+    from server.voice_notes import AudioValidationError, validate_audio
+    try:
+        audio = validate_audio(
+            req.audio.model_dump() if req.audio is not None else None)
+    except AudioValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    # Instant replies only when no image/voice is attached: those
+    # must be answered from the media, never canned knowledge.
+    if req.mode == "ask" and not images and not audio:
         reply = greeting_reply(req.task) or knowledge_reply(req.task)
         if reply is not None:
             return {
@@ -498,9 +503,25 @@ def agent_run(
     from server.usage_meter import MeteringProvider
     metered = MeteringProvider(provider)
     workspace = os.path.abspath(os.path.join(SYS_DIR, ".."))
+    task_text = req.task
+    transcript = None
+    if audio:
+        # Voice note: transcribe first, then answer the spoken
+        # question. Failure is honest + refunded, never invented.
+        from server.voice_notes import VOICE_READ_ERROR, transcribe_audio
+        try:
+            transcript = transcribe_audio(metered, audio)
+        except Exception:
+            _settle_app_credits(meter_user, action, 0.0, refund=True)
+            raise HTTPException(status_code=503,
+                                detail=VOICE_READ_ERROR)
+        typed = task_text.strip()
+        task_text = (transcript if typed in ("", "Voice message")
+                     else f"{typed}\n\n[Voice message transcript:\n"
+                          f"{transcript}]")
     try:
         result = run_agent_task(
-            req.task,
+            task_text,
             req.mode,
             req.approve_mutations,
             req.max_steps,
@@ -514,6 +535,8 @@ def agent_run(
         raise HTTPException(status_code=409, detail=str(e))
     # Vision failure: honest error, credits refunded (no codebase
     # fallback answer was produced).
+    if transcript:
+        result["transcript"] = transcript
     vision_failed = bool(images) and not result.get("success")
     credits = _settle_app_credits(
         meter_user, action, 0.0 if vision_failed else metered.cost_usd,
@@ -625,9 +648,15 @@ def build_generate(
     from server.usage_meter import MeteringProvider
 
     prompt = str(payload.get("prompt") or "").strip()
+    from server.voice_notes import AudioValidationError, validate_audio
+    try:
+        build_audio = validate_audio(payload.get("audio"))
+    except AudioValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     # PR #90: long specs are preserved in full (structured summary
     # only for provider context) - never silently truncated.
-    if not prompt or len(prompt) > 12000:
+    # A voice note may carry the whole prompt (placeholder text).
+    if (not prompt and not build_audio) or len(prompt) > 12000:
         raise HTTPException(
             status_code=422,
             detail="Describe the website or app you want Kodra to "
@@ -658,6 +687,22 @@ def build_generate(
     if denied is not None:
         return denied
     memory = (project or {}).get("memory") if project else None
+    transcript = None
+    metered_pre = None
+    if build_audio:
+        # Voice note: transcribe first so plan/blueprint/build all
+        # follow what was actually spoken. Honest error + refund.
+        from server.voice_notes import VOICE_READ_ERROR, transcribe_audio
+        try:
+            metered_pre = MeteringProvider(build_provider())
+            transcript = transcribe_audio(metered_pre, build_audio)
+        except Exception:
+            _settle_app_credits(meter_user, "build", 0.0, refund=True)
+            raise HTTPException(status_code=503,
+                                detail=VOICE_READ_ERROR)
+        prompt = (transcript if prompt in ("", "Voice message")
+                  else f"{prompt}\n\n[Voice message transcript:\n"
+                       f"{transcript}]")
     plan = select_engine_plan(prompt)
     blueprint = blueprint_for(prompt, plan)
     # Persistent generation job (owner-only; anonymous previews are
@@ -709,7 +754,7 @@ def build_generate(
             pass
 
     try:
-        metered = MeteringProvider(build_provider())
+        metered = metered_pre or MeteringProvider(build_provider())
         if build_images:
             # Design reference: vision description step first; the
             # description joins the prompt, image bytes are not
@@ -811,6 +856,7 @@ def build_generate(
             "job": public_job(job) if job else None,
         },
         "saved": saved,
+        "transcript": transcript,
         "project": (public_project(saved_project)
                     if saved_project else None),
         # Honest readiness: never "ready" while QA blockers remain.

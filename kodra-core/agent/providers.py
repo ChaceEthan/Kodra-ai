@@ -167,6 +167,11 @@ def messages_have_images(messages) -> bool:
                for m in messages or [])
 
 
+def messages_have_audio(messages) -> bool:
+    return any(isinstance(m, dict) and m.get("audio")
+               for m in messages or [])
+
+
 # OpenAI-compatible model names that indicate real vision support.
 # Anything else (e.g. openrouter/free, llama-3.3-70b-versatile) is
 # skipped for image requests instead of silently ignoring the image.
@@ -249,6 +254,8 @@ class GeminiProvider(ModelProvider):
             entry = {"role": msg.get("role", "user"), "content": content}
             if isinstance(msg, dict) and msg.get("images"):
                 entry["images"] = msg["images"]
+            if isinstance(msg, dict) and msg.get("audio"):
+                entry["audio"] = msg["audio"]
             trimmed.append(entry)
         total = sum(len(m["content"]) for m in trimmed)
         while total > budget and len(trimmed) > 2:
@@ -287,6 +294,13 @@ class GeminiProvider(ModelProvider):
                 parts.append({"inline_data": {
                     "mime_type": img.get("mime_type", "image/png"),
                     "data": img.get("data", "")}})
+            audio = msg.get("audio")
+            if audio:
+                # Gemini audio understanding (voice-note
+                # transcription): same inline_data, request only.
+                parts.append({"inline_data": {
+                    "mime_type": audio.get("mime_type", "audio/webm"),
+                    "data": audio.get("data", "")}})
             contents.append({"role": role, "parts": parts})
         generation_config: Dict[str, Any] = {
             "temperature": 0.2,
@@ -445,8 +459,8 @@ class GeminiProvider(ModelProvider):
         empty candidate) up to 2 times: first with low thinking and a
         concise-step reminder, then with a much smaller context. Blocked
         (safety) responses and HTTP errors surface immediately."""
-        if messages_have_images(messages):
-            # Vision Q&A: plain-text answer, no planner-JSON retry
+        if messages_have_images(messages) or messages_have_audio(messages):
+            # Vision Q&A / voice transcription: plain-text answer, no planner-JSON retry
             # reminders (they would corrupt the image answer).
             attempts = [(messages, True, None)]
         elif _is_build(system_prompt):
@@ -527,6 +541,10 @@ class OpenAICompatibleProvider(ModelProvider):
                        messages: List[Dict[str, str]],
                        context_budget: Optional[int] = None
                        ) -> urllib.request.Request:
+        if messages_have_audio(messages):
+            raise ProviderError(
+                f"{self.name} model {self.model} cannot transcribe "
+                "voice notes here; skipping it for this audio request.")
         if messages_have_images(messages) and \
                 not model_supports_vision(self.model):
             # Skip honestly: a text-only brain would ignore the
@@ -651,7 +669,7 @@ class OpenAICompatibleProvider(ModelProvider):
         """Retry empty/truncated 200s up to 2 times (concise-step
         reminder, then smaller context), like GeminiProvider. HTTP
         errors (incl. 429 quota) surface immediately for the chain."""
-        if messages_have_images(messages):
+        if messages_have_images(messages) or messages_have_audio(messages):
             attempts = [(messages, None)]
         elif _is_build(system_prompt):
             attempts = [
@@ -864,6 +882,10 @@ class KodraLocalProvider(ModelProvider):
             raise KodraLocalError(
                 "KodraGPT cannot read images; a vision provider is "
                 "required for this request.")
+        if messages_have_audio(messages):
+            raise KodraLocalError(
+                "KodraGPT cannot hear voice notes; an audio provider "
+                "is required for this request.")
         if not messages:
             raise KodraLocalError("No task message for KodraGPT.")
         prompt = self._fit_prompt(messages, read_only="READ-ONLY" in (system_prompt or ""))
@@ -941,8 +963,8 @@ class FallbackChainProvider(ModelProvider):
         entries = list(self._entries)
         read_only = ("READ-ONLY" in (system_prompt or "")
                      or "BUILD MODE" in (system_prompt or ""))
-        if messages_have_images(messages):
-            # Only vision-capable external brains may answer; KodraGPT
+        if messages_have_images(messages) or messages_have_audio(messages):
+            # Only media-capable external brains may answer; KodraGPT
             # and text-only fallbacks must never "answer" an image
             # question from the codebase instead.
             vision_entries = [e for e in entries if e[0] != "kodra"]

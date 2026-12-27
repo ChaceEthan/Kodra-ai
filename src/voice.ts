@@ -1,178 +1,76 @@
-// Voice input via the browser Web Speech API (SpeechRecognition).
-// Audio is handled by the browser's speech service; Kodra never
-// records, stores, or uploads audio - only the transcript text the
-// user reviews in the composer is sent, when they tap Send.
-//
-// Android Chrome often answers SpeechRecognition with "not-allowed"
-// without ever showing a permission prompt. So before recognition we
-// call getUserMedia({ audio: true }), which does show the browser's
-// microphone prompt, then stop its tracks immediately - the stream
-// itself is never recorded or kept.
-
-export interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  maxAlternatives?: number;
-  onresult: ((event: SpeechResultEventLike) => void) | null;
-  onerror: ((event: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
+// Voice notes (PR #96): tap mic, RECORD audio like Muse/WhatsApp,
+// send the recording. Kodra transcribes it server-side and answers
+// / builds from the transcript, shown under the voice bubble.
+// (PR #93 typed a live transcript into the composer; Isaac asked
+// for real voice recording instead - no speech-to-text typing.)
+export const MAX_RECORDING_SECONDS = 120;
+export interface VoiceNotePayload { mime_type: string; data: string; duration_seconds: number; }
+export interface VoiceBubble { dataUrl: string; durationSeconds: number; transcript?: string; }
+export function pickRecordingMimeType(isTypeSupported: ((mime: string) => boolean) | undefined): string {
+  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg", "audio/wav"];
+  if (!isTypeSupported) return "";
+  for (const mime of candidates) { try { if (isTypeSupported(mime)) return mime; } catch { /* next */ } }
+  return "";
 }
-
-export interface SpeechResultEventLike {
-  resultIndex: number;
-  results: ArrayLike<{
-    isFinal: boolean;
-    0: { transcript: string };
-  }>;
+export function normalizeAudioMime(raw: string | undefined): string {
+  const mime = (raw || "").toLowerCase().split(";")[0].trim();
+  if (mime === "audio/x-wav" || mime === "audio/wave") return "audio/wav";
+  if (mime === "audio/m4a") return "audio/mp4";
+  return mime || "audio/webm";
 }
-
-type SpeechWindow = {
-  SpeechRecognition?: new () => SpeechRecognitionLike;
-  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-};
-
-/** The browser's speech-recognition constructor, or null when this
- * browser does not support voice input (honest unsupported state). */
-export function speechRecognitionCtor(
-  win: SpeechWindow | undefined,
-): (new () => SpeechRecognitionLike) | null {
-  if (!win) return null;
-  return win.SpeechRecognition || win.webkitSpeechRecognition || null;
+export function formatDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
-
-const KINYARWANDA_HINTS = [
-  "ndashaka", "ndashaka", "ubaka", "kubaka", "kora", "mbwira",
-  "ese", "niba", "kugirango", "website y", "muraho", "amakuru",
-  "yego", "oya", "ndashaka ko", "ifoto", "ijwi",
-];
-
-/** Recognition language: Kinyarwanda when the composer text looks
- * Kinyarwanda, otherwise the browser language, else English. */
-export function voiceLanguage(
-  navigatorLanguage: string | undefined,
-  composerText = "",
-): string {
-  const text = ` ${composerText.toLowerCase()} `;
-  if (KINYARWANDA_HINTS.some((hint) => text.includes(hint))) {
-    return "rw-RW";
-  }
-  const nav = (navigatorLanguage || "").trim();
-  if (nav) return nav;
-  return "en-US";
+export function waveformBars(seed: number, count = 28): number[] {
+  const bars: number[] = [];
+  let x = Math.max(1, Math.floor(seed * 997) % 2147483647);
+  for (let i = 0; i < count; i += 1) { x = (x * 48271) % 2147483647; bars.push(6 + (x % 18)); }
+  return bars;
 }
-
-/** Append a transcript to existing composer text with one space. */
-export function appendTranscript(existing: string, transcript: string): string {
-  const spoken = transcript.trim();
-  if (!spoken) return existing;
-  if (!existing.trim()) return spoken;
-  return `${existing.replace(/\s+$/, "")} ${spoken}`;
-}
-
-/** Join final + interim recognition results into display text. */
-export function transcriptFromResults(event: SpeechResultEventLike): {
-  finalText: string;
-  interimText: string;
-} {
-  let finalText = "";
-  let interimText = "";
-  for (let i = 0; i < event.results.length; i += 1) {
-    const result = event.results[i];
-    const text = result[0]?.transcript || "";
-    if (result.isFinal) finalText += text;
-    else interimText += text;
-  }
-  return { finalText: finalText.trim(), interimText: interimText.trim() };
-}
-
-/** Friendly, honest messages - never claim recording worked. */
+export const VOICE_UNSUPPORTED_MESSAGE = "Voice recording isn't supported in this browser yet. Try Chrome on Android, or type your message.";
+export const MIC_PERMISSION_DENIED_MESSAGE = "Microphone permission was denied. Tap the lock icon in the address bar > Site settings > Microphone > Allow. Or on Android: Settings > Apps > Chrome > Permissions > Microphone > Allow. Then tap Try mic again.";
+export const VOICE_INSECURE_MESSAGE = "Voice recording needs a secure (HTTPS) page, so the microphone can't start here. Open Kodra over HTTPS, or type your message.";
 export function voiceErrorMessage(code: string | undefined): string {
   switch (code) {
-    case "not-allowed":
-    case "service-not-allowed":
-      return MIC_PERMISSION_DENIED_MESSAGE;
-    case "no-speech":
-      return "Kodra didn't hear anything. Tap the mic and speak close to your phone.";
-    case "audio-capture":
-      return "No microphone was found on this device, so voice input can't start.";
-    case "network":
-      return "Voice input needs an internet connection and it dropped. Check your connection and try again.";
-    case "language-not-supported":
-      return "Voice input doesn't support that language on this device yet. Try speaking English, or type your message.";
-    case "aborted":
-      return "Voice input stopped.";
-    default:
-      return "Voice input couldn't start on this browser. You can still type your message.";
+    case "not-allowed": case "service-not-allowed": return MIC_PERMISSION_DENIED_MESSAGE;
+    case "audio-capture": return "No microphone was found on this device, so recording can't start.";
+    case "too-short": return "That recording was too short. Tap the mic and speak a little longer.";
+    default: return "Recording couldn't start on this browser. You can still type your message.";
   }
 }
-
-export const VOICE_UNSUPPORTED_MESSAGE =
-  "Voice input isn't supported in this browser yet. Try Chrome on Android, or type your message.";
-
-export const MIC_PERMISSION_DENIED_MESSAGE =
-  "Microphone permission was denied. Tap the lock icon in the address bar > Site settings > Microphone > Allow. " +
-  "Or on Android: Settings > Apps > Chrome > Permissions > Microphone > Allow. Then tap Try mic again.";
-
-export const VOICE_INSECURE_MESSAGE =
-  "Voice input needs a secure (HTTPS) page, so the microphone can't start here. Open Kodra over HTTPS, or type your message.";
-
-export interface MediaTrackLike {
-  stop: () => void;
-}
-
-export interface MediaStreamLike {
-  getTracks: () => MediaTrackLike[];
-}
-
-export interface MediaDevicesLike {
-  getUserMedia: (constraints: { audio: true }) => Promise<MediaStreamLike>;
-}
-
-export type MicPermissionResult =
-  | { ok: true }
-  | { ok: false; reason: "denied" | "insecure" | "unsupported" | "no-microphone" | "unavailable"; message: string };
-
-/** Trigger the browser microphone permission prompt before speech
- * recognition. On success every track is stopped immediately - this
- * only proves permission, it never records or keeps audio. */
-export async function requestMicrophonePermission(
-  mediaDevices: MediaDevicesLike | undefined | null,
-  isSecureContext: boolean | undefined,
-): Promise<MicPermissionResult> {
-  if (isSecureContext === false) {
-    return { ok: false, reason: "insecure", message: VOICE_INSECURE_MESSAGE };
-  }
-  if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
-    return { ok: false, reason: "unsupported", message: VOICE_UNSUPPORTED_MESSAGE };
-  }
-  let stream: MediaStreamLike;
-  try {
-    stream = await mediaDevices.getUserMedia({ audio: true });
-  } catch (error) {
+export interface MediaTrackLike { stop: () => void }
+export interface MediaStreamLike { getTracks: () => MediaTrackLike[] }
+export interface MediaDevicesLike { getUserMedia: (c: { audio: true }) => Promise<MediaStreamLike>; }
+export type MicStreamResult = { ok: true; stream: MediaStreamLike } | { ok: false; reason: "denied" | "insecure" | "unsupported" | "no-microphone" | "unavailable"; message: string };
+/** Open mic for recording; stream KEPT for MediaRecorder, caller stops tracks at end/cancel. */
+export async function openMicrophoneStream(mediaDevices: MediaDevicesLike | undefined | null, isSecureContext: boolean | undefined): Promise<MicStreamResult> {
+  if (isSecureContext === false) return { ok: false, reason: "insecure", message: VOICE_INSECURE_MESSAGE };
+  if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") return { ok: false, reason: "unsupported", message: VOICE_UNSUPPORTED_MESSAGE };
+  try { return { ok: true, stream: await mediaDevices.getUserMedia({ audio: true }) }; }
+  catch (error) {
     const name = (error as { name?: string } | null)?.name || "";
-    if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
-      return { ok: false, reason: "denied", message: MIC_PERMISSION_DENIED_MESSAGE };
-    }
-    if (name === "NotFoundError" || name === "OverconstrainedError" || name === "DevicesNotFoundError") {
-      return { ok: false, reason: "no-microphone", message: voiceErrorMessage("audio-capture") };
-    }
-    if (name === "NotReadableError" || name === "TrackStartError") {
-      return {
-        ok: false,
-        reason: "unavailable",
-        message: "The microphone is busy in another app. Close it there, then tap Try mic again.",
-      };
-    }
+    if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") return { ok: false, reason: "denied", message: MIC_PERMISSION_DENIED_MESSAGE };
+    if (name === "NotFoundError" || name === "OverconstrainedError" || name === "DevicesNotFoundError") return { ok: false, reason: "no-microphone", message: voiceErrorMessage("audio-capture") };
+    if (name === "NotReadableError" || name === "TrackStartError") return { ok: false, reason: "unavailable", message: "The microphone is busy in another app. Close it there, then tap Try mic again." };
     return { ok: false, reason: "unavailable", message: voiceErrorMessage(undefined) };
   }
-  try {
-    for (const track of stream.getTracks()) {
-      try { track.stop(); } catch { /* track already ended */ }
-    }
-  } catch { /* stream without tracks: nothing to release */ }
-  return { ok: true };
+}
+export function stopStream(stream: MediaStreamLike | null | undefined): void {
+  try { for (const t of stream?.getTracks() || []) { try { t.stop(); } catch { /* ended */ } } } catch { /* noop */ }
+}
+export function blobToVoiceNote(blob: Blob, durationSeconds: number): Promise<{ payload: VoiceNotePayload; bubble: VoiceBubble }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("read failed"));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const data = dataUrl.includes(",") ? dataUrl.slice(dataUrl.indexOf(",") + 1) : "";
+      const mime = normalizeAudioMime(blob.type);
+      const secs = Math.round(durationSeconds);
+      resolve({ payload: { mime_type: mime, data, duration_seconds: secs },
+                bubble: { dataUrl: `data:${mime};base64,${data}`, durationSeconds: secs } });
+    };
+    reader.readAsDataURL(blob);
+  });
 }

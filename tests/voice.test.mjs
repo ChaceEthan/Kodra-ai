@@ -2,119 +2,83 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const { speechRecognitionCtor, voiceLanguage, appendTranscript,
-        transcriptFromResults, voiceErrorMessage, requestMicrophonePermission,
-        MIC_PERMISSION_DENIED_MESSAGE, VOICE_INSECURE_MESSAGE,
-        VOICE_UNSUPPORTED_MESSAGE } = await import("../src/voice.ts");
+const { pickRecordingMimeType, normalizeAudioMime, formatDuration,
+        waveformBars, openMicrophoneStream, stopStream,
+        voiceErrorMessage, MIC_PERMISSION_DENIED_MESSAGE,
+        VOICE_INSECURE_MESSAGE, VOICE_UNSUPPORTED_MESSAGE,
+        MAX_RECORDING_SECONDS } = await import("../src/voice.ts");
+const { validateAudioAttachment, hasAudioAttachment } =
+  await import("../server-utils.ts");
 
-test("voice ctor: standard, webkit, or honest null", () => {
-  class Fake {}
-  assert.equal(speechRecognitionCtor({ SpeechRecognition: Fake }), Fake);
-  assert.equal(speechRecognitionCtor({ webkitSpeechRecognition: Fake }), Fake);
-  assert.equal(speechRecognitionCtor({}), null);
-  assert.equal(speechRecognitionCtor(undefined), null);
-  assert.match(VOICE_UNSUPPORTED_MESSAGE, /isn't supported/);
+test("recording mime: webm first, mp4 fallback, honest default", () => {
+  assert.equal(pickRecordingMimeType(() => true), "audio/webm;codecs=opus");
+  assert.equal(pickRecordingMimeType((m) => m === "audio/mp4"), "audio/mp4");
+  assert.equal(pickRecordingMimeType(() => false), "");
+  assert.equal(pickRecordingMimeType(undefined), "");
+  assert.equal(normalizeAudioMime("audio/webm;codecs=opus"), "audio/webm");
+  assert.equal(normalizeAudioMime("audio/m4a"), "audio/mp4");
+  assert.equal(MAX_RECORDING_SECONDS, 120);
 });
 
-test("voice language follows user: Kinyarwanda hints, else browser", () => {
-  assert.equal(voiceLanguage("en-US", "Ndashaka kubaka website"), "rw-RW");
-  assert.equal(voiceLanguage("fr-FR", "Build a shop"), "fr-FR");
-  assert.equal(voiceLanguage("", ""), "en-US");
-  assert.equal(voiceLanguage(undefined, "hello"), "en-US");
+test("duration + waveform bars", () => {
+  assert.equal(formatDuration(0), "0:00");
+  assert.equal(formatDuration(65), "1:05");
+  assert.equal(formatDuration(120), "2:00");
+  const bars = waveformBars(12);
+  assert.equal(bars.length, 28);
+  assert.ok(bars.every((h) => h >= 6 && h <= 23));
+  assert.deepEqual(waveformBars(12), bars);
 });
 
-test("transcript appends editable text, never replaces silently", () => {
-  assert.equal(appendTranscript("", "  muraho "), "muraho");
-  assert.equal(appendTranscript("Build a", "shop please"), "Build a shop please");
-  assert.equal(appendTranscript("keep me", "  "), "keep me");
-  const event = { resultIndex: 0, results: [
-    { isFinal: true, 0: { transcript: "Build a shop " } },
-    { isFinal: false, 0: { transcript: "for shoes" } },
-  ]};
-  assert.deepEqual(transcriptFromResults(event),
-    { finalText: "Build a shop", interimText: "for shoes" });
-});
-
-test("voice errors are friendly and honest", () => {
-  assert.match(voiceErrorMessage("not-allowed"), /permission was denied/);
-  assert.match(voiceErrorMessage("not-allowed"), /Site settings > Microphone > Allow/);
-  assert.match(voiceErrorMessage("not-allowed"), /Settings > Apps > Chrome > Permissions > Microphone/);
-  assert.match(voiceErrorMessage("no-speech"), /didn't hear/);
-  assert.match(voiceErrorMessage("audio-capture"), /No microphone/);
-  assert.match(voiceErrorMessage("language-not-supported"), /doesn't support/);
-});
-
-test("image renders first above prompt text; mic in composer", () => {
-  const chat = readFileSync("src/components/AgentChat.tsx", "utf8");
-  const imgAt = chat.indexOf("entry.images?.map");
-  const textAt = chat.indexOf("{entry.task}");
-  assert.ok(imgAt > -1 && textAt > imgAt, "image before prompt text");
-  assert.match(chat, /max-h-\[440px\][^"]*object-contain/);
-  assert.match(chat, /aria-label=\{listening \? "Stop voice input"/);
-  assert.match(chat, /Listening… speak now/);
-  // Composer preview (large) sits above the textarea input.
-  const previewAt = chat.indexOf("h-36 w-36");
-  const textareaAt = chat.indexOf("ref={textareaRef}");
-  assert.ok(previewAt > -1 && textareaAt > previewAt);
-});
-
-test("mic permission: getUserMedia prompt first, tracks stopped at once", async () => {
-  let constraints = null;
+test("mic stream kept for recording, stopped by caller", async () => {
   let stopped = 0;
-  const mediaDevices = {
-    getUserMedia: async (c) => {
-      constraints = c;
-      return { getTracks: () => [{ stop: () => { stopped += 1; } },
-                                 { stop: () => { stopped += 1; } }] };
-    },
-  };
-  const result = await requestMicrophonePermission(mediaDevices, true);
-  assert.deepEqual(result, { ok: true });
-  assert.deepEqual(constraints, { audio: true });
-  assert.equal(stopped, 2, "stream released immediately, nothing recorded");
+  const stream = { getTracks: () => [{ stop: () => { stopped += 1; } }] };
+  const opened = await openMicrophoneStream(
+    { getUserMedia: async () => stream }, true);
+  assert.equal(opened.ok, true);
+  assert.equal(stopped, 0, "stream kept while recording");
+  stopStream(opened.stream);
+  assert.equal(stopped, 1);
 });
 
-test("mic permission: denied gives clear Android steps", async () => {
+test("mic errors honest: denied steps, insecure, unsupported", async () => {
   const denied = { getUserMedia: async () => {
     const e = new Error("denied"); e.name = "NotAllowedError"; throw e;
   }};
-  const result = await requestMicrophonePermission(denied, true);
+  const result = await openMicrophoneStream(denied, true);
   assert.equal(result.ok, false);
-  assert.equal(result.reason, "denied");
   assert.equal(result.message, MIC_PERMISSION_DENIED_MESSAGE);
-  assert.match(result.message, /lock icon/);
   assert.match(result.message, /Try mic again/);
+  assert.equal((await openMicrophoneStream(denied, false)).message,
+    VOICE_INSECURE_MESSAGE);
+  assert.equal((await openMicrophoneStream(undefined, true)).message,
+    VOICE_UNSUPPORTED_MESSAGE);
+  assert.match(voiceErrorMessage("too-short"), /too short/);
 });
 
-test("mic permission: insecure and unsupported handled honestly", async () => {
-  let called = false;
-  const mediaDevices = { getUserMedia: async () => { called = true; } };
-  const insecure = await requestMicrophonePermission(mediaDevices, false);
-  assert.equal(insecure.ok, false);
-  assert.equal(insecure.reason, "insecure");
-  assert.equal(insecure.message, VOICE_INSECURE_MESSAGE);
-  assert.equal(called, false, "no prompt attempted on insecure page");
-  for (const missing of [undefined, null, {}]) {
-    const result = await requestMicrophonePermission(missing, true);
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, "unsupported");
-    assert.equal(result.message, VOICE_UNSUPPORTED_MESSAGE);
-  }
-  const noMic = { getUserMedia: async () => {
-    const e = new Error("none"); e.name = "NotFoundError"; throw e;
-  }};
-  assert.equal((await requestMicrophonePermission(noMic, true)).reason,
-    "no-microphone");
+test("gateway audio validation mirrors backend", () => {
+  const data = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3]).toString("base64");
+  assert.equal(validateAudioAttachment({ audio: {
+    mime_type: "audio/webm;codecs=opus", data, duration_seconds: 9 } }), null);
+  assert.equal(validateAudioAttachment({}), null);
+  assert.match(validateAudioAttachment({ audio: {
+    mime_type: "audio/mpeg", data } }), /can't be read/);
+  assert.match(validateAudioAttachment({ audio: {
+    mime_type: "audio/webm", data, duration_seconds: 999 } }), /2 minutes/);
+  assert.equal(hasAudioAttachment({ audio: { mime_type: "audio/webm" } }), true);
+  assert.equal(hasAudioAttachment({}), false);
 });
 
-test("chat asks permission before recognition and offers retry", () => {
+test("chat records voice note, no speech-to-text typing", () => {
   const chat = readFileSync("src/components/AgentChat.tsx", "utf8");
-  const permissionAt = chat.indexOf("requestMicrophonePermission(");
-  const startAt = chat.indexOf("recognition.start()");
-  assert.ok(permissionAt > -1 && startAt > permissionAt,
-    "getUserMedia prompt before SpeechRecognition.start()");
-  assert.match(chat, /navigator\.mediaDevices, window\.isSecureContext/);
-  assert.match(chat, /Try mic again/);
-  assert.match(chat, /Allow microphone access when your browser asks/);
-  assert.match(chat, /disabled=\{micRequesting\}/);
+  assert.match(chat, /new MediaRecorder/);
+  assert.match(chat, /Recording voice message/);
+  assert.match(chat, /Cancel recording/);
+  assert.match(chat, /Send voice message/);
+  assert.match(chat, /Play voice message/);
+  assert.match(chat, /entry\.voice\.transcript/);
+  assert.doesNotMatch(chat, /SpeechRecognition|Listening… speak now/);
+  const voiceAt = chat.indexOf("entry.voice &&");
+  const textAt = chat.indexOf("{entry.task}");
+  assert.ok(voiceAt > -1 && textAt > voiceAt, "voice bubble first");
 });
