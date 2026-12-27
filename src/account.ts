@@ -20,6 +20,8 @@ export interface KodraUser {
   api_plan: "free" | "pro" | "team" | string;
   api_subscription_status: string | null;
   has_paid_app: boolean;
+  /** Server-decided (KODRA_ADMIN_EMAILS); gates Developer mode UI. */
+  is_admin?: boolean;
   email_verified?: boolean;
   email_verification_enabled?: boolean;
   credits?: {

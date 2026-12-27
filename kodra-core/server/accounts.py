@@ -69,6 +69,24 @@ VERIFY_TOKEN_TTL_SECONDS = 24 * 60 * 60
 RESET_TOKEN_TTL_SECONDS = 60 * 60
 
 
+def admin_emails() -> set:
+    """Owner/admin account emails from KODRA_ADMIN_EMAILS (comma list).
+
+    Server-side only: the frontend never decides admin status from an
+    email it typed; /api/auth/me reports is_admin from this list (or a
+    separately validated admin KODRA_API_KEY in the dashboard).
+    """
+    raw = os.environ.get("KODRA_ADMIN_EMAILS") or ""
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
+def is_admin_user(user: Optional[Dict[str, Any]]) -> bool:
+    if not user:
+        return False
+    email = str(user.get("email") or "").strip().lower()
+    return bool(email) and email in admin_emails()
+
+
 def is_email_verified(user: Optional[Dict[str, Any]]) -> bool:
     """Missing field = account predates verification (grandfathered)."""
     if not user:
@@ -594,6 +612,7 @@ class AccountStore:
             "api_plan": user.get("api_plan") or "free",
             "api_subscription_status": user.get("api_subscription_status"),
             "has_paid_app": has_paid_app(user),
+            "is_admin": is_admin_user(user),
             "email_verified": is_email_verified(user),
             "email_verification_enabled": bool(self.emailer.enabled),
             "created_at": user.get("created_at"),
