@@ -19,6 +19,8 @@ import {
   isSpaRoute,
   securityHeadersFor,
   validateImageAttachments,
+  validateAudioAttachment,
+  hasAudioAttachment,
   hasImageAttachments,
 } from "./server-utils";
 
@@ -345,7 +347,8 @@ async function startServer() {
   // same per-IP hourly limiter as public Ask guards anonymous use;
   // logged-in users are credit-metered by the backend.
   app.post("/api/build/generate", (req, res, next) => {
-    const imageError = validateImageAttachments(req.body);
+    const imageError = validateImageAttachments(req.body)
+      || validateAudioAttachment(req.body);
     if (imageError) {
       res.status(422).json({ success: false, error: imageError });
       return;
@@ -431,14 +434,15 @@ async function startServer() {
     // Exact Ask example prompts answer in the gateway itself, before
     // rate limit/auth/credits/provider/backend - they can never show
     // "busy" or a generic failure (phone regression 2026-12-27).
-    const imageError = validateImageAttachments(req.body);
+    const imageError = validateImageAttachments(req.body)
+      || validateAudioAttachment(req.body);
     if (imageError) {
       res.status(422).json({ success: false, error: imageError });
       return;
     }
-    // Image attached: never an instant/canned answer - the backend
-    // must answer from the image itself.
-    const reply = hasImageAttachments(req.body)
+    // Image/voice attached: never an instant/canned answer - the
+    // backend must answer from the media itself.
+    const reply = hasImageAttachments(req.body) || hasAudioAttachment(req.body)
       ? null
       : instantAskReply((req.body as any)?.task, (req.body as any)?.mode);
     if (reply !== null) {

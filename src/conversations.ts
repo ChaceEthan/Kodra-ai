@@ -153,13 +153,25 @@ export function fitConversationsForStorage(
   return conversations.map((c) => ({
     ...c,
     entries: c.entries.map((e) => {
-      if (!e.images?.length) return e;
-      const kept = e.images.filter((img) => {
+      // Images and voice-note audio share one history budget;
+      // newest keep theirs, oldest media drops, text/transcript
+      // always survives.
+      let out = e;
+      if (e.voice?.dataUrl) {
+        if (e.voice.dataUrl.length <= budget) {
+          budget -= e.voice.dataUrl.length;
+        } else {
+          out = { ...out, voice: { ...e.voice, dataUrl: "" } };
+        }
+      }
+      if (!out.images?.length) return out;
+      const kept = out.images.filter((img) => {
         if (img.dataUrl.length > budget) return false;
         budget -= img.dataUrl.length;
         return true;
       });
-      return kept.length ? { ...e, images: kept } : { ...e, images: undefined };
+      return kept.length ? { ...out, images: kept }
+                         : { ...out, images: undefined };
     }),
   }));
 }
@@ -174,7 +186,9 @@ export function saveConversations(owner: ConversationOwner, conversations: Conve
     try {
       localStorage.setItem(storageKey(owner), JSON.stringify(
         fitted.map((c) => ({ ...c, entries: c.entries.map(
-          (e) => ({ ...e, images: undefined })) }))));
+          (e) => ({ ...e, images: undefined,
+                    voice: e.voice ? { ...e.voice, dataUrl: "" }
+                                   : undefined })) }))));
     } catch {
       // Storage unavailable: chat still works for this session.
     }
