@@ -130,6 +130,29 @@ export function isInstantAskPrompt(task: unknown): boolean {
   return typeof task === "string" && INSTANT_ASK_PROMPTS.has(task.trim().toLowerCase());
 }
 
+/** Bundled answers for the exact Ask example prompts, served by the
+ * GATEWAY itself before rate limit/auth/credits/provider/backend.
+ * Regression 2026-12-27: Isaac's phone showed generic/busy errors for
+ * these chips while anonymous API checks succeeded - the answers lived
+ * only in the Python backend behind the gateway rate limiter and a
+ * slow Render deploy, so a limited IP / stale backend broke them.
+ * Gateway-local answers cannot be blocked by any of that. Keep in
+ * sync with knowledge_reply() in kodra-core/server/agent_api.py. */
+const INSTANT_ASK_ANSWERS: Record<string, string> = {
+  "how does training work in this project?":
+    "Training in this project has three stages:\n\n1. **Pretraining** - KodraGPT, a small (~5.85M parameter) causal GPT written from scratch in PyTorch, is trained on a permissive-license Python code corpus (`scripts/download_corpus.py`), tokenized with byte-level BPE (vocab 4096, 256-token context), usually via the Colab notebook `notebooks/kodra_train_colab.ipynb` with checkpoints saved to Drive.\n2. **Instruction tuning (SFT)** - fine-tuning on instruction/response examples (`scripts/make_instruction_dataset.py`).\n3. **Tool-calling training** - deterministic agent trajectories (`kodra-core/datasets/tool_dataset.py`, `TOOL_TRAINING.md`) teach strict JSON tool calls.\n\nThe checkpoint is served via `KODRA_CHECKPOINT_URL`. Honest limit: at this scale KodraGPT learns syntax, format, and some tool JSON - not yet reliable standalone coding logic. Full guide: `TRAINING.md`.",
+  "explain the agent loop architecture":
+    "The agent loop (`kodra-core/agent/runtime.py`) runs one task as a bounded cycle:\n\n1. The model receives the task plus small initial context and replies with ONE JSON step: a tool call (`{\"tool\": ..., \"args\": ...}`) or `{\"final\": \"<answer>\"}`.\n2. `kodra-core/agent/planner.py` validates it against `tool_registry.py`.\n3. Read-only tools run immediately; mutating tools need approval, are denied in Ask mode, and `run_terminal` is never approved from the web.\n4. The tool result returns as an observation and the loop repeats until a final answer or the step cap, with a final-only synthesis instead of a generic failure.\n\nGitHub Fix reuses the same loop in a throwaway clone, then commits to a `kodra/fix-*` branch and opens a pull request.",
+  "where is the tokenizer implemented?":
+    "The tokenizer lives in `kodra-core/tokenizer/`:\n\n- `bpe_tokenizer.py` - `ByteLevelBPETokenizer`, byte-level BPE (vocab 4096) used by the trained checkpoints.\n- `char_tokenizer.py` - `CharTokenizer`, the phase-1 one-token-per-character tokenizer.\n- `factory.py` - builds the right tokenizer from config / checkpoint metadata.\n\nThe tokenizer artifact is embedded in the checkpoint, so serving uses exactly the tokenizer the model trained with.",
+  "what is the most important bug or risk in this codebase?":
+    "The most important risk is **reliability of the agent brain**: KodraGPT is small (~5.85M parameters, 256-token context), so it learns syntax and tool-call format but not yet reliable coding logic. Ask/Run/GitHub Fix therefore depend on external model capacity, and when that capacity is busy, answers can slow down or fail - which is why example questions answer from bundled knowledge and failures return partial findings.\n\nOther risks: free-tier hosting that sleeps with an ephemeral disk, GitHub Fix using one server-side token instead of per-user GitHub access, and email needing a verified custom domain. Scale-up path: `TOOL_TRAINING.md`, `kodra-core/ROADMAP.md`.",
+};
+export function instantAskReply(task: unknown, mode: unknown): string | null {
+  if (mode !== "ask" || typeof task !== "string") return null;
+  return INSTANT_ASK_ANSWERS[task.trim().toLowerCase()] ?? null;
+}
+
 export interface RateLimitDecision {
   allowed: boolean;
   remaining: number;

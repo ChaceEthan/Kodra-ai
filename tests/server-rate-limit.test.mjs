@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 // Run via `node --import tsx/esm --test ...` (see package.json test:server)
-const { createRateLimiter, agentRunRequiresApiKey, isInstantAskPrompt } = await import("../server-utils.ts");
+const { createRateLimiter, agentRunRequiresApiKey, isInstantAskPrompt, instantAskReply } = await import("../server-utils.ts");
 
 test("agentRunRequiresApiKey: ask is public, everything else protected", () => {
   assert.equal(agentRunRequiresApiKey("ask"), false);
@@ -38,4 +38,15 @@ test("instant Ask example prompts are rate-limit exempt", () => {
     assert.equal(isInstantAskPrompt(q), true, q);
   assert.equal(isInstantAskPrompt("fix my bug"), false);
   assert.equal(isInstantAskPrompt(undefined), false);
+});
+
+test("gateway instant Ask answers: exact chips only, ask mode only", () => {
+  for (const q of ["How does training work in this project?","Explain the agent loop architecture","Where is the tokenizer implemented?","What is the most important bug or risk in this codebase?"]) {
+    const a = instantAskReply(q, "ask");
+    assert.ok(a && a.length > 200, q);
+    assert.equal(instantAskReply(q, "run"), null);
+  }
+  assert.match(instantAskReply("Explain the agent loop architecture", "ask"), /runtime\.py/);
+  assert.equal(instantAskReply("fix my bug", "ask"), null);
+  assert.equal(instantAskReply(undefined, "ask"), null);
 });

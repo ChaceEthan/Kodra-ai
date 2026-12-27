@@ -14,6 +14,7 @@ import {
   isApiKeyAuthorized,
   agentRunRequiresApiKey,
   isInstantAskPrompt,
+  instantAskReply,
   createRateLimiter,
   isSpaRoute,
 } from "./server-utils";
@@ -346,7 +347,17 @@ async function startServer() {
   app.get("/api/auth/keys", proxyToPy);
   app.post("/api/auth/keys", proxyToPy);
   app.delete("/api/auth/keys/:keyId", proxyToPy);
-  app.post("/api/agent/run", agentRunGate, (req, res) =>
+  app.post("/api/agent/run", (req, res, next) => {
+    // Exact Ask example prompts answer in the gateway itself, before
+    // rate limit/auth/credits/provider/backend - they can never show
+    // "busy" or a generic failure (phone regression 2026-12-27).
+    const reply = instantAskReply((req.body as any)?.task, (req.body as any)?.mode);
+    if (reply !== null) {
+      res.json({ success: true, status: "completed", message: reply, final_answer: reply, steps: [], mode: "ask", provider_mode: "kodra", last_brain: null, instant: true });
+      return;
+    }
+    next();
+  }, agentRunGate, (req, res) =>
     proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS)
   );
   // Public API v1 (see API.md): per-user kodra_live_ keys are validated
