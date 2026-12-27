@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Briefcase, CalendarCheck, Camera, Check, Code2, Copy, Download, Eye, FileArchive, FileText, Film, Globe, GitPullRequest, Image as ImageIcon, LayoutDashboard, Link2, Loader2, Maximize2, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown, X } from "lucide-react";
+import { ArrowUp, Briefcase, CalendarCheck, Camera, Check, Code2, Copy, Download, Eye, FileArchive, FileText, Film, Globe, GitPullRequest, Image as ImageIcon, LayoutDashboard, Link2, Loader2, Maximize2, Mic, Square, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown, X } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
@@ -11,6 +11,7 @@ import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
 import { BUILD_CREDIT_COST, BUILD_MODE_KEY, BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, resolveBuildModePref, revealedLines, type BuildModePref } from "../buildPlan";
 import { attachmentKind, IMAGE_ACCEPT, imageAttachmentContext, imagePayloads, processImageFile, sentImages, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment, type ImagePayload } from "../attachments";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
+import { appendTranscript, speechRecognitionCtor, transcriptFromResults, voiceErrorMessage, voiceLanguage, VOICE_UNSUPPORTED_MESSAGE, type SpeechRecognitionLike } from "../voice";
 import {
   GitHubFixMessage,
   RepoAttachBar,
@@ -188,6 +189,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [fixDryRun, setFixDryRun] = useState(true);
   const [fixAutoMerge, setFixAutoMerge] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
+  // Voice input (Web Speech API): transcript lands in the composer,
+  // editable before sending. No audio is stored or uploaded.
+  const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const voiceBaseRef = useRef("");
+  const voiceFinalRef = useRef("");
+  const voiceLangRef = useRef("en-US");
+  const voiceRetriedRef = useRef(false);
   const [publishBusy, setPublishBusy] = useState<number | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [codeView, setCodeView] = useState<ReadonlySet<number>>(new Set());
@@ -303,6 +313,72 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachFixSignal]);
+
+  const stopVoice = useCallback(() => {
+    try { recognitionRef.current?.stop(); } catch { /* already stopped */ }
+  }, []);
+
+  const startVoice = useCallback((langOverride?: string) => {
+    const Ctor = speechRecognitionCtor(window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    });
+    if (!Ctor) {
+      setVoiceError(VOICE_UNSUPPORTED_MESSAGE);
+      return;
+    }
+    setVoiceError(null);
+    voiceBaseRef.current = task;
+    voiceFinalRef.current = "";
+    const lang = langOverride || voiceLanguage(navigator.language, task);
+    voiceLangRef.current = lang;
+    const recognition = new Ctor();
+    recognition.lang = lang;
+    recognition.interimResults = true;
+    recognition.continuous = true;
+    recognition.onresult = (event) => {
+      const { finalText, interimText } = transcriptFromResults(event);
+      if (finalText) voiceFinalRef.current = appendTranscript(voiceFinalRef.current, finalText);
+      const spoken = appendTranscript(voiceFinalRef.current, interimText);
+      setTask(appendTranscript(voiceBaseRef.current, spoken));
+    };
+    recognition.onerror = (event) => {
+      setListening(false);
+      // Some devices lack rw-RW: retry once in English, honestly.
+      if (event.error === "language-not-supported" &&
+          voiceLangRef.current !== "en-US" && !voiceRetriedRef.current) {
+        voiceRetriedRef.current = true;
+        setVoiceError("Kinyarwanda voice isn't available on this device - listening in English instead.");
+        window.setTimeout(() => startVoice("en-US"), 50);
+        return;
+      }
+      if (event.error !== "aborted") setVoiceError(voiceErrorMessage(event.error));
+    };
+    recognition.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+      textareaRef.current?.focus();
+    };
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setVoiceError(voiceErrorMessage(undefined));
+    }
+  }, [task]);
+
+  const toggleVoice = () => {
+    if (listening) { stopVoice(); return; }
+    voiceRetriedRef.current = false;
+    startVoice();
+  };
+
+  // Never leave the microphone running after leaving the chat.
+  useEffect(() => () => {
+    try { recognitionRef.current?.abort(); } catch { /* noop */ }
+  }, []);
 
   const append = (entry: ChatEntry) => onEntriesChange((prev) => [...prev, entry]);
 
@@ -865,6 +941,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const send = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
+    if (listening) stopVoice();
     if (fixAttached) {
       sendFix(trimmed);
       return;
@@ -1063,9 +1140,11 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                         </span>
                       </span>
                     )}
+                    {/* Attached image FIRST, large above the prompt
+                        text - like Muse - then the text bubble. */}
                     {entry.images?.map((img, n) => (
                       <img key={n} src={img.dataUrl} alt={img.name}
-                        className="w-full max-w-[85%] rounded-3xl object-cover sm:max-w-md" />
+                        className="max-h-[440px] w-auto max-w-[85%] rounded-3xl object-contain sm:max-w-lg" />
                     ))}
                     <div className="max-w-[85%] rounded-3xl bg-[#2f2f2f] px-4 py-2.5 text-white sm:max-w-[75%]">
                       <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{entry.task}</p>
@@ -1522,6 +1601,17 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               {attachError}
             </p>
           )}
+          {voiceError && !listening && (
+            <p role="alert" className="mb-2 rounded-2xl border border-amber-800/60 bg-amber-950/50 px-3.5 py-2.5 text-xs text-amber-200">
+              {voiceError}
+            </p>
+          )}
+          {listening && (
+            <p role="status" className="mb-2 flex items-center gap-2 rounded-2xl border border-red-800/60 bg-red-950/50 px-3.5 py-2.5 text-xs text-red-200">
+              <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-red-500" />
+              Listening… speak now. Tap the stop button when you finish - you can edit the text before sending.
+            </p>
+          )}
 
           <input ref={cameraRef} type="file" accept={IMAGE_ACCEPT} capture="environment" className="hidden"
             aria-label="Take a photo" onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
@@ -1538,11 +1628,11 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               {attachments.map((a) => a.kind === "image" && a.previewUrl ? (
                 <span key={a.id} className="relative block">
                   <img src={a.previewUrl} alt={a.name}
-                    className="h-28 w-28 rounded-2xl object-cover sm:h-32 sm:w-32" />
+                    className="h-36 w-36 rounded-3xl object-cover sm:h-40 sm:w-40" />
                   <button aria-label={`Remove ${a.name}`}
                     onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
                     className="absolute right-1.5 top-1.5 rounded-full bg-black/70 p-1 text-white hover:bg-black"><X className="h-3.5 w-3.5" /></button>
-                  <span className="mt-1 block max-w-28 truncate text-[11px] text-cyan-300 sm:max-w-32">{a.note}</span>
+                  <span className="mt-1 block max-w-36 truncate text-[11px] text-cyan-300 sm:max-w-40">{a.note}</span>
                 </span>
               ) : (
                 <span key={a.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 py-1 pl-1.5 pr-2 text-[11px] text-cyan-200">
@@ -1703,6 +1793,21 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 }
                 className={`max-h-40 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-[15px] text-white placeholder:text-slate-500 focus:outline-none ${mode === "build" && !currentBuild && entries.length === 0 ? "min-h-[72px]" : ""}`}
               />
+              <button
+                onClick={toggleVoice}
+                aria-label={listening ? "Stop voice input" : "Voice input - speak your message"}
+                aria-pressed={listening}
+                title={listening ? "Stop listening" : "Speak your message"}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                  listening
+                    ? "animate-pulse bg-red-500 text-white hover:bg-red-400"
+                    : "text-slate-300 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                {listening
+                  ? <Square className="h-4 w-4" aria-hidden="true" />
+                  : <Mic className="h-5 w-5" aria-hidden="true" />}
+              </button>
               <button
                 onClick={() => send(task)}
                 disabled={busy || !task.trim()}
