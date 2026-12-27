@@ -2,6 +2,12 @@
 // Audio is handled by the browser's speech service; Kodra never
 // records, stores, or uploads audio - only the transcript text the
 // user reviews in the composer is sent, when they tap Send.
+//
+// Android Chrome often answers SpeechRecognition with "not-allowed"
+// without ever showing a permission prompt. So before recognition we
+// call getUserMedia({ audio: true }), which does show the browser's
+// microphone prompt, then stop its tracks immediately - the stream
+// itself is never recorded or kept.
 
 export interface SpeechRecognitionLike {
   lang: string;
@@ -88,7 +94,7 @@ export function voiceErrorMessage(code: string | undefined): string {
   switch (code) {
     case "not-allowed":
     case "service-not-allowed":
-      return "Microphone permission was denied. Allow microphone access in your browser settings, then tap the mic again.";
+      return MIC_PERMISSION_DENIED_MESSAGE;
     case "no-speech":
       return "Kodra didn't hear anything. Tap the mic and speak close to your phone.";
     case "audio-capture":
@@ -106,3 +112,67 @@ export function voiceErrorMessage(code: string | undefined): string {
 
 export const VOICE_UNSUPPORTED_MESSAGE =
   "Voice input isn't supported in this browser yet. Try Chrome on Android, or type your message.";
+
+export const MIC_PERMISSION_DENIED_MESSAGE =
+  "Microphone permission was denied. Tap the lock icon in the address bar > Site settings > Microphone > Allow. " +
+  "Or on Android: Settings > Apps > Chrome > Permissions > Microphone > Allow. Then tap Try mic again.";
+
+export const VOICE_INSECURE_MESSAGE =
+  "Voice input needs a secure (HTTPS) page, so the microphone can't start here. Open Kodra over HTTPS, or type your message.";
+
+export interface MediaTrackLike {
+  stop: () => void;
+}
+
+export interface MediaStreamLike {
+  getTracks: () => MediaTrackLike[];
+}
+
+export interface MediaDevicesLike {
+  getUserMedia: (constraints: { audio: true }) => Promise<MediaStreamLike>;
+}
+
+export type MicPermissionResult =
+  | { ok: true }
+  | { ok: false; reason: "denied" | "insecure" | "unsupported" | "no-microphone" | "unavailable"; message: string };
+
+/** Trigger the browser microphone permission prompt before speech
+ * recognition. On success every track is stopped immediately - this
+ * only proves permission, it never records or keeps audio. */
+export async function requestMicrophonePermission(
+  mediaDevices: MediaDevicesLike | undefined | null,
+  isSecureContext: boolean | undefined,
+): Promise<MicPermissionResult> {
+  if (isSecureContext === false) {
+    return { ok: false, reason: "insecure", message: VOICE_INSECURE_MESSAGE };
+  }
+  if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
+    return { ok: false, reason: "unsupported", message: VOICE_UNSUPPORTED_MESSAGE };
+  }
+  let stream: MediaStreamLike;
+  try {
+    stream = await mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    const name = (error as { name?: string } | null)?.name || "";
+    if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
+      return { ok: false, reason: "denied", message: MIC_PERMISSION_DENIED_MESSAGE };
+    }
+    if (name === "NotFoundError" || name === "OverconstrainedError" || name === "DevicesNotFoundError") {
+      return { ok: false, reason: "no-microphone", message: voiceErrorMessage("audio-capture") };
+    }
+    if (name === "NotReadableError" || name === "TrackStartError") {
+      return {
+        ok: false,
+        reason: "unavailable",
+        message: "The microphone is busy in another app. Close it there, then tap Try mic again.",
+      };
+    }
+    return { ok: false, reason: "unavailable", message: voiceErrorMessage(undefined) };
+  }
+  try {
+    for (const track of stream.getTracks()) {
+      try { track.stop(); } catch { /* track already ended */ }
+    }
+  } catch { /* stream without tracks: nothing to release */ }
+  return { ok: true };
+}
