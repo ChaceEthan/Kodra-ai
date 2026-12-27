@@ -18,7 +18,7 @@ approves each tool call interactively):
 import os
 import re
 import threading
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from agent.context import AgentContext
 from agent.providers import ModelProvider
@@ -404,6 +404,7 @@ def run_agent_task(
     workspace: str,
     trained_checkpoint_loaded: bool = False,
     lock_wait_seconds: Optional[float] = None,
+    images: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Run one agent task and return a JSON-ready result dict.
 
@@ -412,6 +413,41 @@ def run_agent_task(
     (e.g. Gemini 503 -> fallback) can hold the lock past the moment a
     normal sequential user sends their next question.
     """
+    if images:
+        # Image attached: answer about the IMAGE only. Never run
+        # codebase tools/inspection (Isaac's screenshot was ignored
+        # and Kodra described its own workspace instead), and never
+        # serve an instant knowledge reply. Vision failure is an
+        # honest error, not a codebase fallback.
+        from agent.providers import ProviderError
+        from server.vision import IMAGE_READ_ERROR, answer_image_question
+        try:
+            answer = answer_image_question(provider, task, images)
+        except ProviderError:
+            return {
+                "success": False,
+                "status": "provider_error",
+                "message": IMAGE_READ_ERROR,
+                "final_answer": IMAGE_READ_ERROR,
+                "steps": [],
+                "mode": mode,
+                "provider_mode": "kodra",
+                "last_brain": None,
+                "vision": True,
+            }
+        answer = clean_final_answer(answer) or IMAGE_READ_ERROR
+        return {
+            "success": bool(answer) and answer != IMAGE_READ_ERROR,
+            "status": "completed" if answer != IMAGE_READ_ERROR
+                      else "provider_error",
+            "message": answer,
+            "final_answer": answer,
+            "steps": [],
+            "mode": mode,
+            "provider_mode": "kodra",
+            "last_brain": None,
+            "vision": True,
+        }
     if mode == "ask":
         known = knowledge_reply(task)
         if known is not None:

@@ -447,7 +447,17 @@ def agent_run(
     # prompts) answer instantly from bundled knowledge, free: no
     # provider call, no credit, no quota - they must never fail with
     # a generic error when external capacity is busy.
-    if req.mode == "ask":
+    from server.vision import ImageValidationError, validate_images
+    try:
+        images = validate_images(
+            [img.model_dump() if hasattr(img, "model_dump")
+             else dict(img) for img in (req.images or [])])
+    except ImageValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    # Instant replies only when no image is attached: an image
+    # question must be answered from the image, never from canned
+    # codebase knowledge.
+    if req.mode == "ask" and not images:
         reply = greeting_reply(req.task) or knowledge_reply(req.task)
         if reply is not None:
             return {
@@ -497,11 +507,17 @@ def agent_run(
             metered,
             workspace,
             trained_checkpoint_loaded=state.trained_checkpoint_loaded,
+            images=images or None,
         )
     except AgentBusyError as e:
         _settle_app_credits(meter_user, action, 0.0, refund=True)
         raise HTTPException(status_code=409, detail=str(e))
-    credits = _settle_app_credits(meter_user, action, metered.cost_usd)
+    # Vision failure: honest error, credits refunded (no codebase
+    # fallback answer was produced).
+    vision_failed = bool(images) and not result.get("success")
+    credits = _settle_app_credits(
+        meter_user, action, 0.0 if vision_failed else metered.cost_usd,
+        refund=vision_failed)
     if credits is not None:
         result["credits"] = credits
     return result
@@ -616,6 +632,11 @@ def build_generate(
             status_code=422,
             detail="Describe the website or app you want Kodra to "
                    "build (up to 12,000 characters).")
+    from server.vision import ImageValidationError, validate_images
+    try:
+        build_images = validate_images(payload.get("images"))
+    except ImageValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     user = _session_user(request)
     storage = _get_storage()
     current_html = payload.get("current_html")
@@ -689,6 +710,28 @@ def build_generate(
 
     try:
         metered = MeteringProvider(build_provider())
+        if build_images:
+            # Design reference: vision description step first; the
+            # description joins the prompt, image bytes are not
+            # stored. Failure is honest - never build blind and
+            # claim the reference was used.
+            from server.vision import (IMAGE_READ_ERROR,
+                                       describe_images_for_build)
+            try:
+                description = describe_images_for_build(
+                    metered, build_images)
+            except ProviderError:
+                _finish_job("failed", error="image unreadable")
+                _record_outcome(False)
+                _settle_app_credits(meter_user, "build", 0.0,
+                                    refund=True)
+                raise HTTPException(status_code=503,
+                                    detail=IMAGE_READ_ERROR)
+            if description:
+                prompt = (prompt + "\n\n[Design reference image "
+                          "description - match this layout/style, do "
+                          "not copy branding:\n" + description[:3000]
+                          + "]")
         result = generate_build(metered, prompt, current_html, memory)
     except ProviderError as e:
         _finish_job("failed", error="provider busy")

@@ -246,3 +246,39 @@ export function securityHeadersFor(pathname: string): Record<string, string> {
   }
   return headers;
 }
+
+// --- Image attachments (PR #91): real vision, validated at the
+// gateway before proxying. Mirrors kodra-core/server/vision.py:
+// png/jpeg/webp only, max 3 images, max 4 MB decoded each. Base64
+// is forwarded for the request only, never logged or stored here.
+export const MAX_IMAGE_ATTACHMENTS = 3;
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+export function validateImageAttachments(body: unknown): string | null {
+  const images = (body as any)?.images;
+  if (images === undefined || images === null) return null;
+  if (!Array.isArray(images)) return "Attached images were malformed.";
+  if (images.length > MAX_IMAGE_ATTACHMENTS)
+    return `Attach at most ${MAX_IMAGE_ATTACHMENTS} images per message.`;
+  for (const img of images) {
+    const name = typeof img?.name === "string" && img.name ? img.name.slice(0, 120) : "image";
+    const mime = String(img?.mime_type || img?.type || "").toLowerCase();
+    const normalized = mime === "image/jpg" ? "image/jpeg" : mime;
+    if (!IMAGE_MIME_TYPES.has(normalized))
+      return `${name}: only PNG, JPG or WebP images can be read.`;
+    const data = typeof img?.data === "string" ? img.data : "";
+    const b64 = data.startsWith("data:") ? data.slice(data.indexOf(",") + 1) : data;
+    if (!b64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64))
+      return `${name}: image data is missing or malformed.`;
+    const decodedBytes = Math.floor((b64.length * 3) / 4);
+    if (decodedBytes > MAX_IMAGE_BYTES)
+      return `${name} is larger than 4 MB - attach a smaller image.`;
+  }
+  return null;
+}
+
+export function hasImageAttachments(body: unknown): boolean {
+  const images = (body as any)?.images;
+  return Array.isArray(images) && images.length > 0;
+}

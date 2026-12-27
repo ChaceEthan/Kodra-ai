@@ -18,6 +18,8 @@ import {
   createRateLimiter,
   isSpaRoute,
   securityHeadersFor,
+  validateImageAttachments,
+  hasImageAttachments,
 } from "./server-utils";
 
 // This file lives at the repository root, so resolve paths relative to it
@@ -95,7 +97,7 @@ async function startServer() {
 
   app.use(
     express.json({
-      limit: "10mb",
+      limit: "20mb", // 3 images x 4 MB base64 + prompt
       verify: (req: any, _res, buf) => {
         req.rawBody = buf;
       },
@@ -193,7 +195,8 @@ async function startServer() {
       return;
     }
     // Instant knowledge prompts spend no provider quota: never rate-limit.
-    if (isInstantAskPrompt((req.body as any)?.task)) { next(); return; }
+    if (!hasImageAttachments(req.body) &&
+        isInstantAskPrompt((req.body as any)?.task)) { next(); return; }
     const decision = askRateLimiter.check(req.ip || req.socket.remoteAddress || "unknown");
     if (!decision.allowed) {
       res.setHeader("Retry-After", String(Math.ceil(decision.retryAfterMs / 1000)));
@@ -342,6 +345,11 @@ async function startServer() {
   // same per-IP hourly limiter as public Ask guards anonymous use;
   // logged-in users are credit-metered by the backend.
   app.post("/api/build/generate", (req, res, next) => {
+    const imageError = validateImageAttachments(req.body);
+    if (imageError) {
+      res.status(422).json({ success: false, error: imageError });
+      return;
+    }
     const decision = askRateLimiter.check(req.ip || req.socket.remoteAddress || "unknown");
     if (!decision.allowed) {
       res.setHeader("Retry-After", String(Math.ceil(decision.retryAfterMs / 1000)));
@@ -423,7 +431,16 @@ async function startServer() {
     // Exact Ask example prompts answer in the gateway itself, before
     // rate limit/auth/credits/provider/backend - they can never show
     // "busy" or a generic failure (phone regression 2026-12-27).
-    const reply = instantAskReply((req.body as any)?.task, (req.body as any)?.mode);
+    const imageError = validateImageAttachments(req.body);
+    if (imageError) {
+      res.status(422).json({ success: false, error: imageError });
+      return;
+    }
+    // Image attached: never an instant/canned answer - the backend
+    // must answer from the image itself.
+    const reply = hasImageAttachments(req.body)
+      ? null
+      : instantAskReply((req.body as any)?.task, (req.body as any)?.mode);
     if (reply !== null) {
       res.json({ success: true, status: "completed", message: reply, final_answer: reply, steps: [], mode: "ask", provider_mode: "kodra", last_brain: null, instant: true });
       return;

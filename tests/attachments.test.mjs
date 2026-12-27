@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 
 const { attachmentKind, validateAttachment, textAttachmentContext,
         imageAttachmentContext, listZipEntries, zipAttachmentContext,
-        isValidReferenceUrl } = await import("../src/attachments.ts");
+        isValidReferenceUrl, imagePayloads } =
+  await import("../src/attachments.ts");
+const { validateImageAttachments, hasImageAttachments } =
+  await import("../server-utils.ts");
 const { blueprintFromPrompt, resolveBuildModePref, BUILD_CREDIT_COST } =
   await import("../src/buildPlan.ts");
 
@@ -43,7 +46,19 @@ test("attachment validation is honest about unsupported files", () => {
   assert.match(textAttachmentContext("a.txt", "x".repeat(9000)),
                /truncated for context/);
   assert.match(imageAttachmentContext("design.png"),
-               /cannot view image pixels/);
+               /read the attached image/);
+  // PR #91 vision limits: png/jpg/webp, max 3, 4 MB.
+  assert.equal(validateAttachment("s.png", "image/png", 3_000_000, 0, 0), null);
+  assert.match(validateAttachment("s.png", "image/png", 5_000_000, 0, 0),
+               /larger than 4 MB/);
+  assert.match(validateAttachment("s.gif", "image/gif", 100, 0, 0),
+               /only PNG, JPG or WebP/);
+  assert.match(validateAttachment("s.png", "image/png", 100, 3, 3),
+               /at most 3 images/);
+  assert.deepEqual(imagePayloads([
+    { kind: "image", name: "s.png", mimeType: "image/png", imageData: "AAA" },
+    { kind: "text", name: "a.txt" },
+  ]), [{ name: "s.png", mime_type: "image/png", data: "AAA" }]);
   assert.equal(isValidReferenceUrl("https://example.com"), true);
   assert.equal(isValidReferenceUrl("javascript:alert(1)"), false);
 });
@@ -86,4 +101,24 @@ test("zip listing reads central directory, rejects traversal", () => {
   assert.deepEqual(listZipEntries(all.buffer), ["index.html"]);
   assert.deepEqual(listZipEntries(new ArrayBuffer(10)), []);
   assert.match(zipAttachmentContext("x.zip", []), /could not list/);
+});
+
+test("gateway image validation mirrors backend vision rules", () => {
+  const png = { name: "s.png", mime_type: "image/png", data: "iVBORw0KGgo=" };
+  assert.equal(validateImageAttachments({ images: [png] }), null);
+  assert.equal(validateImageAttachments({}), null);
+  assert.equal(hasImageAttachments({ images: [png] }), true);
+  assert.equal(hasImageAttachments({ images: [] }), false);
+  assert.match(validateImageAttachments({ images: [png, png, png, png] }),
+               /at most 3 images/);
+  assert.match(validateImageAttachments(
+    { images: [{ name: "a.gif", mime_type: "image/gif", data: "AAA" }] }),
+    /only PNG, JPG or WebP/);
+  assert.match(validateImageAttachments(
+    { images: [{ name: "a.png", mime_type: "image/png", data: "!!!" }] }),
+    /malformed/);
+  assert.match(validateImageAttachments(
+    { images: [{ name: "a.png", mime_type: "image/png",
+                 data: "A".repeat(6_000_000) }] }),
+    /larger than 4 MB/);
 });

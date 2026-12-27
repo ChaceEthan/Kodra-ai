@@ -9,7 +9,7 @@ import { projectSlug, projectZip, splitProject, type BackendPackage } from "../p
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
 import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
 import { BUILD_CREDIT_COST, BUILD_MODE_KEY, BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, resolveBuildModePref, revealedLines, type BuildModePref } from "../buildPlan";
-import { attachmentKind, imageAttachmentContext, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment } from "../attachments";
+import { attachmentKind, fileToBase64, imageAttachmentContext, imagePayloads, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment, type ImagePayload } from "../attachments";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
   GitHubFixMessage,
@@ -168,6 +168,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     try { window.localStorage.setItem(BUILD_MODE_KEY, pref); } catch { /* private mode */ }
   };
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  // Plan First: image payloads waiting for Allow, by entry index.
+  const buildImagesRef = useRef<Map<number, ImagePayload[]>>(new Map());
   const [websiteRef, setWebsiteRef] = useState("");
   const cameraRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
@@ -470,8 +472,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const addAttachmentFiles = async (files: FileList | null) => {
     if (!files?.length) return;
     setToolsOpen(false);
+    let imageCount = attachments.filter((a) => a.kind === "image").length;
+    let totalCount = attachments.length;
     for (const file of Array.from(files)) {
-      const error = validateAttachment(file.name, file.type, file.size, attachments.length);
+      const error = validateAttachment(file.name, file.type, file.size, totalCount, imageCount);
       if (error) { setAttachError(error); continue; }
       setAttachError(null);
       const kind = attachmentKind(file.name, file.type);
@@ -479,11 +483,16 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                      size: file.size };
       try {
         if (kind === "image") {
+          const imageData = await fileToBase64(file);
+          imageCount += 1; totalCount += 1;
           setAttachments((prev) => [...prev, { ...base, kind,
             previewUrl: URL.createObjectURL(file),
+            imageData,
+            mimeType: file.type === "image/jpg" ? "image/jpeg" : file.type,
             context: imageAttachmentContext(file.name),
-            note: "Design reference (Kodra can't view pixels yet)" }]);
+            note: "Kodra will read this image" }]);
         } else if (kind === "zip") {
+          totalCount += 1;
           const entriesList = listZipEntries(await file.arrayBuffer());
           setAttachments((prev) => [...prev, { ...base, kind,
             context: zipAttachmentContext(file.name, entriesList),
@@ -491,6 +500,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               ? `${entriesList.length} files listed (not extracted)`
               : "Could not list contents" }]);
         } else {
+          totalCount += 1;
           const text = await file.text();
           setAttachments((prev) => [...prev, { ...base, kind: "text",
             context: textAttachmentContext(file.name, text),
@@ -521,11 +531,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const attachmentSuffix = () => attachments.length
     ? `\n📎 ${attachments.map((a) => a.name).join(", ")}` : "";
 
-  const sendBuild = (raw: string, display?: string) => {
+  const sendBuild = (raw: string, display?: string, images: ImagePayload[] = []) => {
     const trimmed = buildStyle !== "auto" && !/design style:/i.test(raw)
       ? `${raw} Design style: ${buildStyle}.` : raw;
     const plan = planFromPrompt(trimmed, !!currentBuild);
     const index = entries.length;
+    if (images.length) buildImagesRef.current.set(index, images);
     const auto = buildModePref === "auto";
     append({
       task: display || trimmed, mode: "build",
@@ -541,7 +552,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     }, 60);
     // Auto Build: no Allow click - credit cost was shown in the
     // composer before sending. Plan First waits for Allow.
-    if (auto) runBuild(index, trimmed, false);
+    if (auto) runBuild(index, trimmed, false, images);
   };
 
   const editBuildPlan = (index: number) => {
@@ -575,7 +586,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const allowBuild = (index: number) => {
     const entry = entries[index];
     if (!entry?.buildPlan || entry.buildPlan.status !== "plan") return;
-    runBuild(index, entry.task, !!entry.buildPlan.fresh);
+    runBuild(index, entry.task, !!entry.buildPlan.fresh, buildImagesRef.current.get(index) || []);
   };
 
   // Busy/failed build: one-tap Retry resends the SAME prompt
@@ -593,7 +604,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     runBuild(index, entry.task, true);
   };
 
-  const runBuild = (index: number, trimmed: string, fresh: boolean) => {
+  const runBuild = (index: number, trimmed: string, fresh: boolean, images: ImagePayload[] = []) => {
     stickToBottomRef.current = false;
     entryRefs.current.get(index)?.scrollIntoView({ block: "start", behavior: "smooth" });
     onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
@@ -608,6 +619,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt: trimmed,
+        images: images.length ? images : undefined,
         project_id: fresh ? null : currentBuild?.projectId || null,
         current_html: fresh ? null : currentBuild?.html || null,
       }),
@@ -851,12 +863,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     if (mode === "build") {
       const ctx = attachmentContext();
       const display = trimmed + attachmentSuffix();
+      const images = imagePayloads(attachments);
       setAttachments([]);
-      sendBuild(trimmed + ctx, display);
+      sendBuild(trimmed + ctx, display, images);
       return;
     }
     const entryMode = mode;
     const askDisplay = trimmed + attachmentSuffix();
+    const askImages = imagePayloads(attachments);
+    const askContext = attachmentContext();
     setAttachments([]);
     stickToBottomRef.current = true;
     setLoading(true);
@@ -867,9 +882,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          task: trimmed + attachmentContext(),
+          task: trimmed + askContext,
           mode: entryMode,
           approve_mutations: false,
+          images: askImages.length ? askImages : undefined,
         }),
       });
     // One retry on 409 (another run briefly holding the server lock,
@@ -1491,9 +1507,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             </p>
           )}
 
-          <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden"
+          <input ref={cameraRef} type="file" accept="image/png,image/jpeg,image/webp" capture="environment" className="hidden"
             aria-label="Take a photo" onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
-          <input ref={photoRef} type="file" accept="image/*" multiple className="hidden"
+          <input ref={photoRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden"
             aria-label="Photo gallery" onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
           <input ref={filesRef} type="file" multiple className="hidden"
             aria-label="Upload files"
@@ -1506,7 +1522,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               {attachments.map((a) => (
                 <span key={a.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 py-1 pl-1.5 pr-2 text-[11px] text-cyan-200">
                   {a.previewUrl
-                    ? <img src={a.previewUrl} alt="" className="h-5 w-5 rounded-full object-cover" />
+                    ? <img src={a.previewUrl} alt="" className="h-10 w-10 rounded-lg object-cover" />
                     : <FileText className="h-3.5 w-3.5 shrink-0" />}
                   <span className="max-w-[180px] truncate">{a.name}</span>
                   <span className="hidden text-cyan-400/70 sm:inline">{a.note}</span>
@@ -1545,9 +1561,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                   </p>
                   <ul className="pb-1">
                     {[
-                      { label: "Camera", hint: "Take a photo (design reference)", icon: Camera,
+                      { label: "Camera", hint: "Take a photo (Kodra reads it)", icon: Camera,
                         onClick: () => cameraRef.current?.click() },
-                      { label: "Photo gallery", hint: "Screenshot or design reference image", icon: ImageIcon,
+                      { label: "Photo gallery", hint: "Screenshot or design reference (PNG/JPG/WebP, max 3, 4 MB)", icon: ImageIcon,
                         onClick: () => photoRef.current?.click() },
                       { label: "Upload files", hint: "Documents, code, CSV, JSON (text is read)", icon: FileText,
                         onClick: () => filesRef.current?.click() },

@@ -1,7 +1,8 @@
-// Attachment centre (PR #90). Honest scope: text-like files are
+// Attachment centre (PR #90, vision PR #91). Text-like files are
 // read in the browser and appended to the prompt context; images
-// are previewed and named (Kodra has no vision model wired into
-// Build, so we never claim to "see" them); ZIP archives are listed
+// (PNG/JPG/WebP, max 3, 4 MB each) are sent as base64 for this
+// request only and read by a vision model server-side - Ask answers
+// about the image, Build uses it as a design reference. ZIP archives are listed
 // (central directory) but not extracted/executed; PDFs and other
 // binaries get a clear unsupported error instead of fake parsing.
 
@@ -11,6 +12,10 @@ export interface Attachment {
   kind: "image" | "text" | "zip" | "reference";
   size: number;
   previewUrl?: string;
+  /** Base64 image bytes (image kind only), sent with the message
+   * and never stored. */
+  imageData?: string;
+  mimeType?: string;
   /** Text appended to the prompt context sent to Kodra. */
   context: string;
   note: string;
@@ -18,6 +23,9 @@ export interface Attachment {
 
 export const MAX_ATTACHMENT_BYTES = 2_000_000;
 export const MAX_ATTACHMENTS = 5;
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+export const MAX_IMAGES = 3;
+export const IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_CONTEXT_CHARS = 6000;
 
 const TEXT_EXT = /\.(txt|md|markdown|json|csv|tsv|html?|css|m?js|tsx?|jsx|py|rb|go|rs|java|php|sql|ya?ml|toml|xml|env\.example|gitignore|sh)$/i;
@@ -32,9 +40,20 @@ export function attachmentKind(name: string, type: string):
 
 export function validateAttachment(
   name: string, type: string, size: number, currentCount: number,
+  currentImageCount = 0,
 ): string | null {
   if (currentCount >= MAX_ATTACHMENTS)
     return `Up to ${MAX_ATTACHMENTS} attachments per message.`;
+  if (attachmentKind(name, type) === "image") {
+    const mime = type === "image/jpg" ? "image/jpeg" : type;
+    if (!IMAGE_MIME_TYPES.includes(mime))
+      return `${name}: only PNG, JPG or WebP images can be read.`;
+    if (currentImageCount >= MAX_IMAGES)
+      return `Attach at most ${MAX_IMAGES} images per message.`;
+    if (size > MAX_IMAGE_BYTES)
+      return `${name} is larger than 4 MB - attach a smaller image.`;
+    return null;
+  }
   if (size > MAX_ATTACHMENT_BYTES)
     return `${name} is larger than 2 MB - attach a smaller file.`;
   if (attachmentKind(name, type) === "unsupported")
@@ -51,10 +70,35 @@ export function textAttachmentContext(name: string, text: string): string {
 }
 
 export function imageAttachmentContext(name: string): string {
-  return `\n\n[Attached image: ${name} - design reference. ` +
-    `Kodra Build cannot view image pixels yet; use the file name ` +
-    `and the user's description, and say so if layout details ` +
-    `are needed.]`;
+  // The image bytes travel separately (images[] in the request);
+  // this note only names it in the prompt text.
+  return `\n\n[Attached image: ${name} - read the attached image ` +
+    `itself and answer about what is visible in it.]`;
+}
+
+/** File -> raw base64 (no data: prefix) for the images[] payload. */
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("read failed"));
+    reader.onload = () => {
+      const url = String(reader.result || "");
+      resolve(url.slice(url.indexOf(",") + 1));
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export interface ImagePayload {
+  name: string;
+  mime_type: string;
+  data: string;
+}
+
+export function imagePayloads(attachments: Attachment[]): ImagePayload[] {
+  return attachments
+    .filter((a) => a.kind === "image" && a.imageData && a.mimeType)
+    .map((a) => ({ name: a.name, mime_type: a.mimeType!, data: a.imageData! }));
 }
 
 /** List file names in a ZIP from its central directory (no
