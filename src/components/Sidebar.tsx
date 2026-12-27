@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, ChevronUp, Code2, Copy, FolderOpen, Globe, GitPullRequest, HelpCircle, LayoutGrid, LogIn, LogOut, MessageSquarePlus, Pencil, Search, Settings, Trash2, Upload, User, X } from "lucide-react";
 import { apiFetch } from "../api";
 import { planLabel, type KodraUser } from "../account";
-import { visibleTools, type BillingSection } from "../tools";
+import type { BillingSection } from "../tools";
 import { KodraLogo } from "./KodraLogo";
 import type { Conversation } from "../conversations";
 

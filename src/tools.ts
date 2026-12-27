@@ -23,12 +23,13 @@ export interface ToolDef {
 }
 
 /**
- * Non-chat features reachable from the sidebar / + menu.
+ * Non-chat features. Internal tools are reachable only from
+ * Settings > Developer (admin); never from the composer + menu.
  * GitHub Fix is not a tool page: it lives in the chat (repo chip attached
  * above the composer via the + menu / sidebar entry).
  */
 export const TOOLS: ToolDef[] = [
-  { id: "generation", label: "Code Completion", hint: "KodraGPT completes code", icon: Code2 },
+  { id: "generation", label: "Code Completion", hint: "KodraGPT completes code", icon: Code2, developerOnly: true },
   { id: "billing", label: "Billing", hint: "Kodra app subscription", icon: CreditCard },
   { id: "api", label: "API", hint: "API billing, keys, quota", icon: KeyRound },
   { id: "overview", label: "Model Architecture", hint: "Layers, params, config", icon: Cpu, developerOnly: true },
