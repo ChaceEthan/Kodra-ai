@@ -8,8 +8,12 @@ production, JSON file locally).
 """
 import html as _html
 import logging
+import os
 import re
 import secrets
+import shutil
+import subprocess
+import tempfile
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -71,6 +75,16 @@ streaming/shop/social app where users expect it):
   Favorite) behind login with a friendly prompt. Favorites/watchlist
   per user when relevant.
 - Label it subtly as demo account stored on this device.
+
+STATIC CONTENT FIRST (critical):
+- Render the sample data in static HTML too: hero, cards/items,
+  articles, prices and headings must be real HTML in the document,
+  NOT created only by JavaScript. If JS fails, the page must still
+  show the full content. JS then enhances (search/filter/modal/
+  auth) and may re-render from the same data.
+- Never ship an empty <main> or a page that is only header +
+  search + footer. Every section the user asked for appears in
+  the static HTML with its sample items visible.
 
 RULES:
 - Forms: onsubmit preventDefault, never navigate/submit anywhere.
@@ -167,6 +181,131 @@ def _is_complete(text: str) -> bool:
     return bool(text) and "</html>" in text.lower()
 
 
+def _visible_text(fragment: str) -> str:
+    """Text a visitor sees without JS: drop script/style/comments,
+    strip tags, unescape, collapse whitespace."""
+    text = re.sub(r"<!--.*?-->", " ", fragment, flags=re.S)
+    text = re.sub(r"<(script|style)\b.*?</\1>", " ", text,
+                  flags=re.I | re.S)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", _html.unescape(text)).strip()
+
+
+def _main_visible_text(doc: str) -> str:
+    """Visible text outside header/footer/nav - the page body.
+    Isaac's broken Zira Movies was header + search + footer only."""
+    body = doc
+    match = re.search(r"<body\b[^>]*>(.*)</body>", doc, re.I | re.S)
+    if match:
+        body = match.group(1)
+    main = re.search(r"<main\b[^>]*>(.*?)</main>", body, re.I | re.S)
+    if main:
+        return _visible_text(main.group(1))
+    stripped = re.sub(r"<(header|footer|nav)\b.*?</\1>", " ", body,
+                      flags=re.I | re.S)
+    return _visible_text(stripped)
+
+
+def _js_syntax_ok(doc: str) -> bool:
+    """Syntax-check inline scripts with node --check when node is
+    available (it is in the Docker image); otherwise fall back to a
+    bracket-balance scan. A JS syntax error = blank JS-rendered
+    page, which is exactly the failure this gate exists to catch."""
+    scripts = [s for attrs, s in re.findall(
+        r"<script\b([^>]*)>(.*?)</script>", doc, re.I | re.S)
+        if "src=" not in attrs.lower() and s.strip()]
+    if not scripts:
+        return True
+    node = shutil.which("node")
+    if node:
+        for script in scripts:
+            path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                        "w", suffix=".js", delete=False,
+                        encoding="utf-8") as fh:
+                    fh.write(script)
+                    path = fh.name
+                proc = subprocess.run(
+                    [node, "--check", path], capture_output=True,
+                    timeout=5)
+                if proc.returncode != 0:
+                    return False
+            except Exception:
+                return True  # checker unavailable: don't block builds
+            finally:
+                if path:
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
+        return True
+    joined = "\n".join(scripts)
+    joined = re.sub(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\""
+                    r"|`(?:\\.|[^`\\])*`", "''", joined)
+    pairs = {")": "(", "]": "[", "}": "{"}
+    stack: List[str] = []
+    for ch in joined:
+        if ch in "([{":
+            stack.append(ch)
+        elif ch in pairs:
+            if not stack or stack.pop() != pairs[ch]:
+                return False
+    return not stack
+
+
+_CATALOG_RE = re.compile(
+    r"movie|film|stream|shop|store|product|catalog|blog|news|"
+    r"restaurant|menu|gallery|portfolio|listing|hotel|recipe", re.I)
+
+
+def validate_build_html(doc: str, prompt: str = "") -> List[str]:
+    """Quality gate: [] means usable. Catches the empty-body /
+    JS-broken / feature-missing documents that used to be saved
+    and published as success (Isaac 2026-12-27 Zira Movies)."""
+    problems: List[str] = []
+    low = doc.lower()
+    visible = _visible_text(doc)
+    main_text = _main_visible_text(doc)
+    if len(main_text) < 150:
+        problems.append(
+            "empty main content (%d visible chars outside "
+            "header/footer)" % len(main_text))
+    if len(visible) < 300:
+        problems.append("too little visible content (%d chars)"
+                        % len(visible))
+    if not _js_syntax_ok(doc):
+        problems.append("inline JavaScript has a syntax error")
+    p = (prompt or "").lower()
+    if re.search(r"log ?in|sign ?up|register|account", p):
+        if not re.search(r"log ?in|sign ?in|kwinjira", low):
+            problems.append("login requested but missing")
+        if not re.search(r"sign ?up|register|create account", low):
+            problems.append("sign up requested but missing")
+        if not re.search(r"log ?out|sign ?out", low):
+            problems.append("log out requested but missing")
+    if _CATALOG_RE.search(p):
+        items = len(re.findall(
+            r"<article\b|<li\b|class=\"[^\"]*"
+            r"(?:card|item|movie|product|post|dish)", low))
+        images = low.count("<img")
+        headings = len(re.findall(r"<h[234]\b", low))
+        if max(items, images, headings) < 6:
+            problems.append(
+                "catalog requested but only %d static items "
+                "(need 6+ cards/items in HTML, not JS-only)"
+                % max(items, images, headings))
+    if "search" in p and "search" not in low:
+        problems.append("search requested but missing")
+    if re.search(r"watch|video|stream|trailer", p) \
+            and "<video" not in low:
+        problems.append("video/watch requested but no <video>")
+    if re.search(r"contact form|booking form|form\b", p) \
+            and "<form" not in low:
+        problems.append("form requested but missing")
+    return problems
+
+
 def title_from_html(doc: str, fallback: str = "My Kodra project") -> str:
     match = re.search(r"<title[^>]*>(.*?)</title>", doc, re.I | re.S)
     if match:
@@ -187,8 +326,11 @@ def generate_build(provider, prompt: str,
     salvage or raise BuildFailed with an honest busy message."""
     salvage: Optional[str] = None
     last_reason = "no attempt"
-    for attempt, system in enumerate(
-            (SYSTEM_PROMPT, SYSTEM_PROMPT + COMPACT_SUFFIX)):
+    quality_note = ""
+    saw_busy_failure = False
+    for attempt in range(2):
+        system = SYSTEM_PROMPT if attempt == 0 else (
+            SYSTEM_PROMPT + COMPACT_SUFFIX + quality_note)
         try:
             text = provider.complete(
                 system, build_messages(prompt, current_html))
@@ -198,24 +340,42 @@ def generate_build(provider, prompt: str,
                         attempt + 1, last_reason)
             continue
         doc = extract_html(text)
-        if doc is not None and _is_complete(text):
+        if doc is None:
+            last_reason = "no usable html (%d chars)" % len(text or "")
+            log.warning("kodra build attempt=%d incomplete reason=%s",
+                        attempt + 1, last_reason)
+            continue
+        problems = validate_build_html(doc, prompt)
+        if not problems and _is_complete(text):
             if attempt:
                 log.warning("kodra build recovered on compact retry")
             return {"title": title_from_html(doc), "html": doc}
-        if doc is not None:
+        if problems:
+            # Broken/empty document: never save/publish it as
+            # success. Retry compact with the problems named.
+            saw_busy_failure = True
+            last_reason = "quality gate: " + "; ".join(problems)
+            quality_note = (
+                "\nQUALITY FIX: the previous attempt was rejected: "
+                + "; ".join(problems)
+                + ". Render all sample items as static HTML, keep "
+                "the JavaScript valid, and include every requested "
+                "feature visibly in the page body.")
+        else:
+            # Truncated but passes the gate: keep as salvage while
+            # the compact retry tries for a complete document.
             salvage = doc
             last_reason = "truncated document salvaged (%d chars)" % len(doc)
-        else:
-            last_reason = "no usable html (%d chars)" % len(text or "")
         log.warning("kodra build attempt=%d incomplete reason=%s",
                     attempt + 1, last_reason)
     if salvage is not None:
         log.warning("kodra build returning salvaged document")
         return {"title": title_from_html(salvage), "html": salvage}
     log.warning("kodra build failed after retry reason=%s", last_reason)
-    busy = any(k in last_reason.lower() for k in (
+    busy = saw_busy_failure or any(k in last_reason.lower() for k in (
         "timeout", "timed out", "429", "503", "quota", "busy",
-        "truncated", "empty", "unavailable", "overloaded", "error"))
+        "truncated", "empty", "unavailable", "overloaded", "error",
+        "quality gate"))
     raise BuildFailed("busy" if busy else "invalid")
 
 

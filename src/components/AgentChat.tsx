@@ -6,7 +6,7 @@ import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
 import { projectSlug, projectZip, splitProject } from "../projectZip";
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
-import { BUILD_STEPS, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, revealedLines } from "../buildPlan";
+import { BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, revealedLines } from "../buildPlan";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
   GitHubFixMessage,
@@ -64,6 +64,8 @@ export interface ChatEntry {
     status: "plan" | "building" | "revealing";
     startedAt?: number;
     pendingBuild?: BuildProjectState;
+    /** Rebuild from scratch: do not send the broken current HTML. */
+    fresh?: boolean;
   };
 }
 
@@ -398,6 +400,24 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     window.setTimeout(() => textareaRef.current?.focus(), 60);
   };
 
+  // Preview self-check failed: rebuild the same prompt from
+  // scratch (never iterate on the broken HTML), plan + Allow again.
+  const rebuildBuild = (index: number) => {
+    const prompt = entries[index]?.task || "";
+    if (!prompt || prompt.startsWith("Open project:")) return;
+    const plan = planFromPrompt(prompt, false);
+    const newIndex = entries.length;
+    append({
+      task: prompt, mode: "build",
+      buildPlan: { title: plan.title, features: plan.features,
+                   status: "plan", fresh: true },
+    });
+    window.setTimeout(() => {
+      stickToBottomRef.current = false;
+      entryRefs.current.get(newIndex)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    }, 60);
+  };
+
   const allowBuild = (index: number) => {
     const entry = entries[index];
     if (!entry?.buildPlan || entry.buildPlan.status !== "plan") return;
@@ -413,8 +433,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt: trimmed,
-        project_id: currentBuild?.projectId || null,
-        current_html: currentBuild?.html || null,
+        project_id: entry.buildPlan.fresh ? null : currentBuild?.projectId || null,
+        current_html: entry.buildPlan.fresh ? null : currentBuild?.html || null,
       }),
     })
       .then(async (res) => {
@@ -430,7 +450,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         const build: BuildProjectState = {
           title: data.title || "My Kodra project",
           html: data.html,
-          projectId: data.project?.id || currentBuild?.projectId || null,
+          projectId: data.project?.id || (entry.buildPlan?.fresh ? null : currentBuild?.projectId) || null,
           saved: !!data.saved,
           message: data.message,
           published: !!data.project?.published,
@@ -725,6 +745,18 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                                 disabled={publishBusy === i}
                                 className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-400 hover:text-white disabled:opacity-60">
                                 Unpublish
+                              </button>
+                            </div>
+                          )}
+                          {buildLooksIncomplete(entry.build.html) && (
+                            <div className="flex flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5">
+                              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" />
+                              <span className="min-w-0 flex-1 text-xs text-amber-200">
+                                This build looks incomplete - the page body is empty.
+                              </span>
+                              <button onClick={() => rebuildBuild(i)}
+                                className="rounded-full bg-amber-500 px-3 py-1 text-[11px] font-semibold text-black hover:bg-amber-400">
+                                Rebuild
                               </button>
                             </div>
                           )}

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { planFromPrompt, buildStepIndex, formatElapsed, revealedLines, codeRevealUnits } =
+const { planFromPrompt, buildStepIndex, formatElapsed, revealedLines, codeRevealUnits, buildLooksIncomplete } =
   await import("../src/buildPlan.ts");
 
 // Isaac 2026-12-27: Allow plan card, generating steps, code reveal.
@@ -33,6 +33,22 @@ test("code reveal is progressive and completes", () => {
   assert.ok(mid > 0 && mid < 500);
   assert.equal(revealedLines(500, 60000), 500);
   assert.equal(revealedLines(0, 1000), 0);
+});
+
+// Isaac 2026-12-27: published Zira Movies was header + search +
+// footer, body empty - preview must flag it and offer Rebuild.
+test("preview self-check flags empty body, passes rich static page", () => {
+  const empty = `<!DOCTYPE html><html><body>
+    <header><h1>ZIRA MOVIES</h1><input placeholder="Search movies"></header>
+    <main id="app"></main>
+    <footer>© 2025 Zira Movies. Demo streaming platform stored locally.</footer>
+    <script>renderMovies(movies)</script></body></html>`;
+  assert.equal(buildLooksIncomplete(empty), true);
+  assert.equal(buildLooksIncomplete(""), true);
+  const rich = `<!DOCTYPE html><html><body><header><h1>Zira</h1></header>
+    <main><h2>Trending now</h2>${"<article><h3>Movie</h3><p>A great film with a full description for viewers.</p></article>".repeat(6)}</main>
+    <footer>Zira</footer></body></html>`;
+  assert.equal(buildLooksIncomplete(rich), false);
 });
 
 test("reveal units chunk few-long-line html", () => {

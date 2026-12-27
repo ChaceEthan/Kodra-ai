@@ -10,14 +10,40 @@ from agent.providers import ScriptedProvider  # noqa: E402
 from server.build_api import (  # noqa: E402
     PUBLIC_SITE_CSP, SLUG_RE, BuildFailed, build_messages,
     extract_html, generate_build, new_project, public_project,
-    publish_project, title_from_html,
+    publish_project, title_from_html, validate_build_html,
     unpublish_project)
 from server.storage import JsonStorage  # noqa: E402
 from server.usage_meter import ACTION_CREDITS  # noqa: E402
 
+_CARDS = "".join(
+    "<article class=\"card\"><h3>Story %d</h3>"
+    "<p>Full match report and analysis for story %d with goals, "
+    "lineups and reactions from fans around the world.</p></article>"
+    % (n, n) for n in range(1, 9))
 DOC = ("<!DOCTYPE html><html><head><title>Umupira News</title></head>"
-       "<body><h1>Amakuru</h1><script>console.log(1)</script>"
+       "<body><header><h1>Amakuru</h1>"
+       "<input type=\"search\" placeholder=\"Search\">"
+       "<button>Log in</button><button>Sign up</button>"
+       "<button>Log out</button></header>"
+       "<main><h2>Top stories today</h2>"
+       "<p>Welcome to Umupira News, your home for football news "
+       "from teams all over the world, updated every day.</p>"
+       + _CARDS +
+       "<video controls src=\"https://example.com/test.mp4\"></video>"
+       "</main><footer>Umupira News</footer>"
+       "<script>console.log(1)</script>"
        "</body></html>")
+
+# Isaac 2026-12-27: published Zira Movies was header + search +
+# footer only, body empty. This must never pass as success.
+EMPTY_BODY_DOC = (
+    "<!DOCTYPE html><html><head><title>Zira Movies</title></head>"
+    "<body><header><h1>ZIRA MOVIES</h1>"
+    "<input placeholder=\"Search movies, genres...\">"
+    "</header><main id=\"app\"></main>"
+    "<footer>© 2025 Zira Movies. Demo streaming platform stored "
+    "locally.</footer>"
+    "<script>renderMovies(movies)</script></body></html>")
 
 
 class BuildApiTests(unittest.TestCase):
@@ -133,12 +159,52 @@ class BuildApiTests(unittest.TestCase):
         self.assertEqual(out["title"], "Umupira News")
 
     def test_generate_salvage_when_retry_also_truncates(self):
-        truncated = ("<!DOCTYPE html><html><head><title>Half</title>"
-                     "</head><body><h1>Half built site here</h1>"
-                     "<script>go()")
+        # Truncated AFTER the full static content: salvage is usable
+        # and passes the quality gate, so it may be returned.
+        truncated = DOC.replace("</main>", "").split("<video")[0]
         provider = ScriptedProvider([truncated, "no html at all"])
-        out = generate_build(provider, "Build a movie site")
+        out = generate_build(provider, "Build a football news blog")
         self.assertTrue(out["html"].endswith("</html>"))
+
+    def test_quality_gate_rejects_empty_body(self):
+        problems = validate_build_html(
+            EMPTY_BODY_DOC,
+            "Build Zira Movies streaming with search, Watch Now, "
+            "Sign up / Log in / Log out")
+        joined = "; ".join(problems)
+        self.assertIn("empty main", joined)
+        self.assertIn("catalog", joined)
+        self.assertIn("login requested but missing", joined)
+        self.assertIn("no <video>", joined)
+
+    def test_quality_gate_accepts_rich_static_doc(self):
+        self.assertEqual(validate_build_html(
+            DOC, "Build a football news blog with search, login, "
+                 "watch video"), [])
+
+    def test_quality_gate_rejects_broken_js(self):
+        broken = DOC.replace("console.log(1)", "function go( {")
+        problems = validate_build_html(broken, "Build a blog")
+        self.assertTrue(any("syntax error" in p for p in problems))
+
+    def test_generate_empty_body_retries_then_recovers(self):
+        provider = ScriptedProvider([EMPTY_BODY_DOC, DOC])
+        out = generate_build(
+            provider,
+            "Build Zira Movies with search, login and watch video")
+        self.assertEqual(out["title"], "Umupira News")
+        # Compact retry was told exactly what failed the gate.
+        self.assertIn("QUALITY FIX",
+                      provider.calls[1]["system_prompt"])
+        self.assertIn("empty main",
+                      provider.calls[1]["system_prompt"])
+
+    def test_generate_broken_twice_fails_no_charge_message(self):
+        provider = ScriptedProvider([EMPTY_BODY_DOC, EMPTY_BODY_DOC])
+        with self.assertRaises(BuildFailed) as ctx:
+            generate_build(provider, "Build Zira Movies with login")
+        self.assertEqual(ctx.exception.kind, "busy")
+        self.assertIn("not charged", str(ctx.exception))
 
     def test_generate_busy_message_never_more_specifically(self):
         class Down:
@@ -155,7 +221,8 @@ class BuildApiTests(unittest.TestCase):
         from server.build_api import SYSTEM_PROMPT
         for needle in ("MOBILE-FIRST", "clamp()", "picsum.photos",
                        "gtv-videos-bucket", "onerror", "LOGIN",
-                       "localStorage", "360px"):
+                       "localStorage", "360px", "STATIC CONTENT",
+                       "empty <main>"):
             self.assertIn(needle, SYSTEM_PROMPT)
 
 

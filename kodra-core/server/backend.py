@@ -646,8 +646,19 @@ def _owned_project(project_id: str, request: Request):
 @app.post("/api/build/projects/{project_id}/publish")
 def build_project_publish(project_id: str, request: Request):
     """Owner-only: make the project reachable at /p/<slug>."""
-    from server.build_api import public_project, publish_project
-    record = publish_project(_owned_project(project_id, request))
+    from server.build_api import (
+        public_project, publish_project, validate_build_html)
+    record = _owned_project(project_id, request)
+    # Quality gate: a broken/empty build (e.g. saved before the
+    # gate existed) must not go public - ask for a rebuild instead.
+    if validate_build_html(record.get("html") or "",
+                           record.get("prompt") or ""):
+        raise HTTPException(
+            status_code=422,
+            detail="This build looks incomplete, so it was not "
+                   "published. Rebuild it in Build mode, then "
+                   "publish the new version.")
+    record = publish_project(record)
     if not _get_storage().project_update(record):
         raise HTTPException(status_code=404, detail="Project not found.")
     return {"success": True, "project": public_project(record)}
