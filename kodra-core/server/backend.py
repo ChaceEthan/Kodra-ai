@@ -674,10 +674,20 @@ def build_generate(
     report = result.get("completeness")
     _finish_job("completed", attempts=result.get("attempts"),
                 report=report)
+    # Phase 06: generated backend for the ZIP when the blueprint
+    # needs one (management/ecommerce/SaaS); static sites get none.
+    backend_pkg = {"needed": False, "files": {}}
+    try:
+        from server.backend_engine import generate_backend
+        backend_pkg = generate_backend(blueprint, result["title"],
+                                       prompt)
+    except Exception:
+        pass
     return {
         "success": True,
         "title": result["title"],
         "html": result["html"],
+        "backend": backend_pkg,
         "orchestration": {
             "blueprint": (blueprint_summary(blueprint)
                           if blueprint else None),
@@ -721,7 +731,17 @@ def build_project(project_id: str, request: Request):
     record = _get_storage().project_get(project_id)
     if not record or record.get("user_id") != user["id"]:
         raise HTTPException(status_code=404, detail="Project not found.")
-    return {"project": public_project(record, include_html=True)}
+    project = public_project(record, include_html=True)
+    try:  # Phase 06 backend regenerated from the saved prompt
+        from server.build_api import blueprint_for
+        from server.backend_engine import generate_backend
+        project["backend"] = generate_backend(
+            blueprint_for(record.get("prompt") or ""),
+            record.get("title") or "My Kodra project",
+            record.get("prompt") or "")
+    except Exception:
+        project["backend"] = {"needed": False, "files": {}}
+    return {"project": project}
 
 
 @app.delete("/api/build/projects/{project_id}")

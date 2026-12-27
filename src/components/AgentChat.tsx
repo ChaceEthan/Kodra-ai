@@ -4,7 +4,7 @@ import { ArrowUp, Briefcase, CalendarCheck, Check, Code2, Copy, Download, Eye, F
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
-import { projectSlug, projectZip, splitProject } from "../projectZip";
+import { projectSlug, projectZip, splitProject, type BackendPackage } from "../projectZip";
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
 import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
 import { BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, revealedLines } from "../buildPlan";
@@ -48,6 +48,7 @@ export interface BuildProjectState {
   published?: boolean;
   publicPath?: string | null;
   versionsCount?: number;
+  backend?: BackendPackage | null;
   orchestration?: {
     completeness?: { status?: string; score?: number;
                      implemented?: string[]; missing?: string[] } | null;
@@ -491,6 +492,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           publicPath: data.project?.public_path || null,
           versionsCount: data.project?.versions_count || 0,
           orchestration: data.orchestration || null,
+          backend: data.backend || null,
         };
         onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
           ? { ...e, buildPlan: { ...e.buildPlan, status: "revealing" as const,
@@ -532,7 +534,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                  projectId: data.project.id, saved: true,
                  published: !!data.project.published,
                  publicPath: data.project.public_path || null,
-                 versionsCount: data.project.versions_count || 0 },
+                 versionsCount: data.project.versions_count || 0,
+                 backend: data.project.backend || null },
       }]);
     } catch { /* sidebar keeps the list; user can tap again */ }
   }, [onEntriesChange]);
@@ -610,7 +613,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   };
 
   const downloadZip = (build: BuildProjectState) => {
-    const blob = new Blob([projectZip(build.title, build.html) as BlobPart],
+    const blob = new Blob([projectZip(build.title, build.html, build.backend) as BlobPart],
       { type: "application/zip" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -724,7 +727,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       <b>Template Control Centre (admin)</b> — {BUILD_TEMPLATES.length} templates
                       ({BUILD_TEMPLATES.filter((t) => t.category === "Websites").length} websites,{" "}
                       {BUILD_TEMPLATES.filter((t) => t.category === "Applications").length} applications).
-                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, 12-agent orchestrator + blueprint completeness + persistent jobs/versions, learning + job stats in catalog API: GET /api/build/templates/catalog (admin key).
+                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, 12-agent orchestrator + blueprint completeness + persistent jobs/versions, Phase 06 backend engine (Express API + Postgres/RLS schema in ZIP for management/ecommerce/SaaS, none for static), learning + job stats in catalog API: GET /api/build/templates/catalog (admin key).
                       <span className="mt-1 block text-amber-200/70">{BUILD_TEMPLATES.map((t) => t.id).join(" · ")}</span>
                     </div>
                   )}
