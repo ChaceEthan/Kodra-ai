@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Briefcase, CalendarCheck, Check, Code2, Copy, Download, Eye, FileArchive, Film, Globe, GitPullRequest, LayoutDashboard, Loader2, Maximize2, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed } from "lucide-react";
+import { ArrowUp, Briefcase, CalendarCheck, Check, Code2, Copy, Download, Eye, FileArchive, Film, Globe, GitPullRequest, LayoutDashboard, Loader2, Maximize2, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
@@ -96,7 +96,7 @@ const EXAMPLES = [
 const TEMPLATE_ICONS: Record<string, React.FC<{ className?: string }>> = {
   cart: ShoppingCart, film: Film, utensils: UtensilsCrossed,
   trophy: Trophy, briefcase: Briefcase, rocket: Rocket,
-  chart: LayoutDashboard, calendar: CalendarCheck,
+  chart: LayoutDashboard, calendar: CalendarCheck, heart: Heart, book: BookOpen,
 };
 
 const FIX_EXAMPLES = [
@@ -120,6 +120,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   openProjectSignal = null,
 }) => {
   const [task, setTask] = useState("");
+  const [templateQuery, setTemplateQuery] = useState("");
+  const [templateCategory, setTemplateCategory] = useState<"All" | "Websites" | "Applications">("All");
   const [approveMutations, setApproveMutations] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -662,8 +664,29 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                   <p className="mb-3 text-center text-xs font-semibold uppercase tracking-wider text-slate-500">
                     Start from a template
                   </p>
+                  <div className="mb-3 flex flex-wrap items-center justify-center gap-2">
+                    {(["All", "Websites", "Applications"] as const).map((c) => (
+                      <button key={c} onClick={() => setTemplateCategory(c)}
+                        className={`rounded-full px-3 py-1 text-xs ${templateCategory === c ? "bg-cyan-500 text-white" : "bg-white/10 text-slate-300"}`}>{c}</button>
+                    ))}
+                    <input value={templateQuery} onChange={(e) => setTemplateQuery(e.target.value)}
+                      placeholder="Search templates…" aria-label="Search templates"
+                      className="w-40 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white placeholder:text-slate-500" />
+                  </div>
+                  {developerMode && (
+                    <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-left text-[11px] text-amber-200">
+                      <b>Template Control Centre (admin)</b> — {BUILD_TEMPLATES.length} templates
+                      ({BUILD_TEMPLATES.filter((t) => t.category === "Websites").length} websites,{" "}
+                      {BUILD_TEMPLATES.filter((t) => t.category === "Applications").length} applications).
+                      Catalog API: GET /api/build/templates/catalog (admin key).
+                      <span className="mt-1 block text-amber-200/70">{BUILD_TEMPLATES.map((t) => t.id).join(" · ")}</span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                    {BUILD_TEMPLATES.map((t) => {
+                    {BUILD_TEMPLATES.filter((t) =>
+                      (templateCategory === "All" || t.category === templateCategory) &&
+                      (t.title + " " + t.description + " " + t.features.join(" ")).toLowerCase().includes(templateQuery.toLowerCase())
+                    ).map((t) => {
                       const Icon = TEMPLATE_ICONS[t.icon] || Rocket;
                       return (
                         <button key={t.id} onClick={() => send(t.prompt)}

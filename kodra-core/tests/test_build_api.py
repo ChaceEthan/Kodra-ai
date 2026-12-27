@@ -194,7 +194,7 @@ class BuildApiTests(unittest.TestCase):
             "Build Zira Movies with search, login and watch video")
         self.assertEqual(out["title"], "Umupira News")
         # Compact retry was told exactly what failed the gate.
-        self.assertIn("QUALITY FIX",
+        self.assertIn("SELF-REPAIR",
                       provider.calls[1]["system_prompt"])
         self.assertIn("empty main",
                       provider.calls[1]["system_prompt"])
@@ -290,6 +290,31 @@ class BuildApiTests(unittest.TestCase):
         user = build_messages(
             "Build a hotel booking website")[0]["content"]
         self.assertIn("BOOKING TEMPLATE", user)
+
+    def test_production_engine_selection_modules_knowledge(self):
+        from server.build_api import (select_engine_plan,
+                                      template_catalog, PIPELINE_STAGES)
+        plan = select_engine_plan(
+            "school management system with fees payments and reports")
+        self.assertEqual(plan["template"], "school_mgmt")
+        self.assertIn("payments", plan["modules"])  # modules combine
+        self.assertIn("crud_table", plan["modules"])
+        self.assertTrue(plan["knowledge"])
+        self.assertEqual(select_engine_plan(
+            "church website with sermons")["template"], "church")
+        self.assertEqual(select_engine_plan(
+            "hospital patient appointments")["template"], "hospital")
+        self.assertEqual(select_engine_plan(
+            "inventory stock management")["template"], "inventory")
+        user = build_messages("Build a CRM with leads")[0]["content"]
+        for needle in ("PRODUCTION ENGINE PLAN", "Requirements agent",
+                       "Security agent", "Testing agent",
+                       "KNOWLEDGE RETRIEVED", "CRM APP"):
+            self.assertIn(needle, user)
+        cat = template_catalog()
+        self.assertGreaterEqual(len(cat["templates"]), 17)
+        self.assertEqual(cat["pipeline"], PIPELINE_STAGES)
+        self.assertIn("Repair", PIPELINE_STAGES)
 
 
 if __name__ == "__main__":

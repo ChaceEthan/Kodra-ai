@@ -21,9 +21,9 @@ test("update plan and default plan", () => {
 
 test("generating steps advance with elapsed time", () => {
   assert.equal(buildStepIndex(0), 0);
-  assert.equal(buildStepIndex(10), 1);
-  assert.equal(buildStepIndex(30), 2);
-  assert.equal(buildStepIndex(90), 3);
+  assert.equal(buildStepIndex(10), 2);
+  assert.equal(buildStepIndex(30), 4);
+  assert.equal(buildStepIndex(90), 7);
   assert.equal(formatElapsed(75), "1:15");
 });
 
