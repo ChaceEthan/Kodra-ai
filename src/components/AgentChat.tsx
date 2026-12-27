@@ -120,6 +120,7 @@ interface AgentChatProps {
   openProjectSignal?: { id: string; nonce: number } | null;
   /** Called once the attach signal is consumed, so remounts don't re-attach. */
   onAttachFixConsumed?: () => void;
+  openTemplatesSignal?: number;
 }
 
 const EXAMPLES = [
@@ -154,6 +155,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   attachFixSignal = 0,
   onAttachFixConsumed,
   openProjectSignal = null,
+  openTemplatesSignal = 0,
 }) => {
   // Run was removed from the UI for everyone; a stale Run selection
   // falls back to Ask and can never send a Run task from here.
@@ -175,6 +177,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     try { window.localStorage.setItem(BUILD_MODE_KEY, pref); } catch { /* private mode */ }
   };
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  useEffect(() => { if (openTemplatesSignal) setShowTemplates(true); }, [openTemplatesSignal]);
   // Plan First: image payloads waiting for Allow, by entry index.
   const buildImagesRef = useRef<Map<number, ImagePayload[]>>(new Map());
   const buildAudioRef = useRef<Map<number, VoiceNotePayload>>(new Map());

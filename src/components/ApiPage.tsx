@@ -127,6 +127,28 @@ interface ApiPageProps {
   onRefreshUser: () => Promise<void> | void;
 }
 
+
+const Playground: React.FC<{inputClass:string,cardClass:string}> = ({inputClass,cardClass}) => {
+  const [key,setKey]=useState(""); const [prompt,setPrompt]=useState("Say hello from Kodra");
+  const [out,setOut]=useState(""); const [busy,setBusy]=useState(false);
+  const run=async()=>{ setBusy(true); setOut("");
+    try{ const res=await fetch("/v1/chat/completions",{method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${key.trim()}`},
+      body:JSON.stringify({model:"kodra-1",messages:[{role:"user",content:prompt}]})});
+      const data=await res.json().catch(()=>null);
+      setOut(res.ok ? (data?.choices?.[0]?.message?.content||JSON.stringify(data,null,2))
+                    : (data?.error?.message||`HTTP ${res.status}`));
+    }catch(e:any){ setOut(e?.message||"Request failed."); } finally{ setBusy(false); } };
+  return <section id="dev-playground" className={`${cardClass} scroll-mt-4`}>
+    <h3 className="text-base font-bold text-white">API playground</h3>
+    <p className="text-sm text-slate-400">Real call to <code className="text-cyan-300">POST /v1/chat/completions</code> with your own key (kept in this page only, counts against your quota).</p>
+    <input className={`${inputClass} font-mono`} placeholder="kodra_live_…" value={key} onChange={e=>setKey(e.target.value)} aria-label="API key for playground"/>
+    <textarea className={inputClass} rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} aria-label="Playground prompt"/>
+    <button className="rounded-xl bg-cyan-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50" disabled={busy||!key.trim()} onClick={run}>{busy?"Running…":"Run"}</button>
+    {out&&<pre className="whitespace-pre-wrap break-words rounded-xl bg-slate-950/60 p-3 text-sm text-slate-200">{out}</pre>}
+  </section>;
+};
+
 export const ApiPage: React.FC<ApiPageProps> = ({
   user,
   developerMode,
@@ -576,7 +598,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
           <KeyRound className="h-5 w-5 text-cyan-400" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-xl font-bold tracking-tight text-white">Billing &amp; API</h2>
+          <h2 className="text-xl font-bold tracking-tight text-white">Kodra Developers</h2>
           <p className="mt-1 max-w-xl text-sm leading-6 text-slate-400">
             Two separate billings: <strong className="text-slate-200">Billing — Kodra app</strong> for
             using Kodra itself, and <strong className="text-slate-200">API billing — Kodra API</strong> for
@@ -610,6 +632,32 @@ export const ApiPage: React.FC<ApiPageProps> = ({
         </div>
       </header>
 
+      <nav aria-label="Developer platform" className="flex gap-1 overflow-x-auto pb-1">
+        {[["Overview","dev-overview"],["API Keys","kodra-create-api-key"],["Usage","kodra-check-usage"],["Models","dev-models"],["Playground","dev-playground"],["Billing","kodra-api-plans"]].map(([label,id])=>(
+          <button key={id} onClick={()=>document.getElementById(id)?.scrollIntoView({behavior:"smooth"})}
+            className="whitespace-nowrap rounded-full border border-white/10 px-3.5 py-1.5 text-sm text-slate-300 hover:bg-white/10 hover:text-white">{label}</button>))}
+      </nav>
+      <section id="dev-overview" className={`${cardClass} scroll-mt-4`}>
+        <h3 className="text-base font-bold text-white">Developer overview</h3>
+        <div className="grid grid-cols-2 gap-3">
+          {(() => { const plan = API_PLANS.find(x=>x.id===(user?.api_plan||"free")) || API_PLANS[0];
+            return [[plan.lines[0].split(" ")[0],"Monthly request limit · "+plan.label+" API plan"],
+                    [plan.lines[1].split(" ")[0],"Monthly token limit"],
+                    [plan.lines[2].split(" ")[0],"Rate limit"],
+                    ["API "+planLabel(user?.api_plan),"Current plan"]].map(([v,l])=>(
+            <div key={l} className="rounded-2xl bg-slate-950/50 p-4"><p className="text-xs text-slate-500">{l}</p>
+            <p className="mt-1 text-2xl font-bold text-white">{v}</p></div>)); })()}
+        </div>
+        <p className="text-sm text-slate-400">Request logs: per-request log history is not stored yet — usage totals above and per key are real.</p>
+      </section>
+      <section id="dev-models" className={`${cardClass} scroll-mt-4`}>
+        <h3 className="text-base font-bold text-white">Model catalogue</h3>
+        <p className="text-sm leading-6 text-slate-400"><code className="text-cyan-300">kodra-1</code> — Kodra hybrid agent.
+        KodraGPT is Kodra's own small model (5.85M parameters, 256-token local context, experimental);
+        production answers may use external provider models as fallback. Capabilities: chat, code help,
+        image and voice understanding via the app. Limitations: small local model, free-provider quotas.</p>
+      </section>
+      <Playground inputClass={inputClass} cardClass={cardClass} />
       {error && (
         <p role="alert" className="break-words rounded-2xl border border-red-800/60 bg-red-950/40 px-4 py-3 text-sm leading-6 text-red-300">
           {error}

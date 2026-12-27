@@ -1779,6 +1779,61 @@ def auth_me(request: Request):
     return {"user": accounts.public_user(user, include_keys=True)}
 
 
+
+@app.get("/api/auth/preferences")
+def auth_get_preferences(request: Request):
+    from server.public_api import PublicApiError
+    user = _session_user(request)
+    if user is None:
+        return _public_error(PublicApiError(401, "login_required", "Log in to Kodra first."))
+    return {"preferences": _get_accounts().get_preferences(user)}
+
+
+@app.put("/api/auth/preferences")
+def auth_put_preferences(request: Request, payload: Dict[str, Any] = Body(default={})):
+    from server.public_api import PublicApiError
+    user = _session_user(request)
+    if user is None:
+        return _public_error(PublicApiError(401, "login_required", "Log in to Kodra first."))
+    prefs = _get_accounts().update_preferences(user, (payload or {}).get("preferences", payload))
+    return {"preferences": prefs}
+
+
+@app.get("/api/admin/overview")
+def admin_overview(request: Request,
+                   authorization: Optional[str] = Header(default=None),
+                   x_api_key: Optional[str] = Header(default=None)):
+    """Super Admin summary: real counts only, no fabricated revenue."""
+    user = _session_user(request)
+    from server.accounts import is_admin_user
+    if not (user and is_admin_user(user)) and _admin_denied(authorization, x_api_key) is not None:
+        return _admin_denied(authorization, x_api_key)
+    storage = _get_storage()
+    users = []
+    try:
+        users = storage.user_all()
+    except Exception:
+        users = []
+    keys = _get_api_key_store().list_keys()
+    from collections import Counter
+    from server.release_readiness import release_summary
+    jobs = []
+    try:
+        jobs = storage.job_list_all()
+    except Exception:
+        pass
+    return {
+        "users": {"total": len(users),
+                  "app_plans": dict(Counter(u.get("app_plan") or "free" for u in users)),
+                  "api_plans": dict(Counter(u.get("api_plan") or "free" for u in users))},
+        "api_keys": {"total": len(keys),
+                     "active": sum(1 for k in keys if not k.get("revoked_at"))},
+        "build_jobs": {"total": len(jobs)},
+        "release": release_summary(),
+        "revenue": None,
+        "revenue_note": "Revenue/invoices live in Paddle; not duplicated here.",
+    }
+
 @app.get("/api/auth/keys")
 def auth_list_own_keys(request: Request):
     from server.public_api import PublicApiError

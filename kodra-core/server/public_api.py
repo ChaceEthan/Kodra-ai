@@ -389,7 +389,17 @@ class ApiKeyStore:
 
 
 def public_record(record: Dict[str, Any]) -> Dict[str, Any]:
-    """Metadata safe to return: never the hash, never the plaintext."""
+    """Metadata safe to return: never the hash, never the plaintext.
+
+    Quota/token/rate are derived from the plan config (single
+    source of truth) clamped against stored values, so a legacy
+    key stored with 100 requests on the Free plan displays and
+    enforces the same 50 everywhere."""
+    plan = PLANS.get(record.get("plan") or DEFAULT_PLAN,
+                     PLANS[DEFAULT_PLAN])
+    def _clamp(field):
+        stored = int(record.get(field) or 0)
+        return min(stored, plan[field]) if stored else plan[field]
     return {
         "id": record.get("id"),
         "name": record.get("name"),
@@ -397,9 +407,9 @@ def public_record(record: Dict[str, Any]) -> Dict[str, Any]:
         "key_prefix": record.get("key_prefix"),
         "scopes": list(record.get("scopes") or []),
         "plan": record.get("plan"),
-        "monthly_quota": record.get("monthly_quota"),
-        "monthly_token_cap": record.get("monthly_token_cap"),
-        "rate_limit_per_minute": record.get("rate_limit_per_minute"),
+        "monthly_quota": _clamp("monthly_quota"),
+        "monthly_token_cap": _clamp("monthly_token_cap"),
+        "rate_limit_per_minute": _clamp("rate_limit_per_minute"),
         "created_at": record.get("created_at"),
         "revoked_at": record.get("revoked_at"),
         "last_used_at": record.get("last_used_at"),
@@ -445,7 +455,7 @@ def usage_body(store: ApiKeyStore, record: Dict[str, Any]) -> Dict[str, Any]:
         "total_tokens": used["total_tokens"],
         "monthly_token_cap": token_cap,
         "tokens_remaining": max(0, token_cap - used["total_tokens"]),
-        "rate_limit_per_minute": record.get("rate_limit_per_minute"),
+        "rate_limit_per_minute": public_record(record)["rate_limit_per_minute"],
         "note": "Token counts are estimates (~4 chars/token).",
     }
 

@@ -427,6 +427,9 @@ async function startServer() {
   app.post("/api/auth/forgot-password", proxyToPy);
   app.post("/api/auth/reset-password", proxyToPy);
   app.get("/api/auth/me", proxyToPy);
+  app.get("/api/auth/preferences", proxyToPy);
+  app.put("/api/auth/preferences", proxyToPy);
+  app.get("/api/admin/overview", proxyToPy);
   app.get("/api/auth/keys", proxyToPy);
   app.post("/api/auth/keys", proxyToPy);
   app.delete("/api/auth/keys/:keyId", proxyToPy);

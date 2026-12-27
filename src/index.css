@@ -57,3 +57,11 @@ body {
 
 /* Build preview fullscreen: fill the screen. */
 :fullscreen > iframe { height: 100% !important; width: 100% !important; }
+
+/* Appearance preference (Settings > Appearance): light theme inverts
+   the dark shell; media counter-inverted so photos/previews stay true. */
+html[data-kodra-theme="light"] .kodra-app-shell { filter: invert(0.93) hue-rotate(180deg); }
+html[data-kodra-theme="light"] .kodra-app-shell img,
+html[data-kodra-theme="light"] .kodra-app-shell iframe,
+html[data-kodra-theme="light"] .kodra-app-shell video { filter: invert(1) hue-rotate(180deg); }
+:root { --kodra-accent: #06b6d4; }

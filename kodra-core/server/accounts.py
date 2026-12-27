@@ -601,6 +601,24 @@ class AccountStore:
         self._call(self.backend.session_delete_all, user["id"])
         return {"success": True, "reset": True}
 
+    def get_preferences(self, user):
+        from server.preferences import sanitize_preferences
+        return sanitize_preferences((user or {}).get("preferences"))
+
+    def update_preferences(self, user, raw):
+        from server.preferences import sanitize_preferences
+        merged = dict(self.get_preferences(user))
+        if isinstance(raw, dict):
+            merged.update(raw)
+        prefs = sanitize_preferences(merged)
+        def transition(record):
+            if record is None:
+                return None, False, None
+            record["preferences"] = prefs
+            return prefs, True, None
+        result, _ = self._call(self.backend.mutate_user, user["id"], transition)
+        return result or prefs
+
     def public_user(self, user: Dict[str, Any],
                     include_keys: bool = False) -> Dict[str, Any]:
         body = {
@@ -616,6 +634,7 @@ class AccountStore:
             "email_verified": is_email_verified(user),
             "email_verification_enabled": bool(self.emailer.enabled),
             "created_at": user.get("created_at"),
+            "preferences": self.get_preferences(user),
             "credits": _credits_summary(user),
         }
         if include_keys:
