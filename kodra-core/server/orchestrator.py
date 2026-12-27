@@ -230,6 +230,11 @@ _PAGE_SYNONYMS = {
     "low-stock alerts": ("low stock", "low-stock", "alert"),
     "home": ("home", "welcome", "hero", "<h1"),
     "shop/catalog": ("shop", "catalog", "product", "browse", "card", "price"),
+    "services catalog": ("service", "catalog", "card", "price"),
+    "service detail": ("service", "detail", "view", "modal"),
+    "digital products": ("digital product", "product", "download"),
+    "custom project request": ("custom project", "request", "quote"),
+    "admin dashboard": ("admin", "dashboard", "manage"),
     "product detail": ("detail", "quick view", "view product", "modal"),
     "cart": ("cart", "basket"),
     "checkout": ("checkout", "place order"),
@@ -288,6 +293,7 @@ _CRITICAL = {
     "finance": ["Login", "Dashboard", "Transactions"],
     "inventory": ["Login", "Dashboard", "Products"],
     "ecommerce": ["Home", "Shop/Catalog", "Cart", "Checkout"],
+    "marketplace": ["Home", "Services Catalog", "Cart", "Checkout"],
     "business": ["Home", "Services", "Contact"],
     "church": ["Home", "Sermons", "Events"],
     "streaming": ["Home", "Catalog", "Title Detail/Watch"],
@@ -303,6 +309,21 @@ _CRITICAL = {
 
 
 def detect_type(prompt: str) -> str:
+    # PR #90: primary objective first (marketplace selling school
+    # software != school management); keyword score is fallback on
+    # incidental-stripped text only.
+    try:
+        from .requirements import classify, prompt_for_scoring
+    except Exception:
+        try:
+            from requirements import classify, prompt_for_scoring
+        except Exception:
+            classify = prompt_for_scoring = None
+    if classify:
+        cls = classify(prompt or "")
+        if cls.get("type"):
+            return cls["type"]
+        prompt = prompt_for_scoring(prompt or "")
     low = " " + (prompt or "").lower() + " "
     best, best_score = "general", 0
     for kind, words in _TYPE_KEYWORDS:
@@ -394,6 +415,18 @@ def build_blueprint(prompt: str,
     (template/modules/pages/design/industry already selected)."""
     plan = plan or {}
     app_type = plan.get("template") or detect_type(prompt)
+    spec = plan.get("requirements") or {}
+    if not spec:
+        try:
+            from .requirements import analyze_requirements
+        except Exception:
+            try:
+                from requirements import analyze_requirements
+            except Exception:
+                analyze_requirements = None
+        if analyze_requirements:
+            spec = analyze_requirements(prompt, fallback_type=app_type)
+            app_type = spec.get("app_type") or app_type
     low = (prompt or "").lower()
     pages = list(plan.get("pages") or [])
     if not pages:
@@ -417,7 +450,9 @@ def build_blueprint(prompt: str,
                  if p.lower() not in ("login", "login/sign up")]
     elif not any(p.lower().startswith("login") for p in pages):
         pages = pages + ["Login/Sign up"]
-    critical = [c for c in _CRITICAL.get(app_type, pages[:2])
+    critical = [c for c in _CRITICAL.get(
+                    spec.get("subtype") or app_type,
+                    _CRITICAL.get(app_type, pages[:2]))
                 if auth["included"]
                 or c.lower() not in ("login", "login/sign up")]
     features = []
@@ -433,12 +468,15 @@ def build_blueprint(prompt: str,
         features = [x for x in features if x != "auth"]
     # No auto visitor/member roles: public/guest projects have no
     # account roles at all; roles exist only with auth.
-    roles = (_ROLES.get(app_type, _DEFAULT_ROLES)
+    spec_roles = [(r["name"], r.get("permissions") or [])
+                  for r in spec.get("roles") or []]
+    roles = ((spec_roles or _ROLES.get(app_type, _DEFAULT_ROLES))
              if auth["included"] else [])
     backend = needs_backend(app_type, auth["included"], features)
     agents = select_agents(app_type, auth["included"], features,
                            backend)
-    entities = (_ENTITIES.get(app_type, _ENTITIES["general"])
+    entities = ((spec.get("entities")
+                 or _ENTITIES.get(app_type, _ENTITIES["general"]))
                 if backend else [])
     apis = [{"method": "GET", "path": "/api/" + e,
              "auth": "role-based"} for e in entities]
@@ -466,7 +504,15 @@ def build_blueprint(prompt: str,
         "entities": [{"name": e, "fields": ["id", "created_at"]}
                      for e in entities],
         "apis": apis,
-        "workflows": _WORKFLOWS.get(app_type, _DEFAULT_WORKFLOWS),
+        "workflows": (spec.get("workflows")
+                      or _WORKFLOWS.get(app_type,
+                                        _DEFAULT_WORKFLOWS)),
+        "subtype": spec.get("subtype") or app_type,
+        "requirements": {k: spec.get(k) for k in (
+            "objective", "app_type", "subtype", "industry",
+            "classification_reason", "incidental_industries",
+            "audience", "features", "acceptance_criteria",
+            "prompt_chars")},
         "assumptions": [
             ("Auth included: " + auth["reason"] + "."
              if auth["included"] else
@@ -503,6 +549,8 @@ def blueprint_summary(blueprint: Dict[str, Any]) -> Dict[str, Any]:
         "workflows": blueprint.get("workflows") or [],
         "agents": blueprint.get("agents") or AGENT_IDS,
         "needs_backend": blueprint.get("needs_backend"),
+        "subtype": blueprint.get("subtype"),
+        "requirements": blueprint.get("requirements"),
     }
 
 
@@ -607,11 +655,13 @@ def new_job(user_id: Optional[str], prompt: str,
     now = time.time()
     return {
         "id": uuid.uuid4().hex, "user_id": user_id,
-        "prompt": (prompt or "")[:2000], "project_id": project_id,
+        "prompt": prompt or "", "project_id": project_id,
         "status": "running", "blueprint": blueprint_summary(blueprint),
         "tasks": blueprint.get("tasks") or plan_tasks(),
         "attempts": 0, "completeness": None, "error": None,
         "created_at": now, "updated_at": now,
+        "events": [{"at": now, "type": "job_created",
+                    "detail": "blueprint ready; generation started"}],
     }
 
 
@@ -637,6 +687,16 @@ def advance_job(job: Dict[str, Any], done_agents: List[str],
         job["completeness"] = completeness_report
     if error is not None:
         job["error"] = error
+    # Real execution events only (PR #90): recorded when the job
+    # actually advances; the workspace Terminal tab polls these.
+    events = job.setdefault("events", [])
+    events.append({
+        "at": time.time(), "type": "job_advanced",
+        "detail": "completed: %s%s%s" % (
+            ", ".join(done_agents) or "none",
+            ("; running: " + running_agent) if running_agent else "",
+            ("; status: " + status) if status else "")})
+    job["events"] = events[-50:]
     job["updated_at"] = time.time()
     return job
 
@@ -661,6 +721,7 @@ def public_job(job: Dict[str, Any]) -> Dict[str, Any]:
         "updated_at": job.get("updated_at"),
         "resumable": job.get("status") in ("failed", "cancelled",
                                            "planned"),
+        "events": job.get("events") or [],
     }
 
 
@@ -691,7 +752,7 @@ def snapshot_project(record: Dict[str, Any]) -> Dict[str, Any]:
         versions.append({
             "id": uuid.uuid4().hex, "at": time.time(),
             "title": record.get("title") or "My Kodra project",
-            "prompt": (record.get("prompt") or "")[:2000],
+            "prompt": record.get("prompt") or "",
             "html": record["html"],
         })
     record["versions"] = versions[-MAX_VERSIONS:]

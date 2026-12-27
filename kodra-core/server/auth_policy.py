@@ -31,7 +31,7 @@ _NO_AUTH = re.compile(
     r"\bnta\s+(login|kwinjira|account)\b", re.I)
 _YES_AUTH = re.compile(
     r"\blog ?in\b|\blog ?out\b|\bsign ?up\b|\bsign ?in\b|"
-    r"\bcreate (an )?account\b|\buser accounts?\b|\baccounts? (system|page|login)\b|"
+    r"\bcreate (an )?account\b|\b(user|customer|member) accounts?\b|\baccounts? (system|page|login)\b|"
     r"\bauth(?:entication)?\b|\bregister(ed|ation)?\b|"
     r"\bkwiyandikisha\b|\bkwinjira\b", re.I)
 

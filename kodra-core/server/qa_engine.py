@@ -46,8 +46,16 @@ _REPAIR = {
                "Remove the secret from client code; use environment "
                "variables on the server and rotate the exposed value."),
     "xss-sink": ("innerHTML is assigned interpolated/user data.",
-                 "Use textContent or escape values before inserting "
-                 "them into the DOM."),
+                 "Replace with createElement + textContent, or pass "
+                 "EVERY interpolated value through escapeHtml(); "
+                 "then rerun QA - publishing stays blocked while "
+                 "this critical finding remains."),
+    "empty-catalogue": ("Catalogue/services section has a heading "
+                        "but no/few items - empty grid, JS-only "
+                        "rendering that failed, or missing data.",
+                        "Render 6+ real items as static HTML cards "
+                        "in the section; JS enhances search/filter "
+                        "but content must exist without JS."),
     "viewport": ("Missing viewport meta breaks mobile layout.",
                  "Add <meta name=\"viewport\" content=\"width="
                  "device-width, initial-scale=1\">."),
@@ -172,6 +180,57 @@ def _contrast(doc: str) -> Optional[float]:
     return contrast_ratio(color.group(1), bg.group(1))
 
 
+def unsafe_innerhtml(doc: str) -> bool:
+    """Interpolated innerHTML assignment without escapeHtml on the
+    same statement. Static literal innerHTML is allowed."""
+    for stmt in re.findall(r"\.innerHTML\s*\+?=\s*[^;]+", doc or ""):
+        if "${" in stmt or re.search(r'["\'`]\s*\+|\+\s*[A-Za-z_$]', stmt):
+            if "escapehtml" not in stmt.lower():
+                return True
+    return False
+
+
+def empty_catalogue_sections(doc: str) -> List[str]:
+    """Headings that promise a catalogue/services/products/menu
+    but whose section contains <3 items (SkillNova empty
+    Digital Services page). Static check on visible HTML."""
+    body = doc or ""
+    body = re.sub(r"<(script|style)\b.*?</\1>", " ", body,
+                  flags=re.I | re.S)
+    foot = body.lower().rfind("<footer")
+    if foot > 0:
+        body = body[:foot]
+    heads = list(re.finditer(r"<h2\b[^>]*>(.*?)</h2>", body,
+                             re.I | re.S))
+    bad = []
+    for i, head in enumerate(heads):
+        title = re.sub(r"<[^>]+>", " ", head.group(1)).strip()
+        if not re.search(r"catalog|services|products|menu|"
+                         r"listings|shop|collection|courses|"
+                         r"digital services", title, re.I):
+            continue
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(body)
+        chunk = body[head.end():end].lower()
+        items = max(
+            len(re.findall(r"<article\b", chunk)),
+            len(re.findall(r'class="[^"]*(?:card|item|service|'
+                           r'product|dish|listing)', chunk)),
+            len(re.findall(r"<h[34]\b", chunk)),
+            len(re.findall(r"<li\b", chunk)))
+        if items < 3:
+            bad.append(title[:60] or "catalogue")
+    # Empty grid/catalog container with no item children at all.
+    for m in re.finditer(
+            r'<(div|section|ul)\b[^>]*(?:id|class)="[^"]*'
+            r'(?:grid|catalog|services|products|listings)[^"]*"'
+            r'[^>]*>(.*?)</\1>', body, re.I | re.S):
+        inner = re.sub(r"<[^>]+>", " ", m.group(2)).strip()
+        if len(inner) < 10 and "<article" not in m.group(2).lower():
+            bad.append("empty catalogue container")
+            break
+    return bad
+
+
 def run_qa(html: str, blueprint: Optional[Dict[str, Any]] = None,
            backend_package: Optional[Dict[str, Any]] = None
            ) -> Dict[str, Any]:
@@ -212,6 +271,13 @@ def run_qa(html: str, blueprint: Optional[Dict[str, Any]] = None,
                       "Page: " + name, "failed",
                       "critical" if crit else "minor",
                       "blueprint page missing from HTML"))
+    empty_cat = empty_catalogue_sections(doc)
+    add(_case("empty-catalogue", "functional",
+              "catalogue sections contain real items",
+              "failed" if empty_cat else "passed", "major",
+              ("empty catalogue section(s): "
+               + ", ".join(empty_cat[:4])) if empty_cat
+              else "catalogue sections have items"))
     add(_case("browser", "functional", "browser automation",
               "skipped", "minor",
               "no Playwright/browser worker in this phase - "
@@ -349,9 +415,9 @@ def run_qa(html: str, blueprint: Optional[Dict[str, Any]] = None,
               "failed" if secret else "passed", "critical",
               "credential-looking value in page (value withheld)"
               if secret else "secret scan clean"))
-    xss = re.search(r"\.innerHTML\s*=\s*[^;]*(\$\{|\+)", doc)
+    xss = unsafe_innerhtml(doc)
     add(_case("xss-sink", "security", "no unsafe innerHTML sinks",
-              "failed" if xss else "passed", "major",
+              "failed" if xss else "passed", "critical",
               "innerHTML assigned interpolated data" if xss
               else "no interpolated innerHTML"))
     dangerous = [n for n in ("eval(", "document.write",
@@ -490,8 +556,20 @@ def run_qa(html: str, blueprint: Optional[Dict[str, Any]] = None,
             blockers.append("%s: %s" % (case["category"],
                                         case["detail"]))
     score = round(100 * earned / possible) if possible else 0
+    # PR #90 honest caps: a high score must never hide a security
+    # failure or missing mandatory requirement (93/100 with failed
+    # security was misleading). Skipped/blocked are never counted
+    # as passed (excluded above, reported separately).
     critical_failed = any(c["severity"] == "critical"
                           for c in failures)
+    major_failed = any(c["severity"] == "major" for c in failures)
+    score_cap = None
+    if critical_failed:
+        score_cap = 59
+    elif major_failed:
+        score_cap = 79
+    if score_cap is not None:
+        score = min(score, score_cap)
     ready = not blockers and not critical_failed
     # Verified repair knowledge for the failures (Phase 04).
     solutions = []
@@ -511,9 +589,12 @@ def run_qa(html: str, blueprint: Optional[Dict[str, Any]] = None,
         "score_formula": "100 * weighted passed / weighted "
                          "(passed+failed); weights critical=3, "
                          "major=2, minor=1; skipped/blocked "
-                         "excluded; any critical failure blocks "
+                         "excluded (never counted as passed); "
+                         "critical failure caps score at 59, major "
+                         "at 79; any critical/major failure blocks "
                          "release regardless of score",
         "ready_for_review": ready,
+        "score_cap": score_cap,
         "blockers": blockers,
         "categories": categories,
         "passed": sum(1 for c in cases if c["status"] == "passed"),
