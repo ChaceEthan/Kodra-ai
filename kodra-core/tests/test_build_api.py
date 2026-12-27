@@ -97,6 +97,17 @@ class BuildApiTests(unittest.TestCase):
         self.assertIn("sandbox allow-scripts", PUBLIC_SITE_CSP)
         self.assertIn("connect-src 'none'", PUBLIC_SITE_CSP)
         self.assertNotIn("allow-same-origin", PUBLIC_SITE_CSP)
+        # v2: test photos/videos load, Kodra API still unreachable.
+        self.assertIn("img-src https:", PUBLIC_SITE_CSP)
+        self.assertIn("media-src https:", PUBLIC_SITE_CSP)
+        self.assertIn("form-action 'none'", PUBLIC_SITE_CSP)
+
+    def test_system_prompt_v2_complete_sites(self):
+        from server.build_api import SYSTEM_PROMPT
+        for needle in ("MOBILE-FIRST", "clamp()", "picsum.photos",
+                       "gtv-videos-bucket", "onerror", "LOGIN",
+                       "localStorage", "360px"):
+            self.assertIn(needle, SYSTEM_PROMPT)
 
 
 if __name__ == "__main__":

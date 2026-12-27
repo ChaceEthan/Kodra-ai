@@ -1,16 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { createZip, crc32, projectZip, projectSlug } =
+const { createZip, crc32, projectZip, projectSlug, splitProject } =
   await import("../src/projectZip.ts");
 
 // Isaac 2026-12-27: download all code together as one ZIP for VS Code.
-test("zip contains index.html and README.md, store-only", () => {
+test("zip contains split project files and README.md, store-only", () => {
   const zip = projectZip("Le Gourmet", "<!DOCTYPE html><html><body>hi</body></html>");
   const text = new TextDecoder("latin1").decode(zip);
   assert.equal(zip[0], 0x50); // P
   assert.equal(zip[1], 0x4b); // K
   assert.ok(text.includes("index.html"));
+  assert.ok(text.includes("styles.css"));
+  assert.ok(text.includes("app.js"));
   assert.ok(text.includes("README.md"));
   assert.ok(text.includes("VS Code"));
   // End-of-central-directory record present.
@@ -25,4 +27,32 @@ test("slug is filename-safe", () => {
   assert.equal(projectSlug("Le Gourmet Artisanal!"), "le-gourmet-artisanal");
   assert.equal(projectSlug("!!!"), "kodra-project");
   assert.ok(createZip([{ name: "a.txt", content: "x" }]).length > 22);
+});
+
+const SITE = `<!DOCTYPE html><html><head><title>CineZira</title>
+<style>body{margin:0}.card{color:red}</style></head>
+<body><h1>CineZira</h1><button>Log in</button>
+<script>const x=1;console.log(x)</script>
+<script src="https://example.com/lib.js"></script>
+</body></html>`;
+
+test("splitProject extracts css/js and links them", () => {
+  const f = splitProject(SITE);
+  assert.ok(f.stylesCss.includes(".card{color:red}"));
+  assert.ok(f.appJs.includes("const x=1"));
+  assert.ok(!f.indexHtml.includes(".card{color:red}"));
+  assert.ok(f.indexHtml.includes('href="styles.css"'));
+  assert.ok(f.indexHtml.includes('src="app.js"'));
+  // External scripts stay in index.html, not swallowed into app.js.
+  assert.ok(f.indexHtml.includes("example.com/lib.js"));
+  assert.equal(f.hasAuth, true);
+});
+
+test("zip with login includes SUPABASE.md guide", () => {
+  const text = new TextDecoder("latin1").decode(projectZip("CineZira", SITE));
+  assert.ok(text.includes("SUPABASE.md"));
+  assert.ok(text.includes("service_role"));
+  const plain = new TextDecoder("latin1").decode(
+    projectZip("Blog", "<html><body>hi</body></html>"));
+  assert.ok(!plain.includes("SUPABASE.md"));
 });
