@@ -159,6 +159,24 @@ class TestKnowledgeReply(unittest.TestCase):
             for name in ("Gemini", "Groq", "OpenRouter"):
                 self.assertNotIn(name, reply, q)
 
+    USER_CHIPS = [
+        "How do I use Kodra to build an app or website?",
+        "How do I fix a bug in my GitHub repository?",
+        "How do I explain code or an error with Kodra?",
+        "How do plans, credits and the Kodra API work?",
+    ]
+
+    def test_user_facing_chips_answer_without_internals(self):
+        for q in self.USER_CHIPS:
+            reply = knowledge_reply(q)
+            self.assertIsNotNone(reply, q)
+            self.assertGreater(len(reply), 200, q)
+            for word in ("tokenizer", "checkpoint", "parameter",
+                         "Gemini", "OpenRouter"):
+                self.assertNotIn(word, reply, q)
+        self.assertIn("Fix target", knowledge_reply(self.USER_CHIPS[1]))
+        self.assertIn("separate", knowledge_reply(self.USER_CHIPS[3]))
+
     def test_training_answer_names_stages_and_docs(self):
         reply = knowledge_reply(self.EXAMPLES[0])
         for needle in ("Pretraining", "Instruction tuning",

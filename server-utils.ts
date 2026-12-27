@@ -121,6 +121,10 @@ export function agentRunRequiresApiKey(mode: unknown): boolean {
  * rate limiter so they can never show "busy" - keep in sync with
  * knowledge_reply() in kodra-core/server/agent_api.py. */
 const INSTANT_ASK_PROMPTS = new Set([
+  "how do i use kodra to build an app or website?",
+  "how do i fix a bug in my github repository?",
+  "how do i explain code or an error with kodra?",
+  "how do plans, credits and the kodra api work?",
   "how does training work in this project?",
   "explain the agent loop architecture",
   "where is the tokenizer implemented?",
@@ -149,6 +153,14 @@ export function isInstantAskPrompt(task: unknown): boolean {
  * Gateway-local answers cannot be blocked by any of that. Keep in
  * sync with knowledge_reply() in kodra-core/server/agent_api.py. */
 const INSTANT_ASK_ANSWERS: Record<string, string> = {
+  "how do i use kodra to build an app or website?":
+    "You can build with Kodra right here in chat:\n\n1. **Describe what you want** - for example: \"Build a landing page for my shop with a contact form\" or \"Add a login page to my app\". Be specific about pages, features, and style.\n2. **Use Ask** to plan and ask questions first - Ask is read-only, so nothing changes while you explore ideas.\n3. **Attach your GitHub repository** with the **+** button (**Fix a GitHub repo**), pick the repository, and describe the change. Kodra makes the edit and opens a pull request you can review before it lands in your code.\n4. **Review the pull request**, then merge it when it looks right - or choose **Open PR + Auto-merge** for that task if you want it merged for you.\n\nTip: one clear task at a time works best. Start small (\"add a contact page\"), check the result, then ask for the next piece.",
+  "how do i fix a bug in my github repository?":
+    "To fix a bug in your GitHub repository:\n\n1. Tap **+** in the chat and choose **Fix a GitHub repo**.\n2. **Pick your repository** and check the **Fix target** line shows the right one.\n3. Choose how the fix lands: **Dry run** (preview only, nothing pushed), **Open PR** (Kodra pushes a branch and opens a pull request for your review), or **Open PR + Auto-merge** (merges into `main` for you).\n4. **Describe the bug in plain words** - what happens, what should happen, and any error message you saw. No issue number needed.\n\nKodra works only on the repository you selected, and the selection clears after sending so the next task starts fresh. Review the pull request before merging unless you chose Auto-merge.",
+  "how do i explain code or an error with kodra?":
+    "Paste the code or the error message right here in chat and ask your question - for example:\n\n- \"Explain what this code does, step by step\"\n- \"Why am I getting this error, and how do I fix it?\"\n- \"What does this function return?\"\n\n**Ask** mode is perfect for this: it is read-only, so Kodra explains without changing anything. If you then want the fix applied to your project, attach your GitHub repository with the **+** button and describe the change, and Kodra will open a pull request with it.",
+  "how do plans, credits and the kodra api work?":
+    "Kodra has two separate subscriptions - buying one never includes the other:\n\n- **Kodra app** (Pro $19/month, Team $49/month) gives you access to use Kodra itself: Ask, Run, and GitHub Fix. It includes monthly credits (Pro 400, Team 1,200; Free 50) - an Ask question uses 1 credit, Run uses 5, and a GitHub Fix uses 10. Greetings are free.\n- **Kodra API** (Pro $19/month, Team $49/month) is for developers who want to call Kodra from their own code. Create a key under **API** with just a key name, copy it when it is shown, and call `POST /v1/chat/completions` with model `kodra-1`.\n\nManage both under **Billing** in the tools menu - app billing and API billing are shown separately, and your plan badges open the matching section.",
   "how does training work in this project?":
     "Training in this project has three stages:\n\n1. **Pretraining** - KodraGPT, a small (~5.85M parameter) causal GPT written from scratch in PyTorch, is trained on a permissive-license Python code corpus (`scripts/download_corpus.py`), tokenized with byte-level BPE (vocab 4096, 256-token context), usually via the Colab notebook `notebooks/kodra_train_colab.ipynb` with checkpoints saved to Drive.\n2. **Instruction tuning (SFT)** - fine-tuning on instruction/response examples (`scripts/make_instruction_dataset.py`).\n3. **Tool-calling training** - deterministic agent trajectories (`kodra-core/datasets/tool_dataset.py`, `TOOL_TRAINING.md`) teach strict JSON tool calls.\n\nThe checkpoint is served via `KODRA_CHECKPOINT_URL`. Honest limit: at this scale KodraGPT learns syntax, format, and some tool JSON - not yet reliable standalone coding logic. Full guide: `TRAINING.md`.",
   "explain the agent loop architecture":
