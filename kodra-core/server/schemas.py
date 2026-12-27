@@ -5,7 +5,7 @@ Constraints here are the first line of defense for the generate/tokenize
 endpoints: bounded input sizes and sane sampling parameters, rejected
 with HTTP 422 by FastAPI/pydantic before any model code runs.
 """
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -21,6 +21,15 @@ class GenerateReq(BaseModel):
     top_k: int = Field(default=40, ge=0, le=200)
 
 
+class ImageAttachmentReq(BaseModel):
+    """One attached image, base64, request-scoped only. Real
+    validation (mime whitelist, 4 MB, magic bytes, max 3) lives in
+    server/vision.py; the length cap here is a first bound."""
+    name: str = Field(default="image", max_length=120)
+    mime_type: str = Field(max_length=40)
+    data: str = Field(min_length=1, max_length=6_000_000)
+
+
 class AgentRunReq(BaseModel):
     """Dashboard Agent Chat request. mode='ask' is read-only; mode='run'
     may mutate only when approve_mutations is explicitly true for this
@@ -29,6 +38,8 @@ class AgentRunReq(BaseModel):
     mode: Literal["ask", "run"] = "ask"
     approve_mutations: bool = False
     max_steps: int = Field(default=12, ge=1, le=20)
+    images: List[ImageAttachmentReq] = Field(default_factory=list,
+                                             max_length=3)
 
 
 class GitHubFixReq(BaseModel):

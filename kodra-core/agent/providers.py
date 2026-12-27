@@ -162,6 +162,25 @@ def _is_build(system_prompt: Optional[str]) -> bool:
     return "BUILD MODE" in (system_prompt or "")
 
 
+def messages_have_images(messages) -> bool:
+    return any(isinstance(m, dict) and m.get("images")
+               for m in messages or [])
+
+
+# OpenAI-compatible model names that indicate real vision support.
+# Anything else (e.g. openrouter/free, llama-3.3-70b-versatile) is
+# skipped for image requests instead of silently ignoring the image.
+_VISION_MODEL_MARKERS = ("vision", "-vl", "vl-", "gpt-4o", "gpt-4.1",
+                         "claude", "gemini", "pixtral", "llava",
+                         "qwen2-vl", "qwen2.5-vl", "llama-3.2-11b",
+                         "llama-3.2-90b", "llama-4")
+
+
+def model_supports_vision(model: str) -> bool:
+    low = (model or "").lower()
+    return any(marker in low for marker in _VISION_MODEL_MARKERS)
+
+
 class ModelProvider(ABC):
     """Interface every agent-loop model provider implements."""
 
@@ -227,7 +246,10 @@ class GeminiProvider(ModelProvider):
                 content = (content[:keep]
                            + f"\n... [truncated {len(content) - cls._MAX_MESSAGE_CHARS} chars] ...\n"
                            + content[-keep:])
-            trimmed.append({"role": msg.get("role", "user"), "content": content})
+            entry = {"role": msg.get("role", "user"), "content": content}
+            if isinstance(msg, dict) and msg.get("images"):
+                entry["images"] = msg["images"]
+            trimmed.append(entry)
         total = sum(len(m["content"]) for m in trimmed)
         while total > budget and len(trimmed) > 2:
             dropped = trimmed.pop(1)  # oldest after the task message
@@ -257,7 +279,15 @@ class GeminiProvider(ModelProvider):
         contents = []
         for msg in self._trim_messages(messages, context_budget):
             role = "model" if msg.get("role") == "assistant" else "user"
-            contents.append({"role": role, "parts": [{"text": msg.get("content", "")}]})
+            parts = [{"text": msg.get("content", "")}]
+            images = msg.get("images")
+            for img in images or []:
+                # Gemini vision: inline_data parts. Base64 is passed
+                # through for this request only, never logged.
+                parts.append({"inline_data": {
+                    "mime_type": img.get("mime_type", "image/png"),
+                    "data": img.get("data", "")}})
+            contents.append({"role": role, "parts": parts})
         generation_config: Dict[str, Any] = {
             "temperature": 0.2,
             "maxOutputTokens": (16384 if _is_build(system_prompt)
@@ -415,7 +445,11 @@ class GeminiProvider(ModelProvider):
         empty candidate) up to 2 times: first with low thinking and a
         concise-step reminder, then with a much smaller context. Blocked
         (safety) responses and HTTP errors surface immediately."""
-        if _is_build(system_prompt):
+        if messages_have_images(messages):
+            # Vision Q&A: plain-text answer, no planner-JSON retry
+            # reminders (they would corrupt the image answer).
+            attempts = [(messages, True, None)]
+        elif _is_build(system_prompt):
             attempts = [
                 (messages, True, None),
                 (messages + [{"role": "user", "content":
@@ -493,10 +527,29 @@ class OpenAICompatibleProvider(ModelProvider):
                        messages: List[Dict[str, str]],
                        context_budget: Optional[int] = None
                        ) -> urllib.request.Request:
+        if messages_have_images(messages) and \
+                not model_supports_vision(self.model):
+            # Skip honestly: a text-only brain would ignore the
+            # image and answer about something else entirely.
+            raise ProviderError(
+                f"{self.name} model {self.model} does not support "
+                "vision; skipping it for this image request.")
         chat = [{"role": "system", "content": system_prompt}]
         for msg in GeminiProvider._trim_messages(messages, context_budget):
             role = "assistant" if msg.get("role") == "assistant" else "user"
-            chat.append({"role": role, "content": msg.get("content", "")})
+            images = msg.get("images")
+            if images:
+                parts = [{"type": "text",
+                          "text": msg.get("content", "")}]
+                for img in images:
+                    parts.append({"type": "image_url", "image_url": {
+                        "url": "data:%s;base64,%s" % (
+                            img.get("mime_type", "image/png"),
+                            img.get("data", ""))}})
+                chat.append({"role": role, "content": parts})
+            else:
+                chat.append({"role": role,
+                             "content": msg.get("content", "")})
         body = {
             "model": self.model,
             "messages": chat,
@@ -598,7 +651,9 @@ class OpenAICompatibleProvider(ModelProvider):
         """Retry empty/truncated 200s up to 2 times (concise-step
         reminder, then smaller context), like GeminiProvider. HTTP
         errors (incl. 429 quota) surface immediately for the chain."""
-        if _is_build(system_prompt):
+        if messages_have_images(messages):
+            attempts = [(messages, None)]
+        elif _is_build(system_prompt):
             attempts = [
                 (messages, None),
                 (messages + [{"role": "user", "content":
@@ -805,6 +860,10 @@ class KodraLocalProvider(ModelProvider):
                 "provider cannot drive the agent. Train/publish a "
                 "checkpoint (TOOL_TRAINING.md) or use "
                 "KODRA_AGENT_PROVIDER=hybrid/gemini.")
+        if messages_have_images(messages):
+            raise KodraLocalError(
+                "KodraGPT cannot read images; a vision provider is "
+                "required for this request.")
         if not messages:
             raise KodraLocalError("No task message for KodraGPT.")
         prompt = self._fit_prompt(messages, read_only="READ-ONLY" in (system_prompt or ""))
@@ -882,6 +941,13 @@ class FallbackChainProvider(ModelProvider):
         entries = list(self._entries)
         read_only = ("READ-ONLY" in (system_prompt or "")
                      or "BUILD MODE" in (system_prompt or ""))
+        if messages_have_images(messages):
+            # Only vision-capable external brains may answer; KodraGPT
+            # and text-only fallbacks must never "answer" an image
+            # question from the codebase instead.
+            vision_entries = [e for e in entries if e[0] != "kodra"]
+            if vision_entries:
+                entries = vision_entries
         if read_only and len(entries) > 1:
             # Ask mode reliability: KodraGPT (256-token context) often
             # emits VALID JSON tool calls, so hybrid fallback never
