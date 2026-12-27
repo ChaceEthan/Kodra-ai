@@ -1,0 +1,16 @@
+User-agent: *
+Allow: /$
+Allow: /pricing
+Allow: /terms
+Allow: /privacy
+Allow: /refund
+Allow: /contact
+Allow: /support
+Disallow: /app
+Disallow: /api/
+Disallow: /v1/
+Disallow: /p/
+Disallow: /verify-email
+Disallow: /reset-password
+
+Sitemap: https://kodra-ai.onrender.com/sitemap.xml

@@ -221,6 +221,7 @@ export const SPA_PUBLIC_ROUTES = [
   "/privacy",
   "/refund",
   "/contact",
+  "/support",
   "/verify-email",
   "/reset-password",
 ] as const;
@@ -228,4 +229,20 @@ export const SPA_PUBLIC_ROUTES = [
 export function isSpaRoute(pathname: string): boolean {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
   return (SPA_PUBLIC_ROUTES as readonly string[]).includes(normalized);
+}
+
+/** Phase 10 gateway security headers. CSP is frame-ancestors only, so
+ * Paddle checkout and generated-site iframes keep working; published
+ * /p/<slug> sites keep their own stricter sandbox CSP from the
+ * backend and must not be overwritten here. */
+export function securityHeadersFor(pathname: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  };
+  if (!pathname.startsWith("/p/")) {
+    headers["Content-Security-Policy"] = "frame-ancestors 'self'";
+  }
+  return headers;
 }

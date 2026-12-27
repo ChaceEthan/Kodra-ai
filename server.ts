@@ -17,6 +17,7 @@ import {
   instantAskReply,
   createRateLimiter,
   isSpaRoute,
+  securityHeadersFor,
 } from "./server-utils";
 
 // This file lives at the repository root, so resolve paths relative to it
@@ -82,6 +83,16 @@ async function startServer() {
 
   // Keep the exact raw bytes: Paddle webhook signatures are HMACs over the
   // raw body, so re-serializing parsed JSON would break verification.
+  // Phase 10 security headers on every gateway response. Published
+  // /p/<slug> sites keep the backend sandbox CSP (securityHeadersFor
+  // omits CSP there so the raw proxy headers win).
+  app.use((req, res, next) => {
+    for (const [name, value] of Object.entries(securityHeadersFor(req.path))) {
+      res.setHeader(name, value);
+    }
+    next();
+  });
+
   app.use(
     express.json({
       limit: "10mb",
@@ -442,6 +453,7 @@ async function startServer() {
   app.post("/api/billing/checkout-session", proxyToPy);
   app.get("/api/billing/claim/:claimId", proxyToPy);
   app.post("/api/billing/paddle/webhook", proxyToPy);
+  app.get("/api/health/readiness", proxyToPy);
   app.get("/api/backend-health", (req, res) => proxyRequest(req, res, "/api/health"));
 
   // Gateway-level health check: real state only, no fabricated fields.

@@ -439,7 +439,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <nav aria-label="Kodra pages" className="flex flex-wrap gap-x-3 gap-y-1 border-t border-white/10 px-4 py-2.5 text-[11px] text-slate-500">
-        {[["Pricing", "/pricing"], ["Terms", "/terms"], ["Privacy", "/privacy"], ["Refunds", "/refund"], ["Contact", "/contact"]].map(([label, href]) => (
+        {[["Pricing", "/pricing"], ["Terms", "/terms"], ["Privacy", "/privacy"], ["Refunds", "/refund"], ["Support", "/support"], ["Contact", "/contact"]].map(([label, href]) => (
           <a
             key={href}
             href={href}
