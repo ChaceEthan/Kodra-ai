@@ -6,6 +6,7 @@ export interface Conversation {
   createdAt: number;
   updatedAt: number;
   entries: ChatEntry[];
+  archived?: boolean;
 }
 
 /**

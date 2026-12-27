@@ -31,6 +31,7 @@ import {
   type Conversation,
 } from "./conversations";
 import { ModelConfigUI } from "./types";
+import { applyPreferences, loadLocalPreferences, saveLocalPreferences, type KodraPreferences } from "./preferences";
 
 const DEVELOPER_MODE_STORAGE_KEY = "kodra.developerMode.v1";
 
@@ -51,7 +52,10 @@ export default function App() {
   // Sidebar "My projects" -> open that Build project in the chat.
   const [openProjectSignal, setOpenProjectSignal] =
     useState<{ id: string; nonce: number } | null>(null);
-  const [mode, setMode] = useState<AgentMode>("ask");
+  const [mode, setMode] = useState<AgentMode>(() => loadLocalPreferences().default_mode);
+  const [settingsSection, setSettingsSection] = useState("general");
+  const [openTemplatesSignal, setOpenTemplatesSignal] = useState(0);
+  useEffect(() => { applyPreferences(loadLocalPreferences()); }, []);
   // Developer tools (architecture, training, tokenizer, ...) are
   // admin-only. The toggle itself is hidden from normal users: admin
   // is decided server-side (is_admin from /api/auth/me via
@@ -96,7 +100,9 @@ export default function App() {
 
   useEffect(() => {
     fetchMe()
-      .then(setUser)
+      .then((u) => { setUser(u);
+        if (u?.preferences) { const p = { ...loadLocalPreferences(), ...u.preferences };
+          saveLocalPreferences(p); setMode(p.default_mode); } })
       .catch(() => setUser(null))
       .finally(() => setAuthChecked(true));
   }, []);
@@ -326,8 +332,9 @@ export default function App() {
     setSidebarOpen(false);
   };
 
-  const openSettings = () => {
+  const openSettings = (section = "general") => {
     navigate("/app");
+    setSettingsSection(section);
     setView("settings");
     setSidebarOpen(false);
   };
@@ -417,7 +424,12 @@ export default function App() {
       onFixRepo={openFixRepo}
       onOpenProject={openProject}
       onOpenBilling={openBilling}
-      onOpenSettings={openSettings}
+      onOpenSettings={() => openSettings()}
+      onOpenSettingsSection={openSettings}
+      onOpenTemplates={() => { navigate("/app"); setView("chat"); setMode("build");
+        setSidebarOpen(false); setOpenTemplatesSignal((n) => n + 1); }}
+      onArchiveConversation={(id, archived) =>
+        setConversations((prev) => prev.map((c) => c.id === id ? { ...c, archived } : c))}
       user={user}
       onOpenAccount={() => openAccount("login")}
       onNavigate={navigate}
@@ -584,6 +596,7 @@ export default function App() {
                 developerMode={developerMode}
                 onOpenTool={openTool}
                 attachFixSignal={attachFixSignal}
+                openTemplatesSignal={openTemplatesSignal}
                 openProjectSignal={openProjectSignal}
                 onAttachFixConsumed={() => setAttachFixSignal(0)}
               />
@@ -602,6 +615,13 @@ export default function App() {
                 {view === "settings" && (
                   <SettingsPage
                     user={user}
+                    section={settingsSection}
+                    isAdmin={isAdmin}
+                    developerMode={developerMode}
+                    developerModeBusy={developerModeBusy}
+                    onToggleDeveloperMode={toggleDeveloperMode}
+                    onOpenTool={openTool}
+                    onPreferencesChange={(p: KodraPreferences) => setMode(p.default_mode)}
                     onOpenAccount={() => openAccount("login")}
                     onOpenBilling={openBilling}
                     onLogout={handleLogout}

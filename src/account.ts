@@ -32,6 +32,8 @@ export interface KodraUser {
     action_credits: Record<string, number>;
   };
   api_keys?: any[];
+  preferences?: any;
+  created_at?: string;
 }
 
 export function storedSessionToken(): string | null {

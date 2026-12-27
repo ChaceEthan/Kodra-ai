@@ -225,6 +225,10 @@ class JsonStorage:
 
 
     # -- users + sessions ----------------------------------------------
+    def user_all(self) -> List[Dict[str, Any]]:
+        with self._users_lock:
+            return [dict(r) for r in _load_json_records(self.users_path, "users")]
+
     def user_insert(self, record: Dict[str, Any]) -> bool:
         with self._users_lock:
             records = _load_json_records(self.users_path, "users")
@@ -852,6 +856,12 @@ class PostgresStorage:
 
 
     # -- users + sessions ----------------------------------------------
+    def user_all(self) -> List[Dict[str, Any]]:
+        def work(cursor):
+            cursor.execute("SELECT record FROM kodra_users LIMIT 1000")
+            return [_as_record(r[0]) for r in cursor.fetchall()]
+        return self._run(work)
+
     def user_insert(self, record: Dict[str, Any]) -> bool:
         def work(cursor):
             cursor.execute(

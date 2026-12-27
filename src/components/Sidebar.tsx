@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, Code2, Copy, FolderOpen, Globe, GitPullRequest, LogIn, LogOut, MessageSquarePlus, Pencil, Search, Settings, Trash2, Upload, X } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronUp, Code2, Copy, FolderOpen, Globe, GitPullRequest, HelpCircle, LayoutGrid, LogIn, LogOut, MessageSquarePlus, Pencil, Search, Settings, Trash2, Upload, User, X } from "lucide-react";
 import { apiFetch } from "../api";
 import { planLabel, type KodraUser } from "../account";
 import { visibleTools, type BillingSection } from "../tools";
@@ -34,6 +34,9 @@ interface SidebarProps {
   user: KodraUser | null;
   onOpenAccount: () => void;
   onNavigate?: (path: string) => void;
+  onOpenTemplates?: () => void;
+  onArchiveConversation?: (id: string, archived: boolean) => void;
+  onOpenSettingsSection?: (section: string) => void;
   onLogout: () => void;
   onClose?: () => void; // mobile drawer
 }
@@ -61,10 +64,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   user,
   onOpenAccount,
   onNavigate,
+  onOpenTemplates,
+  onArchiveConversation,
+  onOpenSettingsSection,
   onLogout,
   onClose,
 }) => {
   const [query, setQuery] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   // Build projects live here in the menu (Isaac 2026-12-27), not as
   // a chip above the composer.
   const [projects, setProjects] = useState<
@@ -147,7 +155,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     } catch { setImportNote("Import failed - try again."); }
   };
   const visible = conversations.filter(
-    (c) => c.entries.length > 0 && c.title.toLowerCase().includes(query.trim().toLowerCase()),
+    (c) => c.entries.length > 0 && Boolean(c.archived) === showArchived &&
+      c.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
 
   const rename = (c: Conversation) => {
@@ -161,9 +170,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="flex items-center gap-2.5 px-4 pt-4 pb-2">
         <KodraLogo className="h-7 w-7" />
         <span className="text-[15px] font-semibold tracking-tight text-white">Kodra</span>
-        {developerMode && (
-          <span className="text-[11px] text-slate-500">{paramCount} params</span>
-        )}
         {onClose && (
           <button
             onClick={onClose}
@@ -195,6 +201,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </label>
       </div>
 
+
+      <nav aria-label="Kodra" className="space-y-0.5 px-3 pt-1">
+        {[
+          ["My projects", FolderOpen, () => document.getElementById("kodra-my-projects")?.scrollIntoView({behavior:"smooth"})],
+          ["Template library", LayoutGrid, () => (onOpenTemplates ? onOpenTemplates() : onNewChat())],
+          ["Repositories", GitPullRequest, onFixRepo],
+          ["Developer platform", Code2, () => onOpenBilling("api")],
+        ].map(([label, Icon, fn]: any) => (
+          <button key={label} onClick={fn} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 hover:bg-white/5">
+            <Icon className="h-[18px] w-[18px] text-slate-400" />{label}
+          </button>
+        ))}
+      </nav>
       {/* Chat history */}
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-3">
         <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
@@ -227,8 +246,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
+                  <button onClick={() => onArchiveConversation?.(c.id, !c.archived)}
+                    aria-label={`${c.archived ? "Unarchive" : "Archive"} ${c.title}`}
+                    className="rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white">
+                    {c.archived ? <ArchiveRestore className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
+                  </button>
                   <button
-                    onClick={() => onDeleteConversation(c.id)}
+                    onClick={() => { if (window.confirm(`Delete chat "${c.title}"?`)) onDeleteConversation(c.id); }}
                     aria-label={`Delete ${c.title}`}
                     className="rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-red-300"
                   >
@@ -240,10 +264,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </ul>
 
+        <button onClick={() => setShowArchived(!showArchived)} className="px-3 py-1 text-[12px] text-slate-500 hover:text-slate-200">
+          {showArchived ? "← Recent chats" : "Archived chats"}
+        </button>
         {/* My projects (Build mode) */}
         {user && (
           <>
-            <p className="flex items-center gap-1.5 px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <p id="kodra-my-projects" className="flex items-center gap-1.5 px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <FolderOpen className="h-3.5 w-3.5" /> My projects
               <label className="ml-auto inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-slate-300 hover:text-white"
                 title="Import a single .html file (max 1 MB)">
@@ -304,200 +331,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </>
         )}
 
-        {/* Tools */}
-        <p className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-          Tools
-        </p>
-        <ul className="space-y-0.5 pb-3">
-          <li>
-            <button
-              onClick={onFixRepo}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-slate-300 transition-colors hover:bg-white/5"
-            >
-              <GitPullRequest className="h-[18px] w-[18px] shrink-0 text-cyan-400" />
-              <span className="min-w-0">
-                <span className="block truncate">Fix a GitHub repo</span>
-                <span className="block truncate text-[11px] text-slate-500">
-                  Right in this chat — get a PR
-                </span>
-              </span>
-            </button>
-          </li>
-          {visibleTools(developerMode).map((tool) => {
-            const Icon = tool.icon;
-            const active = activeView === tool.id;
-            return (
-              <li key={tool.id}>
-                <button
-                  onClick={() => onOpenTool(tool.id)}
-                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
-                    active ? "bg-white/10 text-white" : "text-slate-300 hover:bg-white/5"
-                  }`}
-                >
-                  <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? "text-cyan-400" : "text-slate-400"}`} />
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-1.5">
-                      <span className="truncate">{tool.label}</span>
-                      {tool.developerOnly && (
-                        <span className="shrink-0 rounded bg-cyan-500/15 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-cyan-300">
-                          Dev
-                        </span>
-                      )}
-                    </span>
-                    <span className="block truncate text-[11px] text-slate-500">{tool.hint}</span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
       </div>
 
-      {/* Settings: account, email verification, password */}
+      {/* Help, Settings, account menu. Diagnostics, billing details
+          and Developer mode live in Settings, not the sidebar. */}
       <div className="border-t border-white/10 px-3 py-2">
-        <button
-          onClick={onOpenSettings}
-          aria-current={activeView === "settings" ? "page" : undefined}
-          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
-            activeView === "settings" ? "bg-white/10 text-white" : "text-slate-300 hover:bg-white/5"
-          }`}
-        >
-          <Settings className={`h-[18px] w-[18px] shrink-0 ${activeView === "settings" ? "text-cyan-400" : "text-slate-400"}`} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate">Settings</span>
-            <span className="block truncate text-[11px] text-slate-500">
-              Account, email, password
-            </span>
-          </span>
-          {user && user.email_verified === false && (
-            <span
-              aria-label="Email not verified"
-              title="Email not verified — open Settings"
-              className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
-            />
-          )}
+        <button onClick={() => onNavigate?.("/support")}
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-slate-300 hover:bg-white/5">
+          <HelpCircle className="h-[18px] w-[18px] text-slate-400" /> Help &amp; Support
         </button>
-      </div>
-
-      {/* Account: Kodra subscription (app) vs Kodra API plan */}
-      <div className="border-t border-white/10 px-3 py-2.5">
+        <button onClick={onOpenSettings}
+          aria-current={activeView === "settings" ? "page" : undefined}
+          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm ${activeView === "settings" ? "bg-white/10 text-white" : "text-slate-300 hover:bg-white/5"}`}>
+          <Settings className="h-[18px] w-[18px] text-slate-400" /> Settings
+          {user && user.email_verified === false && (
+            <span aria-label="Email not verified" title="Email not verified — open Settings"
+              className="ml-auto h-2 w-2 rounded-full bg-amber-400" />)}
+        </button>
         {user ? (
-          <div className="rounded-xl bg-white/5 px-3 py-2.5">
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              title="Account settings"
-              className="block max-w-full truncate text-left text-sm font-medium text-white hover:text-cyan-200"
-            >
-              {user.email}
-            </button>
-            <p className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => onOpenBilling("app")}
-                aria-label={`Kodra ${planLabel(user.app_plan)} plan — open Billing for the Kodra app`}
-                title="Billing — Kodra app"
-                className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/20 hover:text-cyan-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-              >
-                Kodra {planLabel(user.app_plan)}
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenBilling("api")}
-                aria-label={`API ${planLabel(user.api_plan)} plan — open API billing for the Kodra API`}
-                title="API billing — Kodra API"
-                className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 font-semibold text-slate-300 transition-colors hover:bg-slate-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-              >
-                API {planLabel(user.api_plan)}
-              </button>
-            </p>
-            {user.credits && (
-              <p className="mt-2 text-[11px] text-slate-400">
-                <span className="font-semibold text-cyan-300">
-                  {user.credits.credits_remaining.toLocaleString()}
-                </span>{" "}
-                / {user.credits.credits_total.toLocaleString()} credits
-                left this month
-              </p>
-            )}
-            <button
-              onClick={onLogout}
-              className="mt-2 flex items-center gap-2 rounded-lg px-1 py-1 text-[13px] text-slate-400 transition-colors hover:text-white"
-            >
-              <LogOut className="h-4 w-4" /> Log out
+          <div className="relative mt-1">
+            {accountOpen && (
+              <div className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-white/10 bg-[#242424] p-1.5 shadow-2xl">
+                {[["Profile", "profile"], ["Subscription", "subscription"],
+                  ["Usage", "usage"], ["Settings", "general"]].map(([label, sec]) => (
+                  <button key={sec} onClick={() => { setAccountOpen(false);
+                      onOpenSettingsSection ? onOpenSettingsSection(sec) : onOpenSettings(); }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-slate-200 hover:bg-white/10">
+                    <User className="h-4 w-4 text-slate-400" />{label}
+                  </button>))}
+                <button onClick={onLogout}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-slate-200 hover:bg-white/10">
+                  <LogOut className="h-4 w-4 text-slate-400" /> Log out
+                </button>
+              </div>)}
+            <button onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen}
+              className="flex w-full items-center gap-2.5 rounded-2xl bg-white/5 px-3 py-2.5 text-left hover:bg-white/10">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cyan-600/30 text-xs font-bold text-cyan-200">
+                {user.email.slice(0, 2).toUpperCase()}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-white">My account</span>
+                <span className="block truncate text-[11px] text-slate-500">Kodra {planLabel(user.app_plan)}</span>
+              </span>
+              <ChevronUp className={`h-4 w-4 text-slate-400 transition-transform ${accountOpen ? "" : "rotate-180"}`} />
             </button>
           </div>
         ) : (
-          <button
-            onClick={onOpenAccount}
-            className="flex w-full items-center gap-2.5 rounded-xl bg-cyan-600 px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-cyan-500"
-          >
-            <LogIn className="h-[18px] w-[18px] shrink-0" />
-            Log in / Create account
+          <button onClick={onOpenAccount}
+            className="mt-1 flex w-full items-center gap-2.5 rounded-xl bg-cyan-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-cyan-500">
+            <LogIn className="h-[18px] w-[18px]" /> Log in / Create account
           </button>
         )}
       </div>
-
-      <nav aria-label="Kodra pages" className="flex flex-wrap gap-x-3 gap-y-1 border-t border-white/10 px-4 py-2.5 text-[11px] text-slate-500">
-        {[["Pricing", "/pricing"], ["Terms", "/terms"], ["Privacy", "/privacy"], ["Refunds", "/refund"], ["Support", "/support"], ["Contact", "/contact"]].map(([label, href]) => (
-          <a
-            key={href}
-            href={href}
-            onClick={(e) => {
-              if (!onNavigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              onNavigate(href);
-            }}
-            className="hover:text-slate-200"
-          >
-            {label}
-          </a>
-        ))}
-      </nav>
-
-      {/* Footer: Developer mode toggle, admin only — normal users
-          do not see it (or the dev status) at all. */}
-      {showDeveloperMode && (
-      <div className="border-t border-white/10 px-3 py-2.5">
-        {developerMode && (
-          <p className="flex items-center gap-2 px-2 pb-2 text-[11px] text-slate-500">
-            <span className={`h-1.5 w-1.5 rounded-full ${backendConnected ? "bg-emerald-400" : "bg-slate-600"}`} />
-            Backend {backendConnected ? "connected" : "offline"}
-            <span className={`ml-2 h-1.5 w-1.5 rounded-full ${checkpointLoaded ? "bg-emerald-400" : "bg-slate-600"}`} />
-            Checkpoint {checkpointLoaded ? "loaded" : "not loaded"}
-          </p>
-        )}
-        <button
-          onClick={onToggleDeveloperMode}
-          disabled={developerModeBusy}
-          aria-pressed={developerMode}
-          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 transition-colors hover:bg-white/5 disabled:opacity-50"
-        >
-          <Code2 className={`h-[18px] w-[18px] shrink-0 ${developerMode ? "text-cyan-400" : "text-slate-500"}`} />
-          <span className="flex-1 text-left">
-            Developer mode
-            <span className="block text-[11px] text-slate-500">
-              {developerModeBusy
-                ? "Checking key…"
-                : developerMode
-                  ? "Developer tools visible"
-                  : "Admin only"}
-            </span>
-          </span>
-          <span
-            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-              developerMode ? "bg-cyan-500" : "bg-white/15"
-            }`}
-          >
-            <span
-              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
-                developerMode ? "left-[18px]" : "left-0.5"
-              }`}
-            />
-          </span>
-        </button>
-      </div>
-      )}
     </div>
   );
 };
