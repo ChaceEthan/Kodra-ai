@@ -425,13 +425,17 @@ def agent_run(
     from server.agent_api import (
         AgentBusyError,
         greeting_reply,
+        knowledge_reply,
         requires_api_key,
         run_agent_task,
     )
 
-    # Trivial greetings answer instantly, free: no credit, no quota.
+    # Trivial greetings and known project questions (the Ask example
+    # prompts) answer instantly from bundled knowledge, free: no
+    # provider call, no credit, no quota - they must never fail with
+    # a generic error when external capacity is busy.
     if req.mode == "ask":
-        reply = greeting_reply(req.task)
+        reply = greeting_reply(req.task) or knowledge_reply(req.task)
         if reply is not None:
             return {
                 "success": True,
