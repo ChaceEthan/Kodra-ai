@@ -601,7 +601,18 @@ def template_catalog():
             backend = backend_catalog()
         except Exception:
             backend = {}
+    qa = {}
+    try:
+        from .qa_engine import qa_catalog
+        qa = qa_catalog()
+    except Exception:
+        try:
+            from qa_engine import qa_catalog
+            qa = qa_catalog()
+        except Exception:
+            qa = {}
     return {"templates": sorted(TEMPLATE_CHECKLISTS.keys()),
+            "qa": qa,
             "backend": backend,
             "orchestration": orchestration,
             "design": design,
@@ -934,11 +945,34 @@ def generate_build(provider, prompt: str,
             problems = problems + [
                 "blueprint critical page missing: " + name
                 for name in report["missing_critical"]]
+        # Phase 07 QA: critical QA failures (e.g. embedded secret)
+        # reject like other gate failures; major QA findings join
+        # the SELF-REPAIR note when a retry already happens, so a
+        # heuristic never turns a good build "busy" on its own.
+        qa_report = None
+        qa_major: List[str] = []
+        try:
+            from .qa_engine import qa_problems, run_qa
+        except Exception:
+            try:
+                from qa_engine import qa_problems, run_qa
+            except Exception:
+                run_qa = None
+        if run_qa:
+            try:
+                qa_report = run_qa(doc, blueprint)
+                problems = problems + [
+                    x for x in qa_problems(qa_report)
+                    if "js-syntax" not in x
+                    and "missing" not in x.lower()]
+                qa_major = qa_problems(qa_report, ("major",))
+            except Exception:
+                qa_report = None
         if not problems and _is_complete(text):
             if attempt:
                 log.warning("kodra build recovered on compact retry")
             return {"title": title_from_html(doc), "html": doc,
-                    "attempts": attempt + 1,
+                    "attempts": attempt + 1, "qa": qa_report,
                     "blueprint": blueprint, "completeness": report}
         if not problems and len(_main_visible_text(doc)) >= 600:
             # Truncated after rich static content and valid JS:
@@ -948,7 +982,7 @@ def generate_build(provider, prompt: str,
                 "kodra build accepting rich salvaged document "
                 "(%d chars)", len(doc))
             return {"title": title_from_html(doc), "html": doc,
-                    "attempts": attempt + 1,
+                    "attempts": attempt + 1, "qa": qa_report,
                     "blueprint": blueprint, "completeness": report}
         if problems:
             # Broken/empty document: never save/publish it as
@@ -971,6 +1005,9 @@ def generate_build(provider, prompt: str,
                 + ". Render all sample items as static HTML, keep "
                 "the JavaScript valid, and include every requested "
                 "feature visibly in the page body."
+                + (("\nQA FINDINGS (also fix):\n"
+                    + "\n".join("- " + x for x in qa_major[:6]))
+                   if qa_major else "")
                 + (("\nVERIFIED ERROR SOLUTIONS (apply):\n"
                     + "\n".join("- " + x for x in solutions))
                    if solutions else ""))

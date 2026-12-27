@@ -49,6 +49,7 @@ export interface BuildProjectState {
   publicPath?: string | null;
   versionsCount?: number;
   backend?: BackendPackage | null;
+  qa?: QaReport | null;
   orchestration?: {
     completeness?: { status?: string; score?: number;
                      implemented?: string[]; missing?: string[] } | null;
@@ -56,6 +57,18 @@ export interface BuildProjectState {
     job?: { id?: string; status?: string;
             agents_completed?: string[] } | null;
   } | null;
+}
+
+export interface QaReport {
+  score: number;
+  ready_for_review: boolean;
+  blockers: string[];
+  passed: number; failed: number; skipped: number; blocked: number;
+  categories: Record<string, { passed: number; failed: number;
+                               skipped: number; blocked: number }>;
+  failures?: { category: string; severity: string; detail: string;
+               repair_plan?: string }[];
+  method?: string;
 }
 
 export interface ChatEntry {
@@ -492,6 +505,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           publicPath: data.project?.public_path || null,
           versionsCount: data.project?.versions_count || 0,
           orchestration: data.orchestration || null,
+          qa: data.orchestration?.qa || null,
           backend: data.backend || null,
         };
         onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
@@ -535,6 +549,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                  published: !!data.project.published,
                  publicPath: data.project.public_path || null,
                  versionsCount: data.project.versions_count || 0,
+                 qa: data.project.qa || null,
                  backend: data.project.backend || null },
       }]);
     } catch { /* sidebar keeps the list; user can tap again */ }
@@ -623,6 +638,19 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     URL.revokeObjectURL(url);
   };
 
+
+  const downloadQaReport = (build: BuildProjectState) => {
+    if (!build.qa) return;
+    const blob = new Blob([JSON.stringify(
+      { title: build.title, qa: build.qa }, null, 2)],
+      { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${projectSlug(build.title)}-test-report.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const send = (text: string) => {
     const trimmed = text.trim();
@@ -727,7 +755,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       <b>Template Control Centre (admin)</b> — {BUILD_TEMPLATES.length} templates
                       ({BUILD_TEMPLATES.filter((t) => t.category === "Websites").length} websites,{" "}
                       {BUILD_TEMPLATES.filter((t) => t.category === "Applications").length} applications).
-                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, 12-agent orchestrator + blueprint completeness + persistent jobs/versions, Phase 06 backend engine (Express API + Postgres/RLS schema in ZIP for management/ecommerce/SaaS, none for static), learning + job stats in catalog API: GET /api/build/templates/catalog (admin key).
+                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, 12-agent orchestrator + blueprint completeness + persistent jobs/versions, Phase 06 backend engine (Express API + Postgres/RLS schema in ZIP for management/ecommerce/SaaS, none for static), Phase 07 QA engine (static checks, quality score + release gate + test report; no browser automation), learning + job stats in catalog API: GET /api/build/templates/catalog (admin key).
                       <span className="mt-1 block text-amber-200/70">{BUILD_TEMPLATES.map((t) => t.id).join(" · ")}</span>
                     </div>
                   )}
@@ -929,6 +957,40 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               </button>
                             )}
                           </div>
+                          {entry.build.qa && (
+                            <div className="border-t border-white/10 px-3.5 py-2.5 text-xs text-slate-300">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-white">
+                                  Quality report: {entry.build.qa.score}/100
+                                </span>
+                                <span className={entry.build.qa.ready_for_review
+                                  ? "text-emerald-300" : "text-amber-300"}>
+                                  {entry.build.qa.ready_for_review
+                                    ? "Ready for review"
+                                    : "Not ready - blockers below"}
+                                </span>
+                                <span className="text-slate-400">
+                                  {entry.build.qa.passed} passed · {entry.build.qa.failed} failed · {entry.build.qa.skipped} skipped
+                                </span>
+                                <button onClick={() => downloadQaReport(entry.build!)}
+                                  className="ml-auto inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
+                                  <Download className="h-3 w-3" /> Test report
+                                </button>
+                              </div>
+                              <p className="mt-1 text-[11px] text-slate-500">
+                                {Object.entries(entry.build.qa.categories)
+                                  .map(([cat, c]) => `${cat} ${c.passed}✓${c.failed ? ` ${c.failed}✗` : ""}${c.skipped ? ` ${c.skipped} skipped` : ""}`)
+                                  .join(" · ")}
+                              </p>
+                              {!!entry.build.qa.blockers?.length && (
+                                <ul className="mt-1 list-disc pl-4 text-[11px] text-amber-200">
+                                  {entry.build.qa.blockers.slice(0, 5).map((b, j) => (
+                                    <li key={j}>{b}</li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ) : entry.githubFix ? (
                         <GitHubFixMessage
