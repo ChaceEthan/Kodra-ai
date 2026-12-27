@@ -20,7 +20,9 @@ _CARDS = "".join(
     "<p>Full match report and analysis for story %d with goals, "
     "lineups and reactions from fans around the world.</p></article>"
     % (n, n) for n in range(1, 9))
-DOC = ("<!DOCTYPE html><html><head><title>Umupira News</title></head>"
+DOC = ("<!DOCTYPE html><html><head><title>Umupira News</title>"
+       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+       "<style>body{margin:0;overflow-x:hidden;color:#111827;background:#ffffff;font-size:16px}</style></head>"
        "<body><header><h1>Amakuru</h1>"
        "<input type=\"search\" placeholder=\"Search\">"
        "<button>Log in</button><button>Sign up</button>"

@@ -6,7 +6,7 @@ import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
 import { projectSlug, projectZip, splitProject } from "../projectZip";
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
-import { BUILD_TEMPLATES } from "../buildTemplates";
+import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
 import { BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, revealedLines } from "../buildPlan";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
@@ -122,6 +122,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [task, setTask] = useState("");
   const [templateQuery, setTemplateQuery] = useState("");
   const [templateCategory, setTemplateCategory] = useState<"All" | "Websites" | "Applications">("All");
+  const [buildStyle, setBuildStyle] = useState<string>("auto");
   const [approveMutations, setApproveMutations] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -379,7 +380,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   // and asks Allow (credits charge only then), generating shows
   // progress steps + timer, then the received code appears line by
   // line before the preview.
-  const sendBuild = (trimmed: string) => {
+  const sendBuild = (raw: string) => {
+    const trimmed = buildStyle !== "auto" && !/design style:/i.test(raw)
+      ? `${raw} Design style: ${buildStyle}.` : raw;
     const plan = planFromPrompt(trimmed, !!currentBuild);
     const index = entries.length;
     append({
@@ -673,12 +676,18 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       placeholder="Search templates…" aria-label="Search templates"
                       className="w-40 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white placeholder:text-slate-500" />
                   </div>
+                  <div className="mb-3 flex flex-wrap items-center justify-center gap-1.5" aria-label="Design style">
+                    {BUILD_STYLES.map((st) => (
+                      <button key={st.id} onClick={() => setBuildStyle(st.id)}
+                        className={`rounded-full px-2.5 py-1 text-[11px] ${buildStyle === st.id ? "bg-violet-500 text-white" : "bg-white/5 text-slate-400 hover:bg-white/10"}`}>{st.label}</button>
+                    ))}
+                  </div>
                   {developerMode && (
                     <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-left text-[11px] text-amber-200">
                       <b>Template Control Centre (admin)</b> — {BUILD_TEMPLATES.length} templates
                       ({BUILD_TEMPLATES.filter((t) => t.category === "Websites").length} websites,{" "}
                       {BUILD_TEMPLATES.filter((t) => t.category === "Applications").length} applications).
-                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Catalog API: GET /api/build/templates/catalog (admin key).
+                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles + page plans in catalog API: GET /api/build/templates/catalog (admin key).
                       <span className="mt-1 block text-amber-200/70">{BUILD_TEMPLATES.map((t) => t.id).join(" · ")}</span>
                     </div>
                   )}

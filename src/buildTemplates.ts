@@ -116,3 +116,22 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
   { id: "finance", category: "Applications", title: "Finance Manager", description: "Income, expenses, budgets, invoices", features: ["Transactions", "Budgets", "Charts"], gradient: "from-emerald-600 to-lime-500", icon: "chart", prompt: "Build a complete finance management web app, premium dashboard design, perfect on mobile. Include: Sign up / Log in / Log out, dashboard with balance income expenses stat cards and chart, transactions table add edit delete search category filter, add income expense form, budgets with progress bars, invoices list, reports and settings. Use English." },
   { id: "inventory", category: "Applications", title: "Inventory System", description: "Stock, suppliers, low-stock alerts", features: ["Stock CRUD", "Suppliers", "Alerts"], gradient: "from-amber-600 to-yellow-500", icon: "cart", prompt: "Build a complete inventory management web app, premium dashboard design, perfect on mobile. Include: Sign up / Log in / Log out, dashboard with products stock value low stock stat cards and chart, products table add edit delete search category filter stock badges, suppliers list, stock movements, low-stock alerts, reports and settings. Use English." },
 ];
+
+// Phase 03 design style picker: Auto = Kodra picks by industry;
+// a chosen style is sent with the prompt ("Design style: X") and the
+// design engine applies its tokens. Ids match design_engine.py.
+export const BUILD_STYLES = [
+  { id: "auto", label: "Auto style" },
+  { id: "minimalist", label: "Minimalist" },
+  { id: "corporate", label: "Corporate" },
+  { id: "luxury", label: "Luxury" },
+  { id: "saas", label: "SaaS" },
+  { id: "editorial", label: "Editorial" },
+  { id: "portfolio", label: "Creative" },
+  { id: "ecommerce", label: "E-commerce" },
+  { id: "education", label: "Education" },
+  { id: "healthcare", label: "Healthcare" },
+  { id: "fintech", label: "Fintech" },
+  { id: "church", label: "Church" },
+  { id: "mobile-first", label: "Mobile-first" },
+] as const;
