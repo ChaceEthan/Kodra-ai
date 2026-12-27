@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 
 const { attachmentKind, validateAttachment, textAttachmentContext,
         imageAttachmentContext, listZipEntries, zipAttachmentContext,
-        isValidReferenceUrl, imagePayloads } =
+        isValidReferenceUrl, imagePayloads, imageMimeFor, sentImages,
+        IMAGE_ACCEPT } =
   await import("../src/attachments.ts");
 const { validateImageAttachments, hasImageAttachments } =
   await import("../server-utils.ts");
@@ -49,10 +50,13 @@ test("attachment validation is honest about unsupported files", () => {
                /read the attached image/);
   // PR #91 vision limits: png/jpg/webp, max 3, 4 MB.
   assert.equal(validateAttachment("s.png", "image/png", 3_000_000, 0, 0), null);
-  assert.match(validateAttachment("s.png", "image/png", 5_000_000, 0, 0),
-               /larger than 4 MB/);
-  assert.match(validateAttachment("s.gif", "image/gif", 100, 0, 0),
-               /only PNG, JPG or WebP/);
+  // PR #92: originals up to 15 MB are downscaled client-side.
+  assert.equal(validateAttachment("s.png", "image/png", 5_000_000, 0, 0), null);
+  assert.match(validateAttachment("s.png", "image/png", 16_000_000, 0, 0),
+               /larger than 15 MB/);
+  assert.equal(validateAttachment("s.gif", "image/gif", 100, 0, 0), null);
+  assert.match(validateAttachment("s.bmp", "image/bmp", 100, 0, 0),
+               /only PNG, JPG, WebP or GIF/);
   assert.match(validateAttachment("s.png", "image/png", 100, 3, 3),
                /at most 3 images/);
   assert.deepEqual(imagePayloads([
@@ -121,4 +125,63 @@ test("gateway image validation mirrors backend vision rules", () => {
     { images: [{ name: "a.png", mime_type: "image/png",
                  data: "A".repeat(6_000_000) }] }),
     /larger than 4 MB/);
+});
+
+// PR #92: ANY image from ANY menu entry routes to vision -
+// including Android pickers reporting empty/octet-stream types.
+test("image routing by extension from every entry point", () => {
+  for (const [name, type] of [
+    ["Screenshot_20261227-201153.png", ""],            // Upload files
+    ["IMG-20261225-WA0086.jpg", "application/octet-stream"],
+    ["photo.jpeg", ""], ["design.webp", ""], ["anim.gif", ""],
+    ["shot.PNG", "image/png"],                          // Photo gallery
+    ["camera.jpg", "image/jpeg"],                       // Camera
+  ]) {
+    assert.equal(attachmentKind(name, type), "image", name);
+    assert.equal(validateAttachment(name, type, 500_000, 0, 0), null, name);
+  }
+  assert.equal(imageMimeFor("a.png", ""), "image/png");
+  assert.equal(imageMimeFor("a.jpg", ""), "image/jpeg");
+  assert.equal(imageMimeFor("a.gif", ""), "image/gif");
+  assert.equal(imageMimeFor("notes.md", "text/markdown"), null);
+  assert.match(IMAGE_ACCEPT, /\.gif/);
+  // Vision payload + large bubble display from the same attachment.
+  const atts = [{ kind: "image", name: "s.png", mimeType: "image/jpeg",
+                  imageData: "AAA", previewUrl: "data:image/jpeg;base64,AAA" },
+                { kind: "text", name: "a.txt" }];
+  assert.deepEqual(imagePayloads(atts),
+    [{ name: "s.png", mime_type: "image/jpeg", data: "AAA" }]);
+  assert.deepEqual(sentImages(atts),
+    [{ name: "s.png", dataUrl: "data:image/jpeg;base64,AAA" }]);
+});
+
+test("no cannot-view-image strings anywhere in prompts or UI", async () => {
+  const { readFile } = await import("node:fs/promises");
+  for (const f of ["src/attachments.ts", "src/components/AgentChat.tsx",
+                   "server.ts", "server-utils.ts",
+                   "kodra-core/server/vision.py",
+                   "kodra-core/server/agent_api.py",
+                   "kodra-core/server/build_api.py"]) {
+    const text = await readFile(new URL(`../${f}`, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /cannot view|can't view|view image pixels/i, f);
+  }
+});
+
+test("history image size guard keeps newest, drops oldest", async () => {
+  const { fitConversationsForStorage, MAX_HISTORY_IMAGE_CHARS } =
+    await import("../src/conversations.ts");
+  const big = "data:image/jpeg;base64," + "A".repeat(800_000);
+  const convs = [
+    { id: "new", title: "n", createdAt: 2, updatedAt: 2,
+      entries: [{ task: "hi", mode: "ask",
+                  images: [{ name: "a.jpg", dataUrl: big }] }] },
+    { id: "old", title: "o", createdAt: 1, updatedAt: 1,
+      entries: [{ task: "yo", mode: "ask",
+                  images: [{ name: "b.jpg", dataUrl: big }] }] },
+  ];
+  const fitted = fitConversationsForStorage(convs);
+  assert.equal(fitted[0].entries[0].images.length, 1);
+  assert.equal(fitted[1].entries[0].images, undefined);
+  assert.equal(fitted[1].entries[0].task, "yo");
+  assert.ok(MAX_HISTORY_IMAGE_CHARS >= 1_000_000);
 });

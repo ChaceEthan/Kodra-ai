@@ -9,7 +9,7 @@ import { projectSlug, projectZip, splitProject, type BackendPackage } from "../p
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
 import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
 import { BUILD_CREDIT_COST, BUILD_MODE_KEY, BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, resolveBuildModePref, revealedLines, type BuildModePref } from "../buildPlan";
-import { attachmentKind, fileToBase64, imageAttachmentContext, imagePayloads, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment, type ImagePayload } from "../attachments";
+import { attachmentKind, IMAGE_ACCEPT, imageAttachmentContext, imagePayloads, processImageFile, sentImages, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment, type ImagePayload } from "../attachments";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
   GitHubFixMessage,
@@ -77,6 +77,9 @@ export interface QaReport {
 
 export interface ChatEntry {
   task: string;
+  /** Attached images shown large in the user bubble (processed
+   * data URLs, persisted in local history with a size guard). */
+  images?: { name: string; dataUrl: string }[];
   mode: AgentMode;
   result?: AgentRunResponse;
   error?: string;
@@ -483,12 +486,14 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                      size: file.size };
       try {
         if (kind === "image") {
-          const imageData = await fileToBase64(file);
+          // Any entry point (camera/photo/files/ZIP picker): an
+          // image always routes to vision, downscaled first.
+          const processed = await processImageFile(file);
           imageCount += 1; totalCount += 1;
           setAttachments((prev) => [...prev, { ...base, kind,
-            previewUrl: URL.createObjectURL(file),
-            imageData,
-            mimeType: file.type === "image/jpg" ? "image/jpeg" : file.type,
+            previewUrl: processed.previewUrl,
+            imageData: processed.data,
+            mimeType: processed.mimeType,
             context: imageAttachmentContext(file.name),
             note: "Kodra will read this image" }]);
         } else if (kind === "zip") {
@@ -528,10 +533,13 @@ export const AgentChat: React.FC<AgentChatProps> = ({
 
   const attachmentContext = () =>
     attachments.map((a) => a.context).join("");
-  const attachmentSuffix = () => attachments.length
-    ? `\n📎 ${attachments.map((a) => a.name).join(", ")}` : "";
+  const attachmentSuffix = () => {
+    const files = attachments.filter((a) => a.kind !== "image");
+    return files.length
+      ? `\n📎 ${files.map((a) => a.name).join(", ")}` : "";
+  };
 
-  const sendBuild = (raw: string, display?: string, images: ImagePayload[] = []) => {
+  const sendBuild = (raw: string, display?: string, images: ImagePayload[] = [], displayImages: { name: string; dataUrl: string }[] = []) => {
     const trimmed = buildStyle !== "auto" && !/design style:/i.test(raw)
       ? `${raw} Design style: ${buildStyle}.` : raw;
     const plan = planFromPrompt(trimmed, !!currentBuild);
@@ -540,6 +548,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const auto = buildModePref === "auto";
     append({
       task: display || trimmed, mode: "build",
+      images: displayImages.length ? displayImages : undefined,
       buildPlan: { title: plan.title, features: plan.features, blueprint: plan.blueprint,
                    status: auto ? "building" : "plan" },
     });
@@ -864,13 +873,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       const ctx = attachmentContext();
       const display = trimmed + attachmentSuffix();
       const images = imagePayloads(attachments);
+      const displayImages = sentImages(attachments);
       setAttachments([]);
-      sendBuild(trimmed + ctx, display, images);
+      sendBuild(trimmed + ctx, display, images, displayImages);
       return;
     }
     const entryMode = mode;
     const askDisplay = trimmed + attachmentSuffix();
     const askImages = imagePayloads(attachments);
+    const askDisplayImages = sentImages(attachments);
     const askContext = attachmentContext();
     setAttachments([]);
     stickToBottomRef.current = true;
@@ -902,15 +913,16 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         const data = await res.json().catch(() => null);
         if (!res.ok) {
           const detail = serverErrorMessage(data, res.status);
-          append({ task: askDisplay, mode: entryMode, error: developerMode ? detail : friendlyError(detail) });
+          append({ task: askDisplay, mode: entryMode, images: askDisplayImages.length ? askDisplayImages : undefined, error: developerMode ? detail : friendlyError(detail) });
           return;
         }
-        append({ task: askDisplay, mode: entryMode, result: data });
+        append({ task: askDisplay, mode: entryMode, images: askDisplayImages.length ? askDisplayImages : undefined, result: data });
       })
       .catch(() => {
         append({
           task: askDisplay,
           mode: entryMode,
+          images: askDisplayImages.length ? askDisplayImages : undefined,
           error: "Kodra couldn't complete that. Please try again.",
         });
       })
@@ -1051,6 +1063,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                         </span>
                       </span>
                     )}
+                    {entry.images?.map((img, n) => (
+                      <img key={n} src={img.dataUrl} alt={img.name}
+                        className="w-full max-w-[85%] rounded-3xl object-cover sm:max-w-md" />
+                    ))}
                     <div className="max-w-[85%] rounded-3xl bg-[#2f2f2f] px-4 py-2.5 text-white sm:max-w-[75%]">
                       <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{entry.task}</p>
                     </div>
@@ -1507,23 +1523,30 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             </p>
           )}
 
-          <input ref={cameraRef} type="file" accept="image/png,image/jpeg,image/webp" capture="environment" className="hidden"
+          <input ref={cameraRef} type="file" accept={IMAGE_ACCEPT} capture="environment" className="hidden"
             aria-label="Take a photo" onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
-          <input ref={photoRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden"
+          <input ref={photoRef} type="file" accept={IMAGE_ACCEPT} multiple className="hidden"
             aria-label="Photo gallery" onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
           <input ref={filesRef} type="file" multiple className="hidden"
             aria-label="Upload files"
-            accept=".txt,.md,.json,.csv,.html,.css,.js,.ts,.tsx,.jsx,.py,.sql,.yml,.yaml,.toml,.xml,text/*"
+            accept={`.txt,.md,.json,.csv,.html,.css,.js,.ts,.tsx,.jsx,.py,.sql,.yml,.yaml,.toml,.xml,text/*,${IMAGE_ACCEPT}`}
             onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
-          <input ref={zipRef} type="file" accept=".zip,application/zip" className="hidden"
+          <input ref={zipRef} type="file" accept={`.zip,application/zip,${IMAGE_ACCEPT}`} className="hidden"
             aria-label="Upload ZIP project" onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
           {attachments.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {attachments.map((a) => (
+            <div className="mb-2 flex flex-wrap items-end gap-2">
+              {attachments.map((a) => a.kind === "image" && a.previewUrl ? (
+                <span key={a.id} className="relative block">
+                  <img src={a.previewUrl} alt={a.name}
+                    className="h-28 w-28 rounded-2xl object-cover sm:h-32 sm:w-32" />
+                  <button aria-label={`Remove ${a.name}`}
+                    onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                    className="absolute right-1.5 top-1.5 rounded-full bg-black/70 p-1 text-white hover:bg-black"><X className="h-3.5 w-3.5" /></button>
+                  <span className="mt-1 block max-w-28 truncate text-[11px] text-cyan-300 sm:max-w-32">{a.note}</span>
+                </span>
+              ) : (
                 <span key={a.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 py-1 pl-1.5 pr-2 text-[11px] text-cyan-200">
-                  {a.previewUrl
-                    ? <img src={a.previewUrl} alt="" className="h-10 w-10 rounded-lg object-cover" />
-                    : <FileText className="h-3.5 w-3.5 shrink-0" />}
+                  <FileText className="h-3.5 w-3.5 shrink-0" />
                   <span className="max-w-[180px] truncate">{a.name}</span>
                   <span className="hidden text-cyan-400/70 sm:inline">{a.note}</span>
                   <button aria-label={`Remove ${a.name}`}
@@ -1563,9 +1586,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                     {[
                       { label: "Camera", hint: "Take a photo (Kodra reads it)", icon: Camera,
                         onClick: () => cameraRef.current?.click() },
-                      { label: "Photo gallery", hint: "Screenshot or design reference (PNG/JPG/WebP, max 3, 4 MB)", icon: ImageIcon,
+                      { label: "Photo gallery", hint: "Screenshot or design reference - Kodra reads it (max 3)", icon: ImageIcon,
                         onClick: () => photoRef.current?.click() },
-                      { label: "Upload files", hint: "Documents, code, CSV, JSON (text is read)", icon: FileText,
+                      { label: "Upload files", hint: "Documents, code, CSV, JSON, images (all read)", icon: FileText,
                         onClick: () => filesRef.current?.click() },
                       { label: "Upload ZIP project", hint: "Lists files inside (not extracted)", icon: FileArchive,
                         onClick: () => zipRef.current?.click() },
