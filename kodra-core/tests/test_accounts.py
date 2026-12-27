@@ -9,7 +9,8 @@ import unittest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from server.accounts import (  # noqa: E402
-    MAX_ACTIVE_API_KEYS_PER_ACCOUNT, AccountStore, has_paid_app,
+    MAX_ACTIVE_API_KEYS_PER_ACCOUNT, AccountStore, admin_emails,
+    has_paid_app, is_admin_user,
     require_paid_app, verify_password)
 from server.public_api import ApiKeyStore, PublicApiError  # noqa: E402
 
@@ -50,6 +51,24 @@ class AccountsTest(unittest.TestCase):
         logged = self.accounts.login("isaac@example.com", "password123",
                                      ip="1.2.3.4")
         self.assertEqual(logged["user"]["id"], user["id"])
+
+    def test_admin_emails_env_gates_is_admin(self):
+        import unittest.mock as mock
+        with mock.patch.dict(os.environ,
+                             {"KODRA_ADMIN_EMAILS": " Owner@Example.com , other@x.co "}):
+            self.assertEqual(admin_emails(),
+                             {"owner@example.com", "other@x.co"})
+            self.assertTrue(is_admin_user({"email": "owner@example.com"}))
+            self.assertFalse(is_admin_user({"email": "free@example.com"}))
+            self.assertFalse(is_admin_user(None))
+            result = self.accounts.signup("owner@example.com", "password123")
+            self.assertTrue(result["user"]["is_admin"])
+            result = self.accounts.signup("free@example.com", "password123")
+            self.assertFalse(result["user"]["is_admin"])
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("KODRA_ADMIN_EMAILS", None)
+            self.assertEqual(admin_emails(), set())
+            self.assertFalse(is_admin_user({"email": "owner@example.com"}))
 
     def test_signup_validation_and_duplicate(self):
         with self.assertRaises(PublicApiError):

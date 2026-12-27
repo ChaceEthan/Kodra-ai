@@ -13,6 +13,8 @@ interface SidebarProps {
   backendConnected?: boolean;
   checkpointLoaded?: boolean;
   developerMode: boolean;
+  /** Admin only: normal users never see the Developer mode toggle. */
+  showDeveloperMode?: boolean;
   developerModeBusy?: boolean;
   onToggleDeveloperMode: () => void;
   onNewChat: () => void;
@@ -41,6 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   backendConnected,
   checkpointLoaded,
   developerMode,
+  showDeveloperMode,
   developerModeBusy,
   onToggleDeveloperMode,
   onNewChat,
@@ -303,7 +306,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ))}
       </nav>
 
-      {/* Footer: Developer mode toggle; status only for developers */}
+      {/* Footer: Developer mode toggle, admin only — normal users
+          do not see it (or the dev status) at all. */}
+      {showDeveloperMode && (
       <div className="border-t border-white/10 px-3 py-2.5">
         {developerMode && (
           <p className="flex items-center gap-2 px-2 pb-2 text-[11px] text-slate-500">
@@ -343,6 +348,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </span>
         </button>
       </div>
+      )}
     </div>
   );
 };

@@ -18,6 +18,7 @@ import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages"
 import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, TermsPage, type PublicRoute } from "./components/PublicPages";
 import { cachedUser, fetchMe, logout, planLabel, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
+import { canSeeDeveloperMode, effectiveDeveloperMode } from "./adminAccess";
 import {
   applyEntriesUpdate,
   loadConversations,
@@ -48,12 +49,23 @@ export default function App() {
   // Bumped to attach the GitHub repo picker inside the chat composer.
   const [attachFixSignal, setAttachFixSignal] = useState(0);
   const [mode, setMode] = useState<AgentMode>("ask");
-  // Developer tools (architecture, training, tokenizer, ...) are admin-only:
-  // hidden until Developer mode is enabled with the KODRA_API_KEY.
-  const [developerMode, setDeveloperMode] = useState<boolean>(() => loadDeveloperMode());
+  // Developer tools (architecture, training, tokenizer, ...) are
+  // admin-only. The toggle itself is hidden from normal users: admin
+  // is decided server-side (is_admin from /api/auth/me via
+  // KODRA_ADMIN_EMAILS, or a validated admin KODRA_API_KEY already
+  // stored on this device). The localStorage preference alone never
+  // reveals anything.
+  const [developerModePreference, setDeveloperMode] =
+    useState<boolean>(() => loadDeveloperMode());
   const [developerModeBusy, setDeveloperModeBusy] = useState(false);
+  const [adminKeyValidated, setAdminKeyValidated] = useState(false);
   const [user, setUser] = useState<KodraUser | null>(() => cachedUser());
   const [authChecked, setAuthChecked] = useState(false);
+  // Cached user does not count until /api/auth/me confirms is_admin.
+  const isAdmin = canSeeDeveloperMode(
+    authChecked ? user : null, adminKeyValidated);
+  const developerMode = effectiveDeveloperMode(
+    developerModePreference, authChecked ? user : null, adminKeyValidated);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountMode, setAccountMode] = useState<"login" | "signup">("login");
   const [path, setPath] = useState(() => window.location.pathname.replace(/\/+$/, "") || "/");
@@ -62,6 +74,19 @@ export default function App() {
   // even when the page is already open.
   const [billingSection, setBillingSection] = useState<BillingSection>("app");
   const [billingScrollSignal, setBillingScrollSignal] = useState(0);
+
+  // A previously stored admin key (owner's device) also counts as
+  // admin — but only after the server validates it. Normal users
+  // have no stored key, so nothing is shown to them.
+  useEffect(() => {
+    const existing = storedApiKey();
+    if (!existing) return;
+    let cancelled = false;
+    validateAdminKey(existing).then((verdict) => {
+      if (!cancelled && verdict === true) setAdminKeyValidated(true);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     fetchMe()
@@ -182,13 +207,13 @@ export default function App() {
   useEffect(() => saveActiveConversationId(ownerRef.current, activeConversationId), [activeConversationId]);
   useEffect(() => {
     try {
-      window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerMode ? "1" : "0");
+      window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, developerModePreference ? "1" : "0");
     } catch {
       // Storage unavailable; Developer mode just won't persist.
     }
     // Leaving Developer mode while a dev tool is open returns to chat.
     if (!developerMode && isDeveloperTool(view)) setView("chat");
-  }, [developerMode, view]);
+  }, [developerMode, developerModePreference, view]);
 
   useEffect(() => {
     const fetchStatus = () => {
@@ -309,6 +334,7 @@ export default function App() {
   };
 
   const toggleDeveloperMode = async () => {
+    if (!isAdmin) return; // toggle is not rendered for normal users
     if (developerMode) {
       setDeveloperMode(false);
       return;
@@ -318,6 +344,13 @@ export default function App() {
       // Reuse the stored KODRA_API_KEY when it still validates.
       const existing = storedApiKey();
       if (existing && (await validateAdminKey(existing)) === true) {
+        setAdminKeyValidated(true);
+        setDeveloperMode(true);
+        return;
+      }
+      // Admin account (KODRA_ADMIN_EMAILS) needs no key for the tools
+      // themselves; the key only unlocks admin API endpoints.
+      if (user?.is_admin === true && !existing) {
         setDeveloperMode(true);
         return;
       }
@@ -326,13 +359,16 @@ export default function App() {
       )?.trim();
       if (!entered) return;
       const verdict = await validateAdminKey(entered);
-      if (verdict === false) {
+      if (verdict !== true && user?.is_admin !== true) {
         window.alert("That KODRA_API_KEY was rejected by the server. Developer mode stays off.");
         return;
       }
-      // Accepted, or validation impossible (offline / admin not configured):
-      // keep the key for protected endpoints and enable Developer mode.
-      storeApiKey(entered);
+      // Only a server-validated key is stored; an admin account may
+      // still open the tools if validation was impossible (offline).
+      if (verdict === true) {
+        storeApiKey(entered);
+        setAdminKeyValidated(true);
+      }
       setDeveloperMode(true);
     } finally {
       setDeveloperModeBusy(false);
@@ -355,6 +391,7 @@ export default function App() {
       backendConnected={backendStatus?.indicators?.backend_connected}
       checkpointLoaded={backendStatus?.indicators?.trained_checkpoint_loaded}
       developerMode={developerMode}
+      showDeveloperMode={isAdmin}
       developerModeBusy={developerModeBusy}
       onToggleDeveloperMode={toggleDeveloperMode}
       onNewChat={startNewChat}
