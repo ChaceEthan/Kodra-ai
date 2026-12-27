@@ -9,7 +9,7 @@ import torch
 from typing import Optional, List, Dict, Any
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 # Add parent directory to sys.path so modules can be imported
 SYS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -629,6 +629,56 @@ def build_project_delete(project_id: str, request: Request):
     if not _get_storage().project_delete(project_id, user["id"]):
         raise HTTPException(status_code=404, detail="Project not found.")
     return {"success": True}
+
+
+def _owned_project(project_id: str, request: Request):
+    user = _require_login(request)
+    record = _get_storage().project_get(project_id)
+    if not record or record.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return record
+
+
+@app.post("/api/build/projects/{project_id}/publish")
+def build_project_publish(project_id: str, request: Request):
+    """Owner-only: make the project reachable at /p/<slug>."""
+    from server.build_api import public_project, publish_project
+    record = publish_project(_owned_project(project_id, request))
+    if not _get_storage().project_update(record):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"success": True, "project": public_project(record)}
+
+
+@app.post("/api/build/projects/{project_id}/unpublish")
+def build_project_unpublish(project_id: str, request: Request):
+    from server.build_api import public_project, unpublish_project
+    record = unpublish_project(_owned_project(project_id, request))
+    if not _get_storage().project_update(record):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"success": True, "project": public_project(record)}
+
+
+@app.get("/p/{slug}")
+def published_site(slug: str):
+    """Public share link for a published Build project.
+
+    Served with a sandbox CSP (opaque origin) so generated code
+    cannot touch the Kodra session even on the same domain.
+    """
+    from server.build_api import PUBLIC_SITE_CSP, SLUG_RE
+    if not SLUG_RE.match(slug or ""):
+        raise HTTPException(status_code=404, detail="Site not found.")
+    record = _get_storage().project_get_by_slug(slug)
+    if not record or not record.get("published"):
+        raise HTTPException(status_code=404, detail="Site not found.")
+    return HTMLResponse(
+        content=record.get("html") or "",
+        headers={
+            "Content-Security-Policy": PUBLIC_SITE_CSP,
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "no-cache",
+        })
 
 
 

@@ -1,5 +1,6 @@
-import React, { useState } from "react";
-import { Code2, GitPullRequest, LogIn, LogOut, MessageSquarePlus, Pencil, Search, Settings, Trash2, X } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Code2, FolderOpen, Globe, GitPullRequest, LogIn, LogOut, MessageSquarePlus, Pencil, Search, Settings, Trash2, X } from "lucide-react";
+import { apiFetch } from "../api";
 import { planLabel, type KodraUser } from "../account";
 import { visibleTools, type BillingSection } from "../tools";
 import { KodraLogo } from "./KodraLogo";
@@ -24,6 +25,8 @@ interface SidebarProps {
   onOpenTool: (id: string) => void;
   /** Open the chat with the GitHub repo picker attached (no separate page). */
   onFixRepo: () => void;
+  /** Open a saved Build project in the chat (Build mode). */
+  onOpenProject: (id: string) => void;
   /** Open Billing & API scrolled to the app or API billing section. */
   onOpenBilling: (section: BillingSection) => void;
   /** Open Settings (account, email verification, password, logout). */
@@ -52,6 +55,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteConversation,
   onOpenTool,
   onFixRepo,
+  onOpenProject,
   onOpenBilling,
   onOpenSettings,
   user,
@@ -61,6 +65,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
 }) => {
   const [query, setQuery] = useState("");
+  // Build projects live here in the menu (Isaac 2026-12-27), not as
+  // a chip above the composer.
+  const [projects, setProjects] = useState<
+    Array<{ id: string; title: string; published?: boolean }>>([]);
+  const [projectsNote, setProjectsNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!user) { setProjects([]); setProjectsNote(null); return; }
+    let cancelled = false;
+    apiFetch("/api/build/projects")
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (!res.ok) { setProjects([]); return; }
+        setProjects(data.projects || []);
+        setProjectsNote((data.projects || []).length
+          ? null : "No projects yet - use Build mode to create one.");
+      })
+      .catch(() => { if (!cancelled) setProjectsNote("Couldn't load projects."); });
+    return () => { cancelled = true; };
+  }, [user]);
+  const deleteProject = async (id: string) => {
+    try {
+      await apiFetch(`/api/build/projects/${id}`, { method: "DELETE" });
+      setProjects((prev) => prev.filter((pr) => pr.id !== id));
+    } catch { /* ignore */ }
+  };
   const visible = conversations.filter(
     (c) => c.entries.length > 0 && c.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -154,6 +184,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
             );
           })}
         </ul>
+
+        {/* My projects (Build mode) */}
+        {user && (
+          <>
+            <p className="flex items-center gap-1.5 px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <FolderOpen className="h-3.5 w-3.5" /> My projects
+            </p>
+            {projectsNote && (
+              <p className="px-3 py-1 text-[13px] text-slate-500">{projectsNote}</p>
+            )}
+            <ul className="space-y-0.5">
+              {projects.map((pr) => (
+                <li key={pr.id} className="group relative">
+                  <button
+                    onClick={() => onOpenProject(pr.id)}
+                    className="flex w-full items-center gap-1.5 truncate rounded-xl px-3 py-2.5 pr-10 text-left text-sm text-slate-300 transition-colors hover:bg-white/5"
+                    title={pr.title}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{pr.title}</span>
+                    {pr.published && (
+                      <Globe className="h-3.5 w-3.5 shrink-0 text-cyan-300" aria-label="Published" />
+                    )}
+                  </button>
+                  <button
+                    onClick={() => deleteProject(pr.id)}
+                    aria-label={`Delete ${pr.title}`}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 opacity-0 transition-opacity hover:bg-white/10 hover:text-red-300 group-hover:opacity-100 max-lg:opacity-60"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
 
         {/* Tools */}
         <p className="px-3 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">

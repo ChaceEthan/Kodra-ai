@@ -8,8 +8,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from agent.providers import ScriptedProvider  # noqa: E402
 from server.build_api import (  # noqa: E402
-    build_messages, extract_html, generate_build, new_project,
-    public_project, title_from_html)
+    PUBLIC_SITE_CSP, SLUG_RE, build_messages, extract_html,
+    generate_build, new_project, public_project, publish_project,
+    title_from_html, unpublish_project)
 from server.storage import JsonStorage  # noqa: E402
 from server.usage_meter import ACTION_CREDITS  # noqa: E402
 
@@ -71,6 +72,31 @@ class BuildApiTests(unittest.TestCase):
         self.assertNotIn("html", public_project(rec))
         self.assertEqual(public_project(rec, include_html=True)["html"],
                          DOC)
+
+    def test_publish_unpublish_and_slug_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = JsonStorage(users_path=os.path.join(tmp, "users.json"))
+            rec = new_project("u1", "Umupira News", "blog", DOC)
+            storage.project_insert(rec)
+            self.assertFalse(public_project(rec)["published"])
+            self.assertIsNone(public_project(rec)["public_path"])
+            publish_project(rec)
+            storage.project_update(rec)
+            slug = rec["public_slug"]
+            self.assertTrue(SLUG_RE.match(slug))
+            self.assertEqual(public_project(rec)["public_path"],
+                             "/p/" + slug)
+            found = storage.project_get_by_slug(slug)
+            self.assertEqual(found["id"], rec["id"])
+            unpublish_project(rec)
+            storage.project_update(rec)
+            self.assertIsNone(storage.project_get_by_slug(slug))
+            self.assertIsNone(public_project(rec)["public_path"])
+
+    def test_public_site_csp_sandboxes_generated_code(self):
+        self.assertIn("sandbox allow-scripts", PUBLIC_SITE_CSP)
+        self.assertIn("connect-src 'none'", PUBLIC_SITE_CSP)
+        self.assertNotIn("allow-same-origin", PUBLIC_SITE_CSP)
 
 
 if __name__ == "__main__":

@@ -48,6 +48,9 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Bumped to attach the GitHub repo picker inside the chat composer.
   const [attachFixSignal, setAttachFixSignal] = useState(0);
+  // Sidebar "My projects" -> open that Build project in the chat.
+  const [openProjectSignal, setOpenProjectSignal] =
+    useState<{ id: string; nonce: number } | null>(null);
   const [mode, setMode] = useState<AgentMode>("ask");
   // Developer tools (architecture, training, tokenizer, ...) are
   // admin-only. The toggle itself is hidden from normal users: admin
@@ -333,6 +336,14 @@ export default function App() {
     setAttachFixSignal((n) => n + 1);
   };
 
+  const openProject = (id: string) => {
+    navigate("/app");
+    setView("chat");
+    setMode("build");
+    setSidebarOpen(false);
+    setOpenProjectSignal({ id, nonce: Date.now() });
+  };
+
   const toggleDeveloperMode = async () => {
     if (!isAdmin) return; // toggle is not rendered for normal users
     if (developerMode) {
@@ -400,6 +411,7 @@ export default function App() {
       onDeleteConversation={deleteConversation}
       onOpenTool={openTool}
       onFixRepo={openFixRepo}
+      onOpenProject={openProject}
       onOpenBilling={openBilling}
       onOpenSettings={openSettings}
       user={user}
@@ -567,6 +579,7 @@ export default function App() {
                 developerMode={developerMode}
                 onOpenTool={openTool}
                 attachFixSignal={attachFixSignal}
+                openProjectSignal={openProjectSignal}
                 onAttachFixConsumed={() => setAttachFixSignal(0)}
               />
             )

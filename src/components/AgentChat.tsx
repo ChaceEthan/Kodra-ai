@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Check, Code2, Download, Eye, FolderOpen, GitPullRequest, Loader2, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowUp, Check, Code2, Copy, Download, Eye, FileArchive, Globe, GitPullRequest, Loader2, Plus, ShieldAlert } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
+import { projectSlug, projectZip } from "../projectZip";
 import { friendlyError, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
@@ -42,6 +43,8 @@ export interface BuildProjectState {
   projectId?: string | null;
   saved?: boolean;
   message?: string;
+  published?: boolean;
+  publicPath?: string | null;
 }
 
 export interface ChatEntry {
@@ -64,6 +67,8 @@ interface AgentChatProps {
   onOpenTool: (id: string) => void;
   /** Increment to attach the repo picker (e.g. from the sidebar). */
   attachFixSignal?: number;
+  /** Sidebar "My projects" asks to open this saved project. */
+  openProjectSignal?: { id: string; nonce: number } | null;
   /** Called once the attach signal is consumed, so remounts don't re-attach. */
   onAttachFixConsumed?: () => void;
 }
@@ -100,6 +105,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   onOpenTool,
   attachFixSignal = 0,
   onAttachFixConsumed,
+  openProjectSignal = null,
 }) => {
   const [task, setTask] = useState("");
   const [approveMutations, setApproveMutations] = useState(false);
@@ -111,9 +117,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [fixDryRun, setFixDryRun] = useState(true);
   const [fixAutoMerge, setFixAutoMerge] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
-  const [projectsOpen, setProjectsOpen] = useState(false);
-  const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
-  const [projectsNote, setProjectsNote] = useState<string | null>(null);
+  const [publishBusy, setPublishBusy] = useState<number | null>(null);
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [codeView, setCodeView] = useState<ReadonlySet<number>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -363,6 +368,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             projectId: data.project?.id || currentBuild?.projectId || null,
             saved: !!data.saved,
             message: data.message,
+            published: !!data.project?.published,
+            publicPath: data.project?.public_path || null,
           },
         });
       })
@@ -373,43 +380,60 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       .finally(() => setLoading(false));
   };
 
-  const loadProjects = async () => {
-    setProjectsOpen((v) => !v);
-    try {
-      const res = await apiFetch("/api/build/projects");
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setProjects([]);
-        setProjectsNote("Log in to save and reopen your projects.");
-        return;
-      }
-      setProjects(data.projects || []);
-      setProjectsNote((data.projects || []).length ? null : "No saved projects yet - build one below.");
-    } catch {
-      setProjectsNote("Couldn't load projects. Try again.");
-    }
-  };
-
-  const openProject = async (id: string) => {
+  const openProject = useCallback(async (id: string) => {
     try {
       const res = await apiFetch(`/api/build/projects/${id}`);
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.project?.html) return;
-      setProjectsOpen(false);
-      append({
+      onEntriesChange((prev) => [...prev, {
         task: `Open project: ${data.project.title}`,
-        mode: "build",
+        mode: "build" as AgentMode,
         build: { title: data.project.title, html: data.project.html,
-                 projectId: data.project.id, saved: true },
-      });
-    } catch { /* keep panel open */ }
+                 projectId: data.project.id, saved: true,
+                 published: !!data.project.published,
+                 publicPath: data.project.public_path || null },
+      }]);
+    } catch { /* sidebar keeps the list; user can tap again */ }
+  }, [onEntriesChange]);
+
+  // "My projects" lives in the sidebar menu; it signals us to open.
+  const openedSignalRef = useRef(0);
+  useEffect(() => {
+    if (openProjectSignal && openProjectSignal.nonce !== openedSignalRef.current) {
+      openedSignalRef.current = openProjectSignal.nonce;
+      void openProject(openProjectSignal.id);
+    }
+  }, [openProjectSignal, openProject]);
+
+  const setPublished = async (index: number, build: BuildProjectState,
+                              publish: boolean) => {
+    if (!build.projectId || publishBusy !== null) return;
+    setPublishBusy(index);
+    try {
+      const res = await apiFetch(
+        `/api/build/projects/${build.projectId}/${publish ? "publish" : "unpublish"}`,
+        { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.project) {
+        onEntriesChange((prev) => prev.map((e, i) => i === index && e.build
+          ? { ...e, build: { ...e.build,
+              published: !!data.project.published,
+              publicPath: data.project.public_path || null } }
+          : e));
+      }
+    } catch { /* button stays; user can retry */ }
+    setPublishBusy(null);
   };
 
-  const deleteProject = async (id: string) => {
+  const copyShareLink = async (index: number, publicPath: string) => {
+    const url = `${window.location.origin}${publicPath}`;
     try {
-      await apiFetch(`/api/build/projects/${id}`, { method: "DELETE" });
-      setProjects((prev) => prev.filter((pr) => pr.id !== id));
-    } catch { /* ignore */ }
+      await navigator.clipboard.writeText(url);
+      setCopiedIndex(index);
+      window.setTimeout(() => setCopiedIndex(null), 2000);
+    } catch {
+      window.prompt("Copy your website link:", url);
+    }
   };
 
   const downloadHtml = (build: BuildProjectState) => {
@@ -418,6 +442,17 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const a = document.createElement("a");
     a.href = url;
     a.download = `${build.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "kodra-project"}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadZip = (build: BuildProjectState) => {
+    const blob = new Blob([projectZip(build.title, build.html) as BlobPart],
+      { type: "application/zip" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${projectSlug(build.title)}.zip`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -556,7 +591,39 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
                               <Download className="h-3 w-3" /> Download HTML
                             </button>
+                            <button onClick={() => downloadZip(entry.build!)}
+                              title="All code in one ZIP for VS Code"
+                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
+                              <FileArchive className="h-3 w-3" /> Download ZIP
+                            </button>
+                            {entry.build.projectId && !entry.build.published && (
+                              <button onClick={() => setPublished(i, entry.build!, true)}
+                                disabled={publishBusy === i}
+                                className="inline-flex items-center gap-1 rounded-full bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-400 disabled:opacity-60">
+                                <Globe className="h-3 w-3" />
+                                {publishBusy === i ? "Publishing..." : "Publish"}
+                              </button>
+                            )}
                           </div>
+                          {entry.build.published && entry.build.publicPath && (
+                            <div className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-cyan-500/5 px-3.5 py-2.5">
+                              <Globe className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+                              <a href={entry.build.publicPath} target="_blank" rel="noreferrer"
+                                className="min-w-0 flex-1 truncate text-xs text-cyan-200 underline">
+                                {`${window.location.origin}${entry.build.publicPath}`}
+                              </a>
+                              <button onClick={() => copyShareLink(i, entry.build!.publicPath!)}
+                                className="inline-flex items-center gap-1 rounded-full border border-cyan-500/40 px-2.5 py-1 text-[11px] text-cyan-200 hover:text-white">
+                                {copiedIndex === i ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                {copiedIndex === i ? "Copied" : "Copy link"}
+                              </button>
+                              <button onClick={() => setPublished(i, entry.build!, false)}
+                                disabled={publishBusy === i}
+                                className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-400 hover:text-white disabled:opacity-60">
+                                Unpublish
+                              </button>
+                            </div>
+                          )}
                           {codeView.has(i) ? (
                             <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap break-all p-3.5 font-mono text-[11px] leading-relaxed text-slate-300">{entry.build.html}</pre>
                           ) : (
@@ -686,27 +753,6 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 setAttachError(null);
               }}
             />
-          )}
-          {mode === "build" && !fixAttached && (
-            <div className="mb-2">
-              <button onClick={loadProjects}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:text-white">
-                <FolderOpen className="h-3.5 w-3.5" /> My projects
-              </button>
-              {projectsOpen && (
-                <div className="mt-2 overflow-hidden rounded-2xl border border-white/10 bg-[#2a2a2a]">
-                  {projectsNote && <p className="px-4 py-3 text-xs text-slate-400">{projectsNote}</p>}
-                  {projects.map((pr) => (
-                    <div key={pr.id} className="flex items-center gap-2 px-4 py-2.5 hover:bg-white/5">
-                      <button onClick={() => openProject(pr.id)} className="min-w-0 flex-1 truncate text-left text-sm text-white">{pr.title}</button>
-                      <button aria-label={`Delete ${pr.title}`} onClick={() => deleteProject(pr.id)} className="text-slate-500 hover:text-red-300">
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           )}
           {attachError && (
             <p className="mb-2 rounded-2xl border border-red-800/60 bg-red-950/50 px-3.5 py-2.5 text-xs text-red-300">
