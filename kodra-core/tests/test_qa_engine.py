@@ -18,7 +18,11 @@ def clean_html(pages, auth=True):
         for p in pages)
     sections = "".join(
         '<section id="%s"><h2>%s</h2><p>%s content with real '
-        'sample data for testing purposes here today.</p></section>'
+        'sample data for testing purposes here today.</p>'
+        '<article><h3>Item one</h3><p>Real sample item.</p></article>'
+        '<article><h3>Item two</h3><p>Real sample item.</p></article>'
+        '<article><h3>Item three</h3><p>Real sample item.</p></article>'
+        '</section>'
         % (p.lower().replace(" ", "-").replace("/", "-"), p, p)
         for p in pages)
     auth_html = ('<form id="auth"><label for="em">Email</label>'

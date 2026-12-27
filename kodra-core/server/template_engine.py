@@ -35,6 +35,23 @@ def load_manifests(root=None):
     return out
 
 def select_template(prompt, manifests=None):
+    # PR #90: a marketplace SELLING school/church software is an
+    # ecommerce store, never the school-management template.
+    try:
+        from .requirements import classify, prompt_for_scoring
+    except Exception:
+        try:
+            from requirements import classify, prompt_for_scoring
+        except Exception:
+            classify = prompt_for_scoring = None
+    if classify:
+        cls = classify(prompt or "")
+        if cls.get("subtype") == "marketplace":
+            for m in (manifests or load_manifests()):
+                if m["id"] == "ecommerce-store":
+                    return m
+            return None
+        prompt = prompt_for_scoring(prompt or "")
     text=(prompt or "").lower(); best=None; best_score=0
     for m in (manifests or load_manifests()):
         score=sum(2 if " " in k else 1 for k in KEYWORDS.get(m["id"],[]) if k in text)

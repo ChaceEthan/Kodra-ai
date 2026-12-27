@@ -104,6 +104,36 @@ _ENTITY_SPECS: Dict[str, List[Tuple[str, List[Field]]]] = {
                         ("product_id", "uuid", "req fk:products"),
                         ("quantity", "integer", "req")]),
     ],
+    "marketplace": [
+        ("categories", [("name", "text", "req uniq"),
+                        ("slug", "text", "uniq")]),
+        ("services", [("name", "text", "req"),
+                      ("category_id", "uuid", "fk:categories"),
+                      ("price", "numeric", "req money"),
+                      ("description", "text", ""),
+                      ("image_url", "text", ""),
+                      ("status", "text", "")]),
+        ("digital_products", [("name", "text", "req"),
+                              ("category_id", "uuid", "fk:categories"),
+                              ("price", "numeric", "req money"),
+                              ("download_url", "text", ""),
+                              ("description", "text", "")]),
+        ("customers", [("full_name", "text", "req"),
+                       ("email", "text", "req uniq"),
+                       ("phone", "text", "")]),
+        ("orders", [("customer_id", "uuid", "fk:customers"),
+                    ("items", "jsonb", "req"),
+                    ("total", "numeric", "req money"),
+                    ("status", "text", "")]),
+        ("cart_items", [("customer_id", "uuid", "fk:customers"),
+                        ("service_id", "uuid", "fk:services"),
+                        ("quantity", "integer", "req")]),
+        ("custom_requests", [("customer_id", "uuid", "fk:customers"),
+                             ("title", "text", "req"),
+                             ("description", "text", ""),
+                             ("budget", "numeric", "money"),
+                             ("status", "text", "")]),
+    ],
     "hospital": [
         ("departments", [("name", "text", "req uniq")]),
         ("doctors", [("full_name", "text", "req"),
@@ -279,7 +309,9 @@ def entity_specs(blueprint: Optional[Dict[str, Any]] = None,
             specs = hinted
             break
     if specs is None:
-        specs = _ENTITY_SPECS.get(app_type)
+        # PR #90: marketplace subtype gets services/digital
+        # products/custom requests, not generic shop tables.
+        specs = _ENTITY_SPECS.get(bp.get("subtype") or app_type)
     if specs is None:
         names = [e.get("name") for e in bp.get("entities") or []
                  if isinstance(e, dict) and e.get("name")] \

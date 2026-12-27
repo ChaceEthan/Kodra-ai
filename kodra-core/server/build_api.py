@@ -128,6 +128,17 @@ DESIGN SYSTEM (professional, consistent):
 - Follow the TEMPLATE CHECKLIST in the user message for this site
   type: every listed section must appear, in order, fully working.
 
+SECURITY (critical, publish is blocked on violation):
+- NEVER assign interpolated or user/catalog data to innerHTML
+  (no el.innerHTML = `<div>${item.name}</div>`, no innerHTML =
+  "..." + value). Build DOM with createElement + textContent, or
+  pass EVERY interpolated value through an escapeHtml() helper.
+  Static literal innerHTML with no data interpolation is allowed.
+- Catalog/service/product/menu sections must contain 6+ real
+  items as static HTML cards. A heading + description with an
+  empty grid/container is a failed build, never ship it. Include
+  loading, empty (no results for a search) and error states.
+
 RULES:
 - Forms: onsubmit preventDefault, never navigate/submit anywhere.
 - COMPACT FIRST: target 14000-18000 characters total, hard max
@@ -220,6 +231,21 @@ TEMPLATE_CHECKLISTS = {
         "trust row > footer with "
         "newsletter signup. Search + category filter + sort by "
         "price/rating all working."),
+    "marketplace": (
+        "DIGITAL SERVICES MARKETPLACE TEMPLATE - all required: "
+        "sticky header (logo, search, cart count, account when auth "
+        "included) > hero > category chips (the industries/services "
+        "being SOLD are catalog categories only - never build a "
+        "school/church management UI) > SERVICES CATALOG grid with "
+        "6+ static service cards (photo/icon, title, category, "
+        "description, price, rating, Add to Cart / View) > service "
+        "detail modal/page > DIGITAL PRODUCTS grid 4+ cards > "
+        "custom project request form with success + reference > "
+        "cart drawer (qty, remove, totals) > checkout form -> "
+        "order number, orders saved > admin dashboard view "
+        "(manage service listings add/edit/delete, orders list, "
+        "custom requests list) > footer. Search + category filter "
+        "working. Catalog grids are NEVER empty."),
     "streaming": (
         "STREAMING TEMPLATE - all required: sticky header (logo, "
         "search, My List) > hero featured title with Watch "
@@ -440,17 +466,37 @@ KNOWLEDGE_BASE = [
 def select_engine_plan(prompt: str):
     """Intelligent selection: score templates by keywords, combine
     modules, retrieve knowledge patterns. Returns dict."""
-    low = " " + (prompt or "").lower() + " "
+    # PR #90 root-cause fix: primary-objective classification first;
+    # legacy keyword scoring only as fallback, and only over the
+    # prompt with selling/catalog clauses stripped (a marketplace
+    # selling school software is not a school management system).
+    try:
+        from .requirements import (analyze_requirements, classify,
+                                   prompt_for_scoring)
+    except Exception:
+        from requirements import (analyze_requirements, classify,
+                                  prompt_for_scoring)
+    cls = classify(prompt or "")
+    scoring_prompt = prompt_for_scoring(prompt or "")
+    low = " " + scoring_prompt.lower() + " "
     scores = {}
     for kind, words in _TYPE_KEYWORDS:
         scores[kind] = sum(2 if " " in w else 1 for w in words if w in low)
-    kind = max(scores, key=lambda k: scores[k]) if scores and max(scores.values()) else "general"
+    kind = cls["type"] or (max(scores, key=lambda k: scores[k])
+                           if scores and max(scores.values())
+                           else "general")
+    spec = analyze_requirements(prompt or "", fallback_type=kind)
+    kind = spec["app_type"]
     modules = [m for m, words in MODULES.items()
                if any(w in low for w in words)]
     try:
         from .auth_policy import auth_decision
     except Exception:
         from auth_policy import auth_decision
+    if spec["subtype"] == "marketplace":
+        for _m in ("search_filter", "payments"):
+            if _m not in modules:
+                modules.append(_m)
     auth = auth_decision(prompt, kind)
     if auth["included"] and "auth" not in modules:
         modules.append("auth")
@@ -484,11 +530,12 @@ def select_engine_plan(prompt: str):
         except Exception:
             select_style = PAGE_PLANS = None
     if select_style:
-        st = select_style(prompt, kind)
+        st = select_style(scoring_prompt, kind)
         design = {"id": st["id"], "label": st["label"],
                   "reason": st["reason"], "dark": st["dark"],
                   "primary": st["primary"], "accent": st["accent"]}
-        pages = list(PAGE_PLANS.get(kind, PAGE_PLANS["general"]))
+        pages = list(spec.get("pages")
+                     or PAGE_PLANS.get(kind, PAGE_PLANS["general"]))
         try:
             from .orchestrator import prune_pages as _prune
         except Exception:
@@ -509,10 +556,14 @@ def select_engine_plan(prompt: str):
         except Exception:
             retrieve = industry_pack_for = None
     if retrieve:
-        knowledge_ids = [h["entry"]["id"] for h in retrieve(prompt)]
-        pack = industry_pack_for(prompt)
+        knowledge_ids = [h["entry"]["id"] for h in retrieve(scoring_prompt)]
+        pack = industry_pack_for(scoring_prompt)
         industry = pack["id"] if pack else None
-    return {"template": kind, "auth": auth, "modules": composed, "knowledge": knowledge,
+        if spec["subtype"] == "marketplace":
+            industry = "industry-retail"
+    return {"template": kind, "subtype": spec["subtype"],
+            "requirements": spec,
+            "auth": auth, "modules": composed, "knowledge": knowledge,
             "knowledge_ids": knowledge_ids, "industry_pack": industry,
             "master_template": master, "modules_added_for_dependencies": added,
             "design": design, "pages": pages}
@@ -548,9 +599,17 @@ def engine_prompt_block(prompt: str) -> str:
              "Database agent: sample records shaped like tables (id + fields), saved locally (per user only when auth is included).",
              "Security agent: escape user text, validate inputs, no external scripts; hashed demo passwords only when auth is included.",
              "Testing agent: mentally click every button; no dead links, no broken JS.",
-             "TEMPLATE CHECKLIST:\n" + TEMPLATE_CHECKLISTS[plan["template"]]]
+             "TEMPLATE CHECKLIST:\n" + TEMPLATE_CHECKLISTS.get(
+                 plan.get("subtype") or plan["template"],
+                 TEMPLATE_CHECKLISTS[plan["template"]])]
     for m in plan["modules"]:
         if m in MODULE_GUIDANCE: lines.append(MODULE_GUIDANCE[m])
+    try:
+        from .requirements import requirements_prompt_block
+    except Exception:
+        from requirements import requirements_prompt_block
+    if plan.get("requirements"):
+        lines.append(requirements_prompt_block(plan["requirements"]))
     try:
         from .design_engine import design_prompt_block
     except Exception:
@@ -559,7 +618,11 @@ def engine_prompt_block(prompt: str) -> str:
         except Exception:
             design_prompt_block = None
     if design_prompt_block:
-        lines.append(design_prompt_block(prompt, plan["template"]))
+        try:
+            from .requirements import prompt_for_scoring as _pfs
+        except Exception:
+            from requirements import prompt_for_scoring as _pfs
+        lines.append(design_prompt_block(_pfs(prompt), plan["template"]))
     block = ""
     try:
         from .knowledge_engine import context_block
@@ -569,7 +632,11 @@ def engine_prompt_block(prompt: str) -> str:
         except Exception:
             context_block = None
     if context_block:
-        block, _ids = context_block(prompt)
+        try:
+            from .requirements import prompt_for_scoring as _pfs2
+        except Exception:
+            from requirements import prompt_for_scoring as _pfs2
+        block, _ids = context_block(_pfs2(prompt))
     if block:
         lines.append(block)
     elif plan["knowledge"]:
@@ -867,7 +934,8 @@ def _js_syntax_ok(doc: str) -> bool:
 
 _CATALOG_RE = re.compile(
     r"movie|film|stream|shop|store|product|catalog|blog|news|"
-    r"restaurant|menu|gallery|portfolio|listing|hotel|recipe", re.I)
+    r"restaurant|menu|gallery|portfolio|listing|hotel|recipe|"
+    r"marketplace|services|digital products", re.I)
 
 
 def validate_build_html(doc: str, prompt: str = "") -> List[str]:
@@ -897,6 +965,27 @@ def validate_build_html(doc: str, prompt: str = "") -> List[str]:
             visual_qa = None
     if visual_qa:
         problems.extend(visual_qa(doc))
+    # PR #90 hard failures: unsafe innerHTML + empty catalogue
+    # (SkillNova). These feed SELF-REPAIR and block publish.
+    try:
+        from .qa_engine import empty_catalogue_sections, unsafe_innerhtml
+    except Exception:
+        try:
+            from qa_engine import (empty_catalogue_sections,
+                                   unsafe_innerhtml)
+        except Exception:
+            empty_catalogue_sections = unsafe_innerhtml = None
+    if unsafe_innerhtml and unsafe_innerhtml(doc):
+        problems.append(
+            "security: innerHTML assigned interpolated data - "
+            "replace with createElement + textContent or pass "
+            "every interpolated value through escapeHtml()")
+    if empty_catalogue_sections:
+        for section in empty_catalogue_sections(doc):
+            problems.append(
+                "empty catalogue section: %s has a heading but "
+                "fewer than 3 items - render 6+ real items as "
+                "static HTML cards" % section)
     # Rich content: a missing minor signal (one auth label, search,
     # video tag, a couple of cards) must not reject an otherwise
     # complete site - that turned good builds into "busy" for Isaac.
@@ -1116,7 +1205,7 @@ def project_memory(prompt: str, previous: Optional[Dict[str, Any]] = None):
     history = list(prev.get("history") or [])[-9:]
     history.append(prompt[:500])
     return {
-        "requirements": (prev.get("requirements") or prompt)[:2000],
+        "requirements": prev.get("requirements") or prompt,
         "template": plan["template"],
         "master_template": (plan["master_template"] or {}).get("id"),
         "style": (plan.get("design") or {}).get("id"),
@@ -1126,6 +1215,11 @@ def project_memory(prompt: str, previous: Optional[Dict[str, Any]] = None):
         "industry_pack": plan.get("industry_pack"),
         "knowledge_ids": plan.get("knowledge_ids") or [],
         "history": history,
+        "requirements_spec": {
+            k: (plan.get("requirements") or {}).get(k) for k in
+            ("objective", "app_type", "subtype", "industry",
+             "incidental_industries", "features", "pages",
+             "acceptance_criteria")},
     }
 
 
@@ -1148,7 +1242,7 @@ def new_project(user_id: str, title: str, prompt: str,
         "id": uuid.uuid4().hex,
         "user_id": user_id,
         "title": title,
-        "prompt": prompt[:2000],
+        "prompt": prompt,
         "html": doc,
         "memory": project_memory(prompt),
         "created_at": now,

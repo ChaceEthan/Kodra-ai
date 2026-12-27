@@ -609,10 +609,13 @@ def build_generate(
     from server.usage_meter import MeteringProvider
 
     prompt = str(payload.get("prompt") or "").strip()
-    if not prompt or len(prompt) > 4000:
+    # PR #90: long specs are preserved in full (structured summary
+    # only for provider context) - never silently truncated.
+    if not prompt or len(prompt) > 12000:
         raise HTTPException(
             status_code=422,
-            detail="Describe the website or app you want Kodra to build.")
+            detail="Describe the website or app you want Kodra to "
+                   "build (up to 12,000 characters).")
     user = _session_user(request)
     storage = _get_storage()
     current_html = payload.get("current_html")
@@ -767,9 +770,14 @@ def build_generate(
         "saved": saved,
         "project": (public_project(saved_project)
                     if saved_project else None),
+        # Honest readiness: never "ready" while QA blockers remain.
         "message": (
-            "Your project is ready - preview it below, ask for "
-            "changes, or download the HTML."
+            ("Built, but not ready to publish yet - fix the "
+             "blockers in the Quality report, or ask Kodra to "
+             "repair them. Preview it below."
+             if (qa_report or {}).get("blockers") else
+             "Your project is ready - preview it below, ask for "
+             "changes, or download the HTML.")
             + ("" if saved else
                " Log in to save projects to your account.")),
         "credits": credits,

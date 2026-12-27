@@ -17,7 +17,7 @@ export interface BuildBlueprint {
 export function authDecision(prompt: string): { included: boolean; reason: string } {
   if (/\bno\s+(log ?in|sign ?up|accounts?|auth)|\bwithout\s+(log ?in|sign ?up|accounts?)|guest[ -]?only/i.test(prompt))
     return { included: false, reason: "you asked for no login" };
-  if (/log ?in|log ?out|sign ?up|sign ?in|create (an )?account|user accounts?|authentication|register/i.test(prompt))
+  if (/log ?in|log ?out|sign ?up|sign ?in|create (an )?account|(user|customer|member) accounts?|authentication|register/i.test(prompt))
     return { included: true, reason: "you asked for login/accounts" };
   if (/school management|church management|hospital|clinic|patient|\bcrm\b|finance (app|management|manager)|inventory|dashboard|admin (app|panel|system)/i.test(prompt))
     return { included: true, reason: "this app type needs accounts and roles" };
@@ -39,6 +39,15 @@ export const BUILD_AGENTS = [
 ] as const;
 
 const BLUEPRINT_RULES: [RegExp, string, string[], string[]][] = [
+  // PR #90: primary objective first - a marketplace SELLING school/
+  // church software is a marketplace, never school management.
+  [/marketplace|digital (services|products) (platform|store)|platform (for )?selling|(sell|selling) [^.]{0,80}(software|services|digital products|templates|courses)/i,
+    "Digital services marketplace",
+    ["Home", "Services Catalog", "Service Detail", "Digital Products", "Cart", "Checkout", "Orders", "Custom Project Request", "Admin Dashboard", "Contact"],
+    ["customer", "admin"]],
+  [/restaurant|cafe/i, "Restaurant website",
+    ["Home", "Menu", "Order Cart", "Reservation", "About", "Contact/Hours"],
+    ["user"]],
   [/school management|student management|school system/i, "School management",
     ["Login", "Dashboard", "Students", "Staff/Teachers", "Classes", "Attendance", "Examinations", "Finance/Fees", "Reports", "Settings"],
     ["admin", "teacher", "student", "parent"]],
@@ -74,7 +83,7 @@ const BLUEPRINT_RULES: [RegExp, string, string[], string[]][] = [
 /** Local blueprint summary for the Allow plan card (Phase 05).
  * The server builds the authoritative blueprint before generating
  * and verifies the result against it. */
-const BACKEND_TYPES = /school management|church management|hospital|clinic|\bcrm\b|finance|inventory|dashboard|shop|store|e-?commerce|booking|hotel|restaurant/i;
+const BACKEND_TYPES = /marketplace|school management|church management|hospital|clinic|\bcrm\b|finance|inventory|dashboard|shop|store|e-?commerce|booking|hotel|restaurant/i;
 export function selectedAgents(prompt: string, authIncluded: boolean): string[] {
   const backend = BACKEND_TYPES.test(prompt) || authIncluded;
   const agents = ["Requirements", "Architecture", "Template", "UI/UX", "Frontend"];
@@ -233,4 +242,14 @@ export function codeRevealUnits(html: string): string[] {
   const chunks: string[] = [];
   for (let i = 0; i < html.length; i += 160) chunks.push(html.slice(i, i + 160));
   return chunks.length ? chunks : [""];
+}
+
+/** Auto Build (default, no Allow click; credit cost shown in the
+ * composer before sending) vs Plan First (review plan, then Allow).
+ * Ask is the separate existing mode. Preference persists. */
+export type BuildModePref = "auto" | "plan";
+export const BUILD_MODE_KEY = "kodra.buildMode.v1";
+export const BUILD_CREDIT_COST = 5;
+export function resolveBuildModePref(value: string | null): BuildModePref {
+  return value === "plan" ? "plan" : "auto";
 }

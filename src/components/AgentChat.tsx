@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Briefcase, CalendarCheck, Check, Code2, Copy, Download, Eye, FileArchive, Film, Globe, GitPullRequest, LayoutDashboard, Loader2, Maximize2, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown } from "lucide-react";
+import { ArrowUp, Briefcase, CalendarCheck, Camera, Check, Code2, Copy, Download, Eye, FileArchive, FileText, Film, Globe, GitPullRequest, Image as ImageIcon, LayoutDashboard, Link2, Loader2, Maximize2, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown, X } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
@@ -8,7 +8,8 @@ import { effectiveAgentMode } from "../adminAccess";
 import { projectSlug, projectZip, splitProject, type BackendPackage } from "../projectZip";
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
 import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
-import { BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, revealedLines } from "../buildPlan";
+import { BUILD_CREDIT_COST, BUILD_MODE_KEY, BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, resolveBuildModePref, revealedLines, type BuildModePref } from "../buildPlan";
+import { attachmentKind, imageAttachmentContext, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment } from "../attachments";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
   GitHubFixMessage,
@@ -56,7 +57,8 @@ export interface BuildProjectState {
                      implemented?: string[]; missing?: string[] } | null;
     attempts?: number | null;
     job?: { id?: string; status?: string;
-            agents_completed?: string[] } | null;
+            agents_completed?: string[];
+            events?: { at: number; type: string; detail: string }[] } | null;
   } | null;
 }
 
@@ -69,6 +71,7 @@ export interface QaReport {
                                skipped: number; blocked: number }>;
   failures?: { category: string; severity: string; detail: string;
                repair_plan?: string }[];
+  score_cap?: number | null;
   method?: string;
 }
 
@@ -153,7 +156,23 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [templateCategory, setTemplateCategory] = useState<"All" | "Websites" | "Applications">("All");
   const [buildStyle, setBuildStyle] = useState<string>("auto");
   const [showTemplates, setShowTemplates] = useState(false);
-  const [workspaceTab, setWorkspaceTab] = useState<Record<number, "chat"|"preview"|"code"|"files">>({});
+  const [workspaceTab, setWorkspaceTab] = useState<Record<number, "chat"|"preview"|"code"|"files"|"terminal"|"tests">>({});
+  // Auto Build is the default (PR #90): submit builds immediately,
+  // credit cost shown in the composer; Plan First keeps Allow.
+  const [buildModePref, setBuildModePref] = useState<BuildModePref>(() => {
+    try { return resolveBuildModePref(window.localStorage.getItem(BUILD_MODE_KEY)); }
+    catch { return "auto"; }
+  });
+  const chooseBuildMode = (pref: BuildModePref) => {
+    setBuildModePref(pref);
+    try { window.localStorage.setItem(BUILD_MODE_KEY, pref); } catch { /* private mode */ }
+  };
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [websiteRef, setWebsiteRef] = useState("");
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const filesRef = useRef<HTMLInputElement>(null);
+  const zipRef = useRef<HTMLInputElement>(null);
   const buildAbortRef = useRef<AbortController | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
@@ -448,22 +467,81 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     }
   };
 
-  const sendBuild = (raw: string) => {
+  const addAttachmentFiles = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setToolsOpen(false);
+    for (const file of Array.from(files)) {
+      const error = validateAttachment(file.name, file.type, file.size, attachments.length);
+      if (error) { setAttachError(error); continue; }
+      setAttachError(null);
+      const kind = attachmentKind(file.name, file.type);
+      const base = { id: `${Date.now()}-${file.name}`, name: file.name,
+                     size: file.size };
+      try {
+        if (kind === "image") {
+          setAttachments((prev) => [...prev, { ...base, kind,
+            previewUrl: URL.createObjectURL(file),
+            context: imageAttachmentContext(file.name),
+            note: "Design reference (Kodra can't view pixels yet)" }]);
+        } else if (kind === "zip") {
+          const entriesList = listZipEntries(await file.arrayBuffer());
+          setAttachments((prev) => [...prev, { ...base, kind,
+            context: zipAttachmentContext(file.name, entriesList),
+            note: entriesList.length
+              ? `${entriesList.length} files listed (not extracted)`
+              : "Could not list contents" }]);
+        } else {
+          const text = await file.text();
+          setAttachments((prev) => [...prev, { ...base, kind: "text",
+            context: textAttachmentContext(file.name, text),
+            note: `${text.length} characters read` }]);
+        }
+      } catch {
+        setAttachError(`${file.name} could not be read - try another file.`);
+      }
+    }
+  };
+
+  const addWebsiteReference = () => {
+    const url = websiteRef.trim();
+    if (!isValidReferenceUrl(url)) {
+      setAttachError("Enter a valid http(s) website URL as a reference.");
+      return;
+    }
+    setAttachError(null);
+    setAttachments((prev) => [...prev, {
+      id: `${Date.now()}-ref`, name: url, kind: "reference", size: 0,
+      context: referenceContext(url), note: "Website reference" }]);
+    setWebsiteRef("");
+    setToolsOpen(false);
+  };
+
+  const attachmentContext = () =>
+    attachments.map((a) => a.context).join("");
+  const attachmentSuffix = () => attachments.length
+    ? `\n📎 ${attachments.map((a) => a.name).join(", ")}` : "";
+
+  const sendBuild = (raw: string, display?: string) => {
     const trimmed = buildStyle !== "auto" && !/design style:/i.test(raw)
       ? `${raw} Design style: ${buildStyle}.` : raw;
     const plan = planFromPrompt(trimmed, !!currentBuild);
     const index = entries.length;
+    const auto = buildModePref === "auto";
     append({
-      task: trimmed, mode: "build",
-      buildPlan: { title: plan.title, features: plan.features, blueprint: plan.blueprint, status: "plan" },
+      task: display || trimmed, mode: "build",
+      buildPlan: { title: plan.title, features: plan.features, blueprint: plan.blueprint,
+                   status: auto ? "building" : "plan" },
     });
     setTask("");
     setToolsOpen(false);
-    // Keep the whole prompt visible above the plan card.
+    // Keep the whole prompt visible above the plan/progress card.
     window.setTimeout(() => {
       stickToBottomRef.current = false;
       entryRefs.current.get(index)?.scrollIntoView({ block: "start", behavior: "smooth" });
     }, 60);
+    // Auto Build: no Allow click - credit cost was shown in the
+    // composer before sending. Plan First waits for Allow.
+    if (auto) runBuild(index, trimmed, false);
   };
 
   const editBuildPlan = (index: number) => {
@@ -480,12 +558,14 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     if (!prompt || prompt.startsWith("Open project:")) return;
     const plan = planFromPrompt(prompt, false);
     const newIndex = entries.length;
+    const auto = buildModePref === "auto";
     append({
       task: prompt, mode: "build",
       buildPlan: { title: plan.title, features: plan.features,
                    blueprint: plan.blueprint,
-                   status: "plan", fresh: true },
+                   status: auto ? "building" : "plan", fresh: true },
     });
+    if (auto) runBuild(newIndex, prompt, true);
     window.setTimeout(() => {
       stickToBottomRef.current = false;
       entryRefs.current.get(newIndex)?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -769,10 +849,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       return;
     }
     if (mode === "build") {
-      sendBuild(trimmed);
+      const ctx = attachmentContext();
+      const display = trimmed + attachmentSuffix();
+      setAttachments([]);
+      sendBuild(trimmed + ctx, display);
       return;
     }
     const entryMode = mode;
+    const askDisplay = trimmed + attachmentSuffix();
+    setAttachments([]);
     stickToBottomRef.current = true;
     setLoading(true);
     setTask("");
@@ -782,7 +867,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          task: trimmed,
+          task: trimmed + attachmentContext(),
           mode: entryMode,
           approve_mutations: false,
         }),
@@ -801,14 +886,14 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         const data = await res.json().catch(() => null);
         if (!res.ok) {
           const detail = serverErrorMessage(data, res.status);
-          append({ task: trimmed, mode: entryMode, error: developerMode ? detail : friendlyError(detail) });
+          append({ task: askDisplay, mode: entryMode, error: developerMode ? detail : friendlyError(detail) });
           return;
         }
-        append({ task: trimmed, mode: entryMode, result: data });
+        append({ task: askDisplay, mode: entryMode, result: data });
       })
       .catch(() => {
         append({
-          task: trimmed,
+          task: askDisplay,
           mode: entryMode,
           error: "Kodra couldn't complete that. Please try again.",
         });
@@ -1001,7 +1086,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                             )}
                           </div>
                           <div className="flex gap-1 overflow-x-auto border-b border-white/10 px-3 pt-2" role="tablist" aria-label="Project workspace">
-                            {(["chat", "preview", "code", "files"] as const).map((tab) => {
+                            {(["chat", "preview", "code", "files", "terminal", "tests"] as const).map((tab) => {
                               const active = (workspaceTab[i] || (codeView.has(i) ? "code" : "preview")) === tab;
                               return (
                                 <button key={tab} role="tab" aria-selected={active}
@@ -1037,7 +1122,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               </button>
                             </div>
                           )}
-                          {!codeView.has(i) && (
+                          {!codeView.has(i) && workspaceTab[i] !== "terminal" && workspaceTab[i] !== "tests" && workspaceTab[i] !== "files" && (
                             <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 px-3.5 py-2">
                               <Smartphone className="h-3.5 w-3.5 text-slate-400" />
                               {[320, 375, 390, 768, 1024].map((w) => (
@@ -1058,7 +1143,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               <span className="text-[10px] text-slate-500">Viewport simulation</span>
                             </div>
                           )}
-                          {entry.build.projectId && !codeView.has(i) && (
+                          {entry.build.projectId && !codeView.has(i) && workspaceTab[i] !== "terminal" && workspaceTab[i] !== "tests" && workspaceTab[i] !== "files" && (
                             <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 px-3.5 py-2">
                               <span className="text-[11px] text-slate-400">Visual edit:</span>
                               <input value={visualTitle[i] ?? entry.build.title}
@@ -1093,7 +1178,46 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               </button>
                             </div>
                           )}
-                          {workspaceTab[i] === "files" ? (
+                          {workspaceTab[i] === "terminal" ? (
+                            <div className="p-3.5">
+                              <p className="text-xs font-semibold text-white">Build log</p>
+                              <p className="mt-0.5 text-[11px] text-slate-500">Real job events recorded by the server - not a shell terminal; generated code never runs on Kodra's server.</p>
+                              <pre className="mt-2 max-h-[320px] overflow-auto whitespace-pre-wrap rounded-lg bg-black/60 p-3 font-mono text-[11px] leading-relaxed text-emerald-200">{[
+                                ...(entry.build.orchestration?.job?.events || []).map((ev) =>
+                                  `${new Date(ev.at * 1000).toLocaleTimeString()} ${ev.type}: ${ev.detail}`),
+                                entry.build.orchestration?.attempts
+                                  ? `generation attempts: ${entry.build.orchestration.attempts}` : "",
+                                entry.build.orchestration?.completeness
+                                  ? `completeness: ${entry.build.orchestration.completeness.status} (${entry.build.orchestration.completeness.score}%)` : "",
+                                entry.build.qa
+                                  ? `quality: ${entry.build.qa.score}/100, ${entry.build.qa.passed} passed, ${entry.build.qa.failed} failed, ${entry.build.qa.skipped} skipped` : "",
+                              ].filter(Boolean).join("\n") || "No job events recorded for this project (opened from history or anonymous preview)."}</pre>
+                            </div>
+                          ) : workspaceTab[i] === "tests" ? (
+                            <div className="p-3.5 text-xs text-slate-300">
+                              <p className="font-semibold text-white">Tests (static QA - no browser automation)</p>
+                              {entry.build.qa ? (<>
+                                <p className="mt-1">Score {entry.build.qa.score}/100
+                                  {entry.build.qa.score_cap ? ` (capped at ${entry.build.qa.score_cap} by failed checks)` : ""}
+                                  {" · "}{entry.build.qa.passed} passed · {entry.build.qa.failed} failed · {entry.build.qa.skipped} skipped (never counted as passed)</p>
+                                <p className="mt-1 text-[11px] text-slate-500">{Object.entries(entry.build.qa.categories)
+                                  .map(([cat, c]) => `${cat} ${c.passed}✓${c.failed ? ` ${c.failed}✗` : ""}${c.skipped ? ` ${c.skipped} skipped` : ""}`)
+                                  .join(" · ")}</p>
+                                {!!entry.build.qa.failures?.length && (
+                                  <ul className="mt-2 space-y-1.5">
+                                    {entry.build.qa.failures.map((f, j) => (
+                                      <li key={j} className="rounded-lg bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
+                                        <b>{f.category} · {f.severity}</b> - {f.detail}
+                                        {f.repair_plan ? <span className="block text-amber-200/70">Repair: {f.repair_plan}</span> : null}
+                                      </li>))}
+                                  </ul>)}
+                                <button onClick={() => downloadQaReport(entry.build!)}
+                                  className="mt-3 inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
+                                  <Download className="h-3 w-3" /> Test report JSON
+                                </button>
+                              </>) : <p className="mt-1 text-slate-500">No QA report for this project yet - rebuild to run tests.</p>}
+                            </div>
+                          ) : workspaceTab[i] === "files" ? (
                             <div className="p-3.5">
                               <p className="text-xs font-semibold text-white">Project files (in Download ZIP)</p>
                               <ul className="mt-2 space-y-1 font-mono text-[11px] text-slate-300">
@@ -1367,6 +1491,46 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             </p>
           )}
 
+          <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden"
+            aria-label="Take a photo" onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
+          <input ref={photoRef} type="file" accept="image/*" multiple className="hidden"
+            aria-label="Photo gallery" onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
+          <input ref={filesRef} type="file" multiple className="hidden"
+            aria-label="Upload files"
+            accept=".txt,.md,.json,.csv,.html,.css,.js,.ts,.tsx,.jsx,.py,.sql,.yml,.yaml,.toml,.xml,text/*"
+            onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
+          <input ref={zipRef} type="file" accept=".zip,application/zip" className="hidden"
+            aria-label="Upload ZIP project" onChange={(e) => { void addAttachmentFiles(e.target.files); e.target.value = ""; }} />
+          {attachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {attachments.map((a) => (
+                <span key={a.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 py-1 pl-1.5 pr-2 text-[11px] text-cyan-200">
+                  {a.previewUrl
+                    ? <img src={a.previewUrl} alt="" className="h-5 w-5 rounded-full object-cover" />
+                    : <FileText className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="max-w-[180px] truncate">{a.name}</span>
+                  <span className="hidden text-cyan-400/70 sm:inline">{a.note}</span>
+                  <button aria-label={`Remove ${a.name}`}
+                    onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                    className="shrink-0 text-cyan-300 hover:text-white"><X className="h-3.5 w-3.5" /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          {mode === "build" && !fixAttached && (
+            <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Build mode">
+              {([["auto", "Auto Build"], ["plan", "Plan First"]] as const).map(([pref, label]) => (
+                <button key={pref} onClick={() => chooseBuildMode(pref)} aria-pressed={buildModePref === pref}
+                  className={`rounded-full px-3 py-1 text-xs ${buildModePref === pref ? "bg-cyan-500 font-semibold text-white" : "bg-white/10 text-slate-300 hover:text-white"}`}>
+                  {label}
+                </button>
+              ))}
+              <span className="text-[11px] text-slate-500">
+                {BUILD_CREDIT_COST} credits per build when logged in
+                {buildModePref === "auto" ? " · starts immediately" : " · review the plan, then Allow"}
+              </span>
+            </div>
+          )}
           <div className="relative">
             {toolsOpen && (
               <>
@@ -1377,6 +1541,44 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 />
                 <div className="absolute bottom-full left-0 z-20 mb-2 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-white/10 bg-[#2a2a2a] shadow-2xl">
                   <p className="px-4 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Attach
+                  </p>
+                  <ul className="pb-1">
+                    {[
+                      { label: "Camera", hint: "Take a photo (design reference)", icon: Camera,
+                        onClick: () => cameraRef.current?.click() },
+                      { label: "Photo gallery", hint: "Screenshot or design reference image", icon: ImageIcon,
+                        onClick: () => photoRef.current?.click() },
+                      { label: "Upload files", hint: "Documents, code, CSV, JSON (text is read)", icon: FileText,
+                        onClick: () => filesRef.current?.click() },
+                      { label: "Upload ZIP project", hint: "Lists files inside (not extracted)", icon: FileArchive,
+                        onClick: () => zipRef.current?.click() },
+                    ].map((item) => (
+                      <li key={item.label}>
+                        <button onClick={item.onClick}
+                          className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/5">
+                          <item.icon className="h-[18px] w-[18px] shrink-0 text-cyan-400" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm text-white">{item.label}</span>
+                            <span className="block truncate text-[11px] text-slate-500">{item.hint}</span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                    <li className="px-4 py-2">
+                      <label className="flex items-center gap-2 text-[11px] text-slate-500">
+                        <Link2 className="h-4 w-4 shrink-0 text-cyan-400" /> Website reference
+                      </label>
+                      <span className="mt-1.5 flex gap-1.5">
+                        <input value={websiteRef} onChange={(e) => setWebsiteRef(e.target.value)}
+                          placeholder="https://example-site.com" aria-label="Website reference URL"
+                          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-xs text-white placeholder:text-slate-500" />
+                        <button onClick={addWebsiteReference}
+                          className="shrink-0 rounded-lg bg-cyan-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-400">Add</button>
+                      </span>
+                    </li>
+                  </ul>
+                  <p className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     Tools
                   </p>
                   <ul className="max-h-[50vh] overflow-y-auto pb-2">
@@ -1397,7 +1599,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       >
                         <GitPullRequest className="h-[18px] w-[18px] shrink-0 text-cyan-400" />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm text-white">Fix a GitHub repo</span>
+                          <span className="block truncate text-sm text-white">Import GitHub repository</span>
                           <span className="block truncate text-[11px] text-slate-500">
                             Attach a repo, describe the fix, get a PR
                           </span>
@@ -1405,7 +1607,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                         {fixAttached && <Check className="h-4 w-4 shrink-0 text-cyan-400" />}
                       </button>
                     </li>
-                    {visibleTools(developerMode).map((tool) => {
+                    {visibleTools(developerMode).filter((tool) => tool.id !== "billing" && tool.id !== "api").map((tool) => {
                       const Icon = tool.icon;
                       return (
                         <li key={tool.id}>
@@ -1452,7 +1654,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                   }
                 }}
                 rows={1}
-                maxLength={4000}
+                maxLength={12000}
                 placeholder={
                   fixAttached
                     ? "Describe what to fix…"
@@ -1487,7 +1689,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 ? `Fix target: ${normalizeRepo(fixRepo)} · ${fixDryRun ? "Dry run, no PR" : fixAutoMerge ? "Open PR + Auto-merge — Kodra will merge into main without review" : "Open PR"} — check this is the right repository before sending.`
                 : "Pick a repository above first — Kodra will not reuse a previous one."
               : mode === "build"
-                ? "Build creates a website/app preview here (5 credits when logged in)."
+                ? `Build creates a website/app preview here (${BUILD_CREDIT_COST} credits when logged in, ${buildModePref === "auto" ? "Auto Build" : "Plan First"}).`
                 : "Ask is read-only and needs no key."}{" "}
             Kodra can make mistakes — check important code.
           </p>
@@ -1555,10 +1757,10 @@ const BuildPlanCard: React.FC<{
         <div className="flex items-center gap-2 border-b border-white/10 px-3.5 py-2.5">
           <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
           <span className="text-sm font-semibold text-white">
-            Building {plan.pendingBuild.title} — writing code…
+            {plan.pendingBuild.title} — code received, showing it…
           </span>
           <span className="ml-auto font-mono text-[11px] text-slate-400">
-            {shown}/{lines.length} lines
+            {shown}/{lines.length} lines · staged reveal, not live streaming
           </span>
         </div>
         <pre ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}
