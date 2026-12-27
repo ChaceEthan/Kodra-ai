@@ -457,8 +457,23 @@ def select_engine_plan(prompt: str):
         if m:
             master = {k: v for k, v in m.items() if not k.startswith("_")}
             composed, added, _ = compose_modules(list(dict.fromkeys(modules + m.get("modules", []))))
+    design = None; pages = []
+    try:
+        from .design_engine import select_style, PAGE_PLANS
+    except Exception:
+        try:
+            from design_engine import select_style, PAGE_PLANS
+        except Exception:
+            select_style = PAGE_PLANS = None
+    if select_style:
+        st = select_style(prompt, kind)
+        design = {"id": st["id"], "label": st["label"],
+                  "reason": st["reason"], "dark": st["dark"],
+                  "primary": st["primary"], "accent": st["accent"]}
+        pages = PAGE_PLANS.get(kind, PAGE_PLANS["general"])
     return {"template": kind, "modules": composed, "knowledge": knowledge,
-            "master_template": master, "modules_added_for_dependencies": added}
+            "master_template": master, "modules_added_for_dependencies": added,
+            "design": design, "pages": pages}
 
 def engine_prompt_block(prompt: str) -> str:
     plan = select_engine_plan(prompt)
@@ -476,6 +491,15 @@ def engine_prompt_block(prompt: str) -> str:
              "TEMPLATE CHECKLIST:\n" + TEMPLATE_CHECKLISTS[plan["template"]]]
     for m in plan["modules"]:
         if m in MODULE_GUIDANCE: lines.append(MODULE_GUIDANCE[m])
+    try:
+        from .design_engine import design_prompt_block
+    except Exception:
+        try:
+            from design_engine import design_prompt_block
+        except Exception:
+            design_prompt_block = None
+    if design_prompt_block:
+        lines.append(design_prompt_block(prompt, plan["template"]))
     if plan["knowledge"]:
         lines.append("KNOWLEDGE RETRIEVED (apply these verified patterns):")
         for title, body in plan["knowledge"]:
@@ -493,7 +517,18 @@ def template_catalog():
             master = _catalog()
         except Exception:
             master = []
+    design = {}
+    try:
+        from .design_engine import design_catalog
+        design = design_catalog()
+    except Exception:
+        try:
+            from design_engine import design_catalog
+            design = design_catalog()
+        except Exception:
+            design = {}
     return {"templates": sorted(TEMPLATE_CHECKLISTS.keys()),
+            "design": design,
             "master_templates": master,
             "modules": sorted(MODULES.keys()),
             "knowledge_patterns": len(KNOWLEDGE_BASE),
@@ -705,6 +740,16 @@ def validate_build_html(doc: str, prompt: str = "") -> List[str]:
                         % len(visible))
     if not _js_syntax_ok(doc):
         problems.append("inline JavaScript has a syntax error")
+    # Phase 03 visual QA: static checks, issues feed self-repair.
+    try:
+        from .design_engine import visual_qa
+    except Exception:
+        try:
+            from design_engine import visual_qa
+        except Exception:
+            visual_qa = None
+    if visual_qa:
+        problems.extend(visual_qa(doc))
     # Rich content: a missing minor signal (one auth label, search,
     # video tag, a couple of cards) must not reject an otherwise
     # complete site - that turned good builds into "busy" for Isaac.

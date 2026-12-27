@@ -40,3 +40,14 @@ test("gallery categories websites vs applications", () => {
     assert.ok(BUILD_TEMPLATES.some((t) => t.id === id), id);
   }
 });
+
+test("design style picker styles match design engine ids", async () => {
+  const { BUILD_STYLES } = await import("../src/buildTemplates.ts");
+  assert.equal(BUILD_STYLES[0].id, "auto");
+  const ids = BUILD_STYLES.map((s) => s.id);
+  for (const id of ["minimalist", "corporate", "luxury", "saas",
+    "editorial", "portfolio", "ecommerce", "education", "healthcare",
+    "fintech", "church", "mobile-first"]) {
+    assert.ok(ids.includes(id), id);
+  }
+});
