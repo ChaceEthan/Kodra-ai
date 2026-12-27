@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Briefcase, CalendarCheck, Check, Code2, Copy, Download, Eye, FileArchive, Film, Globe, GitPullRequest, LayoutDashboard, Loader2, Maximize2, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen } from "lucide-react";
+import { ArrowUp, Briefcase, CalendarCheck, Check, Code2, Copy, Download, Eye, FileArchive, Film, Globe, GitPullRequest, LayoutDashboard, Loader2, Maximize2, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
@@ -170,6 +170,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [visualColor, setVisualColor] = useState<Record<number, string>>({});
   const [editBusy, setEditBusy] = useState<number | null>(null);
   const [editMsg, setEditMsg] = useState<Record<number, string>>({});
+  const [feedbackMsg, setFeedbackMsg] = useState<Record<number, string>>({});
+  const [feedbackCategory, setFeedbackCategory] = useState<Record<number, string>>({});
+  const [feedbackConsent, setFeedbackConsent] = useState<Record<number, boolean>>({});
   const previewRefs = useRef(new Map<number, HTMLDivElement>());
   const entryRefs = useRef(new Map<number, HTMLDivElement>());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -655,6 +658,26 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     setEditBusy(null);
   };
 
+  // Phase 09 feedback: rating/category/consent only - the server
+  // drops anything else; no prompt or code is sent.
+  const sendFeedback = async (index: number, rating: "up" | "down") => {
+    try {
+      const res = await apiFetch("/api/build/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rating,
+          category: feedbackCategory[index] || "other",
+          consent_improvement: !!feedbackConsent[index] }),
+      });
+      setFeedbackMsg((prev) => ({ ...prev, [index]: res.ok
+        ? "Thanks - feedback recorded (rating only, no code sent)."
+        : "Could not record feedback - try again." }));
+    } catch {
+      setFeedbackMsg((prev) => ({ ...prev, [index]:
+        "Could not record feedback - try again." }));
+    }
+  };
+
   const copyShareLink = async (index: number, publicPath: string) => {
     const url = `${window.location.origin}${publicPath}`;
     try {
@@ -804,7 +827,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       <b>Template Control Centre (admin)</b> — {BUILD_TEMPLATES.length} templates
                       ({BUILD_TEMPLATES.filter((t) => t.category === "Websites").length} websites,{" "}
                       {BUILD_TEMPLATES.filter((t) => t.category === "Applications").length} applications).
-                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, 12-agent orchestrator + blueprint completeness + persistent jobs/versions, Phase 06 backend engine (Express API + Postgres/RLS schema in ZIP for management/ecommerce/SaaS, none for static), Phase 07 QA engine (static checks, quality score + release gate + test report; no browser automation), Phase 08 preview/export/deploy (device viewport simulation, code + visual editor with version snapshot, duplicate/rename/archive, .html import, deploy configs in ZIP - Kodra publish link is the only live deployment; Render/Vercel/Netlify/Docker are config exports, no fake cloud), learning + job stats in catalog API: GET /api/build/templates/catalog (admin key).
+                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, 12-agent orchestrator + blueprint completeness + persistent jobs/versions, Phase 06 backend engine (Express API + Postgres/RLS schema in ZIP for management/ecommerce/SaaS, none for static), Phase 07 QA engine (static checks, quality score + release gate + test report; no browser automation), Phase 08 preview/export/deploy (device viewport simulation, code + visual editor with version snapshot, duplicate/rename/archive, .html import, deploy configs in ZIP - Kodra publish link is the only live deployment; Render/Vercel/Netlify/Docker are config exports, no fake cloud), Phase 09 intelligence (model/prompt registry, engine benchmark baseline vs optimized, cleaned JSONL dataset admin download, hallucination guard in QA, anonymized feedback; no paid training started), learning + job stats in catalog API: GET /api/build/templates/catalog (admin key).
                       <span className="mt-1 block text-amber-200/70">{BUILD_TEMPLATES.map((t) => t.id).join(" · ")}</span>
                     </div>
                   )}
@@ -1109,6 +1132,38 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               )}
                             </div>
                           )}
+                          <div className="flex flex-wrap items-center gap-2 border-t border-white/10 px-3.5 py-2.5 text-[11px] text-slate-400">
+                            <span>Was this build good?</span>
+                            <button onClick={() => sendFeedback(i, "up")}
+                              aria-label="Good build"
+                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-slate-300 hover:text-white">
+                              <ThumbsUp className="h-3 w-3" /> Yes
+                            </button>
+                            <button onClick={() => sendFeedback(i, "down")}
+                              aria-label="Build needs work"
+                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-slate-300 hover:text-white">
+                              <ThumbsDown className="h-3 w-3" /> Needs work
+                            </button>
+                            <select value={feedbackCategory[i] || "other"}
+                              onChange={(e) => setFeedbackCategory((prev) => ({ ...prev, [i]: e.target.value }))}
+                              aria-label="Feedback category"
+                              className="rounded-full border border-white/10 bg-[#111] px-2 py-1 text-slate-300">
+                              <option value="other">Other</option>
+                              <option value="missing-feature">Missing feature</option>
+                              <option value="broken-functionality">Broken functionality</option>
+                              <option value="design">Design</option>
+                              <option value="code-quality">Code quality</option>
+                              <option value="error">Error</option>
+                              <option value="speed">Speed</option>
+                            </select>
+                            <label className="inline-flex items-center gap-1">
+                              <input type="checkbox"
+                                checked={!!feedbackConsent[i]}
+                                onChange={(e) => setFeedbackConsent((prev) => ({ ...prev, [i]: e.target.checked }))} />
+                              Use my rating to improve Kodra
+                            </label>
+                            {feedbackMsg[i] && <span className="text-emerald-300">{feedbackMsg[i]}</span>}
+                          </div>
                         </div>
                       ) : entry.githubFix ? (
                         <GitHubFixMessage

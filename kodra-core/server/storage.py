@@ -108,6 +108,17 @@ def _save_json_records(path: str, field: str,
         pass
 
 
+def _feedback_stats(records):
+    try:
+        from .intelligence_engine import feedback_stats
+    except Exception:
+        try:
+            from intelligence_engine import feedback_stats
+        except Exception:
+            return {"total": len(records)}
+    return feedback_stats(records)
+
+
 def _outcome_stats(records):
     total = len(records)
     ok = sum(1 for r in records if r.get("success"))
@@ -359,6 +370,26 @@ class JsonStorage:
             records = _load_json_records(self._outcomes_path, "outcomes")
         return _outcome_stats(records)
 
+    # -- build feedback (Phase 09: anonymized counts only) ----------
+    @property
+    def _feedback_path(self):
+        return (self.projects_path + ".feedback.json"
+                if self.projects_path else None)
+
+    def feedback_insert(self, record):
+        with self._projects_lock:
+            records = _load_json_records(self._feedback_path,
+                                         "feedback")
+            records.append(record)
+            _save_json_records(self._feedback_path, "feedback",
+                               records[-5000:])
+
+    def feedback_stats(self):
+        with self._projects_lock:
+            records = _load_json_records(self._feedback_path,
+                                         "feedback")
+        return _feedback_stats(records)
+
     # -- generation jobs (Phase 05 orchestration) --------------------
     @property
     def _jobs_path(self):
@@ -467,6 +498,13 @@ _SCHEMA = [
     """,
     "CREATE INDEX IF NOT EXISTS kodra_build_jobs_user_idx "
     "ON kodra_build_jobs (user_id)",
+    """
+    CREATE TABLE IF NOT EXISTS kodra_build_feedback (
+        id TEXT PRIMARY KEY,
+        record JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
     """
     CREATE TABLE IF NOT EXISTS kodra_billing_claims (
         claim_hash TEXT PRIMARY KEY,
@@ -981,6 +1019,22 @@ class PostgresStorage:
                 "ORDER BY created_at DESC LIMIT 1000")
             return [_as_record(r[0]) for r in cursor.fetchall()]
         return _outcome_stats([r for r in self._run(work) if r])
+
+    def feedback_insert(self, record):
+        def work(cursor):
+            cursor.execute(
+                "INSERT INTO kodra_build_feedback (id, record) "
+                "VALUES (%s, %s::jsonb)",
+                (record["id"], json.dumps(record)))
+        self._run(work)
+
+    def feedback_stats(self):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_build_feedback "
+                "ORDER BY created_at DESC LIMIT 5000")
+            return [_as_record(r[0]) for r in cursor.fetchall()]
+        return _feedback_stats([r for r in self._run(work) if r])
 
     def job_insert(self, record):
         def work(cursor):
