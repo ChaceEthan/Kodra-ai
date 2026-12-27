@@ -845,7 +845,8 @@ class FallbackChainProvider(ModelProvider):
     def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
         failures: List[Tuple[str, str]] = []
         entries = list(self._entries)
-        read_only = "READ-ONLY" in (system_prompt or "")
+        read_only = ("READ-ONLY" in (system_prompt or "")
+                     or "BUILD MODE" in (system_prompt or ""))
         if read_only and len(entries) > 1:
             # Ask mode reliability: KodraGPT (256-token context) often
             # emits VALID JSON tool calls, so hybrid fallback never

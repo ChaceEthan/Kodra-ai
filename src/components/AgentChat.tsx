@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Check, GitPullRequest, Loader2, Plus, ShieldAlert } from "lucide-react";
+import { ArrowUp, Check, Code2, Download, Eye, FolderOpen, GitPullRequest, Loader2, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
@@ -15,7 +15,7 @@ import {
   type GitHubFixState,
 } from "./GitHubFix";
 
-export type AgentMode = "ask" | "run";
+export type AgentMode = "ask" | "build" | "run";
 
 interface AgentStep {
   type: string;
@@ -36,6 +36,14 @@ interface AgentRunResponse {
   last_brain?: string | null;
 }
 
+export interface BuildProjectState {
+  title: string;
+  html: string;
+  projectId?: string | null;
+  saved?: boolean;
+  message?: string;
+}
+
 export interface ChatEntry {
   task: string;
   mode: AgentMode;
@@ -43,6 +51,7 @@ export interface ChatEntry {
   error?: string;
   /** Present when the task was sent with a GitHub repo attached. */
   githubFix?: GitHubFixState;
+  build?: BuildProjectState;
 }
 
 export type EntriesUpdate = ChatEntry[] | ((prev: ChatEntry[]) => ChatEntry[]);
@@ -64,6 +73,13 @@ const EXAMPLES = [
   "How do I fix a bug in my GitHub repository?",
   "How do I explain code or an error with Kodra?",
   "How do plans, credits and the Kodra API work?",
+];
+
+const BUILD_EXAMPLES = [
+  "Build a football news blog in Kinyarwanda, teams from all over the world",
+  "Build a landing page for my shop with a contact form",
+  "Build a to-do app with add, complete and filter",
+  "Build a restaurant menu website with prices",
 ];
 
 const FIX_EXAMPLES = [
@@ -95,6 +111,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [fixDryRun, setFixDryRun] = useState(true);
   const [fixAutoMerge, setFixAutoMerge] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
+  const [projectsNote, setProjectsNote] = useState<string | null>(null);
+  const [codeView, setCodeView] = useState<ReadonlySet<number>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pollersRef = useRef(new Map<string, number>());
@@ -311,11 +331,107 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       });
   };
 
+  const currentBuild = [...entries].reverse().find((e) => e.build)?.build;
+
+  const sendBuild = (trimmed: string) => {
+    stickToBottomRef.current = true;
+    setLoading(true);
+    setTask("");
+    setToolsOpen(false);
+    apiFetch("/api/build/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt: trimmed,
+        project_id: currentBuild?.projectId || null,
+        current_html: currentBuild?.html || null,
+      }),
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.html) {
+          const detail = serverErrorMessage(data, res.status);
+          append({ task: trimmed, mode: "build", error: friendlyError(detail) });
+          return;
+        }
+        append({
+          task: trimmed,
+          mode: "build",
+          build: {
+            title: data.title || "My Kodra project",
+            html: data.html,
+            projectId: data.project?.id || currentBuild?.projectId || null,
+            saved: !!data.saved,
+            message: data.message,
+          },
+        });
+      })
+      .catch(() => append({
+        task: trimmed, mode: "build",
+        error: "Kodra couldn't build that. Please try again.",
+      }))
+      .finally(() => setLoading(false));
+  };
+
+  const loadProjects = async () => {
+    setProjectsOpen((v) => !v);
+    try {
+      const res = await apiFetch("/api/build/projects");
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setProjects([]);
+        setProjectsNote("Log in to save and reopen your projects.");
+        return;
+      }
+      setProjects(data.projects || []);
+      setProjectsNote((data.projects || []).length ? null : "No saved projects yet - build one below.");
+    } catch {
+      setProjectsNote("Couldn't load projects. Try again.");
+    }
+  };
+
+  const openProject = async (id: string) => {
+    try {
+      const res = await apiFetch(`/api/build/projects/${id}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.project?.html) return;
+      setProjectsOpen(false);
+      append({
+        task: `Open project: ${data.project.title}`,
+        mode: "build",
+        build: { title: data.project.title, html: data.project.html,
+                 projectId: data.project.id, saved: true },
+      });
+    } catch { /* keep panel open */ }
+  };
+
+  const deleteProject = async (id: string) => {
+    try {
+      await apiFetch(`/api/build/projects/${id}`, { method: "DELETE" });
+      setProjects((prev) => prev.filter((pr) => pr.id !== id));
+    } catch { /* ignore */ }
+  };
+
+  const downloadHtml = (build: BuildProjectState) => {
+    const blob = new Blob([build.html], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${build.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "kodra-project"}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+
   const send = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
     if (fixAttached) {
       sendFix(trimmed);
+      return;
+    }
+    if (mode === "build") {
+      sendBuild(trimmed);
       return;
     }
     const entryMode = mode;
@@ -381,10 +497,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               <p className="mt-2 max-w-md text-sm text-slate-400">
                 {fixAttached
                   ? `Describe what to fix${fixRepo.trim() ? ` in ${fixRepo.trim()}` : ""} and Kodra will do it right here in this chat.`
-                  : "Ask about the code, switch to Run for a task, or attach a GitHub repo from the + menu and Kodra fixes it here."}
+                  : mode === "build"
+                    ? "Describe the website or app you want and Kodra builds it here with a live preview."
+                    : "Ask about the code, switch to Build to create a website or app, or attach a GitHub repo from the + menu."}
               </p>
               <div className="mt-7 flex flex-wrap justify-center gap-2">
-                {(fixAttached ? FIX_EXAMPLES : EXAMPLES).map((ex) => (
+                {(fixAttached ? FIX_EXAMPLES : mode === "build" ? BUILD_EXAMPLES : EXAMPLES).map((ex) => (
                   <button
                     key={ex}
                     onClick={() => {
@@ -425,7 +543,33 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                   <div className="flex gap-3">
                     <KodraLogo className="mt-0.5 h-7 w-7" />
                     <div className="min-w-0 flex-1 pt-0.5">
-                      {entry.githubFix ? (
+                      {entry.build ? (
+                        <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#1c1c1c]">
+                          <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3.5 py-2.5">
+                            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">{entry.build.title}</span>
+                            <button onClick={() => setCodeView((prev) => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; })}
+                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
+                              {codeView.has(i) ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
+                              {codeView.has(i) ? "Preview" : "Code"}
+                            </button>
+                            <button onClick={() => downloadHtml(entry.build!)}
+                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
+                              <Download className="h-3 w-3" /> Download HTML
+                            </button>
+                          </div>
+                          {codeView.has(i) ? (
+                            <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap break-all p-3.5 font-mono text-[11px] leading-relaxed text-slate-300">{entry.build.html}</pre>
+                          ) : (
+                            <iframe title={entry.build.title} sandbox="allow-scripts"
+                              srcDoc={entry.build.html}
+                              className="h-[480px] w-full bg-white" />
+                          )}
+                          <p className="px-3.5 py-2.5 text-xs text-slate-400">
+                            {entry.build.saved ? "Saved to your projects. " : ""}
+                            {entry.build.message || "Ask for changes in the next message."}
+                          </p>
+                        </div>
+                      ) : entry.githubFix ? (
                         <GitHubFixMessage
                           fix={entry.githubFix}
                           developerMode={developerMode}
@@ -543,6 +687,27 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               }}
             />
           )}
+          {mode === "build" && !fixAttached && (
+            <div className="mb-2">
+              <button onClick={loadProjects}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:text-white">
+                <FolderOpen className="h-3.5 w-3.5" /> My projects
+              </button>
+              {projectsOpen && (
+                <div className="mt-2 overflow-hidden rounded-2xl border border-white/10 bg-[#2a2a2a]">
+                  {projectsNote && <p className="px-4 py-3 text-xs text-slate-400">{projectsNote}</p>}
+                  {projects.map((pr) => (
+                    <div key={pr.id} className="flex items-center gap-2 px-4 py-2.5 hover:bg-white/5">
+                      <button onClick={() => openProject(pr.id)} className="min-w-0 flex-1 truncate text-left text-sm text-white">{pr.title}</button>
+                      <button aria-label={`Delete ${pr.title}`} onClick={() => deleteProject(pr.id)} className="text-slate-500 hover:text-red-300">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {attachError && (
             <p className="mb-2 rounded-2xl border border-red-800/60 bg-red-950/50 px-3.5 py-2.5 text-xs text-red-300">
               {attachError}
@@ -640,7 +805,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                     ? "Describe what to fix…"
                     : mode === "ask"
                       ? "Ask Kodra…"
-                      : "Describe the task…"
+                      : mode === "build"
+                        ? currentBuild ? "Describe a change…" : "Describe the website or app to build…"
+                        : "Describe the task…"
                 }
                 className="max-h-40 flex-1 resize-none bg-transparent px-1.5 py-2 text-[15px] text-white placeholder:text-slate-500 focus:outline-none"
               />
@@ -670,7 +837,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 : "Pick a repository above first — Kodra will not reuse a previous one."
               : mode === "ask"
                 ? "Ask is read-only and needs no key."
-                : "Run can change server files and asks for your API key."}{" "}
+                : mode === "build"
+                  ? "Build creates a website/app preview here (5 credits when logged in)."
+                  : "Run can change server files and asks for your API key."}{" "}
             Kodra can make mistakes — check important code.
           </p>
         </div>

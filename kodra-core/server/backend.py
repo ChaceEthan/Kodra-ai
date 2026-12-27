@@ -498,6 +498,140 @@ def agent_run(
 
 
 
+# --- Build mode v1: describe a website/app, preview it here ---
+@app.post("/api/build/generate")
+def build_generate(
+    request: Request,
+    payload: Dict[str, Any] = Body(default={}),
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    """Generate/update a single-file HTML project.
+
+    Anyone may preview (gateway rate-limits); logged-in users
+    (including Free, 50 credits) spend 5 credits under the spend cap
+    and the project auto-saves to their account. Anonymous previews
+    are not saved - the response says so, friendly.
+    """
+    from agent.providers import ProviderError, build_provider
+    from server.build_api import (
+        MAX_PROJECTS_PER_USER, generate_build, new_project,
+        public_project)
+    from server.friendly_errors import BUSY, log_and_friendly
+    from server.usage_meter import MeteringProvider
+
+    prompt = str(payload.get("prompt") or "").strip()
+    if not prompt or len(prompt) > 4000:
+        raise HTTPException(
+            status_code=422,
+            detail="Describe the website or app you want Kodra to build.")
+    user = _session_user(request)
+    storage = _get_storage()
+    current_html = payload.get("current_html")
+    project = None
+    project_id = payload.get("project_id")
+    if project_id and user:
+        project = storage.project_get(str(project_id))
+        if project and project.get("user_id") == user["id"]:
+            current_html = project.get("html")
+        else:
+            project = None
+    if current_html is not None and (
+            not isinstance(current_html, str)
+            or len(current_html) > 200_000):
+        current_html = None
+
+    meter_user, denied = _reserve_app_credits(
+        request, authorization, x_api_key, "build")
+    if denied is not None:
+        return denied
+    try:
+        metered = MeteringProvider(build_provider())
+        result = generate_build(metered, prompt, current_html)
+    except ProviderError as e:
+        _settle_app_credits(meter_user, "build", 0.0, refund=True)
+        import logging
+        logging.getLogger("kodra.accounts").warning(
+            "kodra build provider failed: %s", str(e)[:300])
+        raise HTTPException(status_code=503, detail=BUSY)
+    except ValueError as e:
+        _settle_app_credits(meter_user, "build", 0.0, refund=True)
+        raise HTTPException(status_code=502, detail=str(e))
+    credits = _settle_app_credits(meter_user, "build", metered.cost_usd)
+
+    saved = False
+    saved_project = None
+    if user:
+        try:
+            import time as _time
+            if project:
+                project.update(title=result["title"], prompt=prompt,
+                               html=result["html"],
+                               updated_at=_time.time())
+                saved = storage.project_update(project)
+                saved_project = project if saved else None
+            elif len(storage.project_list(user["id"])) < MAX_PROJECTS_PER_USER:
+                record = new_project(user["id"], result["title"],
+                                     prompt, result["html"])
+                storage.project_insert(record)
+                saved = True
+                saved_project = record
+        except Exception as e:  # preview still works if saving fails
+            import logging
+            logging.getLogger("kodra.accounts").warning(
+                "kodra build save failed type=%s", type(e).__name__)
+    return {
+        "success": True,
+        "title": result["title"],
+        "html": result["html"],
+        "saved": saved,
+        "project": (public_project(saved_project)
+                    if saved_project else None),
+        "message": (
+            "Your project is ready - preview it below, ask for "
+            "changes, or download the HTML."
+            + ("" if saved else
+               " Log in to save projects to your account.")),
+        "credits": credits,
+    }
+
+
+def _require_login(request: Request):
+    user = _session_user(request)
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Log in to Kodra to see your saved projects.")
+    return user
+
+
+@app.get("/api/build/projects")
+def build_projects(request: Request):
+    from server.build_api import public_project
+    user = _require_login(request)
+    return {"projects": [public_project(r) for r in
+                         _get_storage().project_list(user["id"])]}
+
+
+@app.get("/api/build/projects/{project_id}")
+def build_project(project_id: str, request: Request):
+    from server.build_api import public_project
+    user = _require_login(request)
+    record = _get_storage().project_get(project_id)
+    if not record or record.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"project": public_project(record, include_html=True)}
+
+
+@app.delete("/api/build/projects/{project_id}")
+def build_project_delete(project_id: str, request: Request):
+    user = _require_login(request)
+    if not _get_storage().project_delete(project_id, user["id"]):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"success": True}
+
+
+
 @app.get("/api/github/repos")
 def github_repos(request: Request,
                  authorization: Optional[str] = Header(default=None),
