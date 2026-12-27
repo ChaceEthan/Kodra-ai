@@ -611,7 +611,18 @@ def template_catalog():
             qa = qa_catalog()
         except Exception:
             qa = {}
+    deployment = {}
+    try:
+        from .deploy_engine import deployment_catalog
+        deployment = deployment_catalog()
+    except Exception:
+        try:
+            from deploy_engine import deployment_catalog
+            deployment = deployment_catalog()
+        except Exception:
+            deployment = {}
     return {"templates": sorted(TEMPLATE_CHECKLISTS.keys()),
+            "deployment": deployment,
             "qa": qa,
             "backend": backend,
             "orchestration": orchestration,
@@ -1105,6 +1116,7 @@ def public_project(record: Dict[str, Any],
         "memory": {k: (record.get("memory") or {}).get(k) for k in
                    ("template", "style", "modules", "industry_pack")},
         "versions_count": len(record.get("versions") or []),
+        "archived": bool(record.get("archived")),
     }
     try:
         from .orchestrator import public_versions

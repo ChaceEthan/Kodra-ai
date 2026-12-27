@@ -783,6 +783,11 @@ def build_project_publish(project_id: str, request: Request):
     from server.build_api import (
         public_project, publish_project, validate_build_html)
     record = _owned_project(project_id, request)
+    if record.get("archived"):
+        raise HTTPException(
+            status_code=422,
+            detail="This project is archived. Unarchive it in "
+                   "My projects, then publish.")
     # Quality gate: a broken/empty build (e.g. saved before the
     # gate existed) must not go public - ask for a rebuild instead.
     if validate_build_html(record.get("html") or "",
@@ -792,6 +797,27 @@ def build_project_publish(project_id: str, request: Request):
             detail="This build looks incomplete, so it was not "
                    "published. Rebuild it in Build mode, then "
                    "publish the new version.")
+    # Phase 08 readiness gate: QA critical/major blockers (dead
+    # buttons, broken nav, secrets, missing critical pages...)
+    # block publishing until fixed - never publish a known-broken
+    # site. QA failure itself (exception) does not block.
+    try:
+        from server.build_api import blueprint_for
+        from server.backend_engine import generate_backend
+        from server.qa_engine import run_qa
+        bp = blueprint_for(record.get("prompt") or "")
+        qa = run_qa(record.get("html") or "", bp,
+                    generate_backend(bp, record.get("title") or "",
+                                     record.get("prompt") or ""))
+        if qa.get("blockers"):
+            raise HTTPException(
+                status_code=422,
+                detail="Not ready to publish yet - fix these "
+                       "first: " + "; ".join(qa["blockers"][:3]))
+    except HTTPException:
+        raise
+    except Exception:
+        pass
     record = publish_project(record)
     if not _get_storage().project_update(record):
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -879,6 +905,159 @@ def build_project_restore(project_id: str, version_id: str,
         raise HTTPException(status_code=404, detail="Project not found.")
     return {"success": True,
             "project": public_project(record, include_html=True)}
+
+
+
+def _project_qa(record):
+    """QA + completeness recheck for an edited/imported project."""
+    from server.build_api import blueprint_for
+    from server.backend_engine import generate_backend
+    from server.orchestrator import completeness
+    from server.qa_engine import run_qa
+    bp = blueprint_for(record.get("prompt") or "")
+    backend = generate_backend(bp, record.get("title") or "",
+                               record.get("prompt") or "")
+    return (run_qa(record.get("html") or "", bp, backend),
+            completeness(record.get("html") or "", bp), backend)
+
+
+@app.put("/api/build/projects/{project_id}")
+def build_project_edit(project_id: str, request: Request,
+                       payload: Dict[str, Any] = Body(default={})):
+    """Owner code/visual editor save (Phase 08).
+
+    Body: {"html": "..."} for the code editor, or
+    {"title": "...", "brand_color": "#7c3aed"} for visual quick
+    edit. The previous version is snapshotted before overwrite
+    (Restore previous version undoes the edit). Secret-looking
+    values and QA critical failures are rejected, nothing saved.
+    """
+    from server.build_api import public_project, title_from_html
+    from server.deploy_engine import apply_visual_edit, validate_edit
+    from server.orchestrator import snapshot_project
+    record = _owned_project(project_id, request)
+    if isinstance(payload.get("html"), str):
+        doc = payload["html"]
+    elif payload.get("title") or payload.get("brand_color"):
+        doc = apply_visual_edit(record.get("html") or "",
+                                payload.get("title"),
+                                payload.get("brand_color"))
+    else:
+        raise HTTPException(status_code=422,
+                            detail="Nothing to save.")
+    problems = validate_edit(doc)
+    if problems:
+        raise HTTPException(status_code=422, detail=problems[0])
+    candidate = dict(record, html=doc)
+    qa, report, backend = _project_qa(candidate)
+    critical = [f for f in qa.get("failures") or []
+                if f.get("severity") == "critical"]
+    if critical:
+        raise HTTPException(
+            status_code=422,
+            detail="Not saved - critical problem: "
+                   + critical[0].get("detail", "QA check failed"))
+    snapshot_project(record)
+    record["html"] = doc
+    if payload.get("title"):
+        record["title"] = str(payload["title"]).strip()[:120]
+    else:
+        record["title"] = title_from_html(
+            doc, record.get("title") or "My Kodra project")
+    import time as _time
+    record["updated_at"] = _time.time()
+    if not _get_storage().project_update(record):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    project = public_project(record, include_html=True)
+    project["qa"] = qa
+    project["backend"] = backend
+    return {"success": True, "project": project,
+            "completeness": report}
+
+
+@app.post("/api/build/projects/import")
+def build_project_import(request: Request,
+                         payload: Dict[str, Any] = Body(default={})):
+    """Import a single .html file as a new project (Phase 08).
+
+    The browser reads the file and sends its text; imported code
+    is secret-scanned + QA-checked and only ever runs in the
+    sandboxed preview, never on the server."""
+    from server.build_api import (MAX_PROJECTS_PER_USER, new_project,
+                                  public_project, title_from_html)
+    from server.deploy_engine import validate_import
+    user = _require_login(request)
+    filename = str(payload.get("filename") or "")
+    doc = payload.get("html")
+    if not isinstance(doc, str):
+        raise HTTPException(status_code=422,
+                            detail="Choose an .html file to import.")
+    problems = validate_import(filename, doc)
+    if problems:
+        raise HTTPException(status_code=422, detail=problems[0])
+    if len(_get_storage().project_list(user["id"])) \
+            >= MAX_PROJECTS_PER_USER:
+        raise HTTPException(
+            status_code=422,
+            detail="Project limit reached - delete an old project "
+                   "in My projects first.")
+    title = title_from_html(
+        doc, filename.rsplit(".", 1)[0].replace("-", " ")
+        .replace("_", " ").strip().title() or "Imported project")
+    record = new_project(user["id"], title,
+                         "Imported from " + filename[:120], doc)
+    _get_storage().project_insert(record)
+    project = public_project(record, include_html=True)
+    qa, report, backend = _project_qa(record)
+    project["qa"] = qa
+    project["backend"] = backend
+    return {"success": True, "project": project,
+            "completeness": report}
+
+
+@app.post("/api/build/projects/{project_id}/duplicate")
+def build_project_duplicate(project_id: str, request: Request):
+    from server.build_api import MAX_PROJECTS_PER_USER, public_project
+    from server.deploy_engine import duplicate_record
+    user = _require_login(request)
+    record = _owned_project(project_id, request)
+    if len(_get_storage().project_list(user["id"])) \
+            >= MAX_PROJECTS_PER_USER:
+        raise HTTPException(
+            status_code=422,
+            detail="Project limit reached - delete an old project "
+                   "in My projects first.")
+    copy_record = duplicate_record(record)
+    _get_storage().project_insert(copy_record)
+    return {"success": True, "project": public_project(copy_record)}
+
+
+@app.post("/api/build/projects/{project_id}/rename")
+def build_project_rename(project_id: str, request: Request,
+                         payload: Dict[str, Any] = Body(default={})):
+    from server.build_api import public_project
+    from server.deploy_engine import rename_record
+    record = _owned_project(project_id, request)
+    if rename_record(record, str(payload.get("title") or "")) is None:
+        raise HTTPException(status_code=422,
+                            detail="Give the project a name.")
+    if not _get_storage().project_update(record):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"success": True, "project": public_project(record)}
+
+
+@app.post("/api/build/projects/{project_id}/archive")
+def build_project_archive(project_id: str, request: Request,
+                          payload: Dict[str, Any] = Body(default={})):
+    """Archive (takes the published site offline, slug kept) or
+    unarchive with {"archived": false}."""
+    from server.build_api import public_project
+    from server.deploy_engine import set_archived
+    record = _owned_project(project_id, request)
+    set_archived(record, payload.get("archived", True) is not False)
+    if not _get_storage().project_update(record):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"success": True, "project": public_project(record)}
 
 
 @app.get("/p/{slug}")

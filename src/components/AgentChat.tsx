@@ -160,7 +160,16 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [codeView, setCodeView] = useState<ReadonlySet<number>>(new Set());
   const [codeTab, setCodeTab] = useState<Record<number, string>>({});
-  const [device, setDevice] = useState<Record<number, "mobile" | "desktop">>({});
+  // Phase 08 device preview studio: viewport simulation widths
+  // (null = full desktop width) + landscape. Simulation only -
+  // not physical-device testing.
+  const [deviceWidth, setDeviceWidth] = useState<Record<number, number | null>>({});
+  const [landscape, setLandscape] = useState<Record<number, boolean>>({});
+  const [editDraft, setEditDraft] = useState<Record<number, string>>({});
+  const [visualTitle, setVisualTitle] = useState<Record<number, string>>({});
+  const [visualColor, setVisualColor] = useState<Record<number, string>>({});
+  const [editBusy, setEditBusy] = useState<number | null>(null);
+  const [editMsg, setEditMsg] = useState<Record<number, string>>({});
   const previewRefs = useRef(new Map<number, HTMLDivElement>());
   const entryRefs = useRef(new Map<number, HTMLDivElement>());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -579,6 +588,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               published: !!data.project.published,
               publicPath: data.project.public_path || null } }
           : e));
+      } else if (typeof data?.detail === "string") {
+        // Readiness gate / archived: show why, friendly.
+        setEditMsg((prev) => ({ ...prev, [index]: data.detail }));
       }
     } catch { /* button stays; user can retry */ }
     setPublishBusy(null);
@@ -604,6 +616,43 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           : e));
       }
     } catch { /* button stays; user can retry */ }
+  };
+
+  // Phase 08 code/visual editor save: PUT snapshots the previous
+  // version server-side, QA rechecks, secret/critical rejected.
+  const saveEdit = async (index: number, build: BuildProjectState,
+                          payload: { html?: string; title?: string;
+                                     brand_color?: string }) => {
+    if (!build.projectId || editBusy !== null) return;
+    setEditBusy(index);
+    try {
+      const res = await apiFetch(`/api/build/projects/${build.projectId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.project?.html) {
+        onEntriesChange((prev) => prev.map((e, i) => i === index && e.build
+          ? { ...e, build: { ...e.build, title: data.project.title,
+              html: data.project.html, qa: data.project.qa || e.build.qa,
+              backend: data.project.backend || e.build.backend,
+              versionsCount: data.project.versions_count || 0,
+              orchestration: { ...e.build.orchestration,
+                completeness: data.completeness || e.build.orchestration?.completeness },
+              message: "Saved. Restore previous version undoes this edit." } }
+          : e));
+        setEditDraft((prev) => { const n = { ...prev }; delete n[index]; return n; });
+        setEditMsg((prev) => ({ ...prev, [index]: "Saved - preview updated." }));
+      } else {
+        setEditMsg((prev) => ({ ...prev, [index]:
+          (typeof data?.detail === "string" && data.detail)
+          || "Could not save that edit." }));
+      }
+    } catch {
+      setEditMsg((prev) => ({ ...prev, [index]: "Could not save - try again." }));
+    }
+    setEditBusy(null);
   };
 
   const copyShareLink = async (index: number, publicPath: string) => {
@@ -755,7 +804,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       <b>Template Control Centre (admin)</b> — {BUILD_TEMPLATES.length} templates
                       ({BUILD_TEMPLATES.filter((t) => t.category === "Websites").length} websites,{" "}
                       {BUILD_TEMPLATES.filter((t) => t.category === "Applications").length} applications).
-                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, 12-agent orchestrator + blueprint completeness + persistent jobs/versions, Phase 06 backend engine (Express API + Postgres/RLS schema in ZIP for management/ecommerce/SaaS, none for static), Phase 07 QA engine (static checks, quality score + release gate + test report; no browser automation), learning + job stats in catalog API: GET /api/build/templates/catalog (admin key).
+                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, 12-agent orchestrator + blueprint completeness + persistent jobs/versions, Phase 06 backend engine (Express API + Postgres/RLS schema in ZIP for management/ecommerce/SaaS, none for static), Phase 07 QA engine (static checks, quality score + release gate + test report; no browser automation), Phase 08 preview/export/deploy (device viewport simulation, code + visual editor with version snapshot, duplicate/rename/archive, .html import, deploy configs in ZIP - Kodra publish link is the only live deployment; Render/Vercel/Netlify/Docker are config exports, no fake cloud), learning + job stats in catalog API: GET /api/build/templates/catalog (admin key).
                       <span className="mt-1 block text-amber-200/70">{BUILD_TEMPLATES.map((t) => t.id).join(" · ")}</span>
                     </div>
                   )}
@@ -849,12 +898,6 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               {codeView.has(i) ? "Preview" : "Code"}
                             </button>
                             {!codeView.has(i) && (<>
-                            <button onClick={() => setDevice((prev) => ({ ...prev, [i]: prev[i] === "mobile" ? "desktop" : "mobile" }))}
-                              title={device[i] === "mobile" ? "Desktop preview" : "Mobile preview"}
-                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
-                              {device[i] === "mobile" ? <Monitor className="h-3 w-3" /> : <Smartphone className="h-3 w-3" />}
-                              {device[i] === "mobile" ? "Desktop" : "Mobile"}
-                            </button>
                             <button onClick={() => previewRefs.current.get(i)?.requestFullscreen?.().catch(() => {})}
                               title="Fullscreen preview"
                               className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
@@ -898,6 +941,50 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               </button>
                             </div>
                           )}
+                          {!codeView.has(i) && (
+                            <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 px-3.5 py-2">
+                              <Smartphone className="h-3.5 w-3.5 text-slate-400" />
+                              {[320, 375, 390, 768, 1024].map((w) => (
+                                <button key={w}
+                                  onClick={() => setDeviceWidth((prev) => ({ ...prev, [i]: w }))}
+                                  className={`rounded-full border px-2 py-0.5 text-[11px] ${deviceWidth[i] === w ? "border-cyan-500/60 text-cyan-200" : "border-white/10 text-slate-400 hover:text-white"}`}>
+                                  {w}px
+                                </button>
+                              ))}
+                              <button onClick={() => setDeviceWidth((prev) => ({ ...prev, [i]: null }))}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${!deviceWidth[i] ? "border-cyan-500/60 text-cyan-200" : "border-white/10 text-slate-400 hover:text-white"}`}>
+                                <Monitor className="h-3 w-3" /> Desktop
+                              </button>
+                              <button onClick={() => setLandscape((prev) => ({ ...prev, [i]: !prev[i] }))}
+                                className={`rounded-full border px-2 py-0.5 text-[11px] ${landscape[i] ? "border-cyan-500/60 text-cyan-200" : "border-white/10 text-slate-400 hover:text-white"}`}>
+                                Landscape
+                              </button>
+                              <span className="text-[10px] text-slate-500">Viewport simulation</span>
+                            </div>
+                          )}
+                          {entry.build.projectId && !codeView.has(i) && (
+                            <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 px-3.5 py-2">
+                              <span className="text-[11px] text-slate-400">Visual edit:</span>
+                              <input value={visualTitle[i] ?? entry.build.title}
+                                onChange={(e) => setVisualTitle((prev) => ({ ...prev, [i]: e.target.value }))}
+                                aria-label="Site title"
+                                className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs text-white" />
+                              <input type="color" value={visualColor[i] || "#06b6d4"}
+                                onChange={(e) => setVisualColor((prev) => ({ ...prev, [i]: e.target.value }))}
+                                aria-label="Brand color"
+                                className="h-7 w-9 cursor-pointer rounded border border-white/10 bg-transparent" />
+                              <button disabled={editBusy === i}
+                                onClick={() => saveEdit(i, entry.build!, {
+                                  title: visualTitle[i] ?? entry.build!.title,
+                                  brand_color: visualColor[i] || "#06b6d4" })}
+                                className="rounded-full bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-400 disabled:opacity-60">
+                                {editBusy === i ? "Saving..." : "Apply"}
+                              </button>
+                            </div>
+                          )}
+                          {editMsg[i] && (
+                            <p className="border-b border-white/10 px-3.5 py-2 text-xs text-amber-200">{editMsg[i]}</p>
+                          )}
                           {buildLooksIncomplete(entry.build.html) && (
                             <div className="flex flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5">
                               <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" />
@@ -929,9 +1016,33 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                                     </button>
                                   ))}
                                 </div>
-                                <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap break-all p-3.5 font-mono text-[11px] leading-relaxed text-slate-300">
+                                <pre className="max-h-[320px] overflow-auto whitespace-pre-wrap break-all p-3.5 font-mono text-[11px] leading-relaxed text-slate-300">
                                   {tabs.find(([n]) => n === active)?.[1]}
                                 </pre>
+                                {entry.build.projectId ? (
+                                  <div className="border-t border-white/10 p-3">
+                                    <label className="text-[11px] font-medium text-slate-300">
+                                      Edit full HTML (previous version is saved first)
+                                    </label>
+                                    <textarea
+                                      value={editDraft[i] ?? entry.build.html}
+                                      onChange={(e) => setEditDraft((prev) => ({ ...prev, [i]: e.target.value }))}
+                                      spellCheck={false}
+                                      className="mt-1.5 h-48 w-full rounded-lg border border-white/10 bg-[#111] p-2.5 font-mono text-[11px] leading-relaxed text-slate-200" />
+                                    <div className="mt-2 flex items-center gap-2">
+                                      <button disabled={editBusy === i}
+                                        onClick={() => saveEdit(i, entry.build!, { html: editDraft[i] ?? entry.build!.html })}
+                                        className="rounded-full bg-cyan-500 px-3 py-1 text-[11px] font-semibold text-white hover:bg-cyan-400 disabled:opacity-60">
+                                        {editBusy === i ? "Saving..." : "Save HTML"}
+                                      </button>
+                                      {editMsg[i] && <span className="text-[11px] text-amber-200">{editMsg[i]}</span>}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <p className="border-t border-white/10 px-3.5 py-2 text-[11px] text-slate-500">
+                                    Log in and save this project to edit its code here.
+                                  </p>
+                                )}
                               </div>
                             );
                           })() : (
@@ -939,7 +1050,14 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               className="flex justify-center bg-[#111]">
                               <iframe title={entry.build.title} sandbox="allow-scripts"
                                 srcDoc={entry.build.html}
-                                className={`h-[480px] bg-white ${device[i] === "mobile" ? "w-[390px] max-w-full" : "w-full"}`} />
+                                style={deviceWidth[i] ? {
+                                  width: landscape[i]
+                                    ? Math.min(760, Math.round(deviceWidth[i]! * 1.7))
+                                    : deviceWidth[i]!,
+                                  height: landscape[i] ? 320 : 480,
+                                  maxWidth: "100%",
+                                } : { width: "100%", height: 480 }}
+                                className="bg-white" />
                             </div>
                           )}
                           <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">

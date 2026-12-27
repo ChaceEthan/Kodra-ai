@@ -94,3 +94,27 @@ test("phase06 generated backend files go in zip; static gets none", () => {
       { needed: false, files: {} }));
   assert.ok(!staticText.includes("server/index.js"));
 });
+
+const { deployFiles } = await import("../src/projectZip.ts");
+
+test("phase08 deploy configs in zip; docker only with backend", () => {
+  const shop = "<html><body><button>Log in</button>Cart checkout order</body></html>";
+  const text = new TextDecoder("latin1").decode(projectZip("TechNova", shop));
+  for (const name of ["render.yaml", "vercel.json", "netlify.toml",
+    "DEPLOY.md", "Dockerfile", "docker-compose.yml"]) {
+    assert.ok(text.includes(name), name);
+  }
+  assert.ok(text.includes("technova-api"));
+  assert.ok(text.includes("YOUR OWN hosting"));
+  assert.ok(!text.includes("onrender.com"));
+  const plain = new TextDecoder("latin1").decode(
+    projectZip("Blog", "<html><body>hi</body></html>",
+      { needed: false, files: {} }));
+  assert.ok(plain.includes("render.yaml"));
+  assert.ok(plain.includes("DEPLOY.md"));
+  assert.ok(!plain.includes("Dockerfile"));
+  assert.ok(!plain.includes("docker-compose.yml"));
+  const files = deployFiles("My Shop", false);
+  const vercel = files.find((f) => f.name === "vercel.json");
+  assert.equal(JSON.parse(vercel.content).cleanUrls, true);
+});
