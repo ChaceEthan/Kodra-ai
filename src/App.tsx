@@ -522,13 +522,13 @@ export default function App() {
                   Log in
                 </button>
               )}
-              {/* Ask / Run */}
+              {/* Ask / Build / Run */}
               <div className="flex shrink-0 rounded-full border border-white/10 bg-white/5 p-1">
-                {(["ask", "run"] as AgentMode[]).map((m) => (
+                {(["ask", "build", "run"] as AgentMode[]).map((m) => (
                   <button
                     key={m}
                     onClick={() => setMode(m)}
-                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold capitalize transition-colors ${
+                    className={`rounded-full px-3 py-1.5 text-xs font-semibold capitalize transition-colors ${
                       mode === m ? "bg-white text-black" : "text-slate-400 hover:text-white"
                     }`}
                   >

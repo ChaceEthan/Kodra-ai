@@ -327,6 +327,21 @@ async function startServer() {
   app.get("/api/train/metrics", proxyToPy);
   app.post("/api/tests/run", requireApiKey, proxyToPy);
   app.get("/api/agent/status", proxyToPy);
+  // Build mode: generating a project spends provider quota, so the
+  // same per-IP hourly limiter as public Ask guards anonymous use;
+  // logged-in users are credit-metered by the backend.
+  app.post("/api/build/generate", (req, res, next) => {
+    const decision = askRateLimiter.check(req.ip || req.socket.remoteAddress || "unknown");
+    if (!decision.allowed) {
+      res.setHeader("Retry-After", String(Math.ceil(decision.retryAfterMs / 1000)));
+      res.status(429).json({ success: false, error: "Kodra is busy right now. Try again in a minute." });
+      return;
+    }
+    next();
+  }, (req, res) => proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS));
+  app.get("/api/build/projects", proxyToPy);
+  app.get("/api/build/projects/:projectId", proxyToPy);
+  app.delete("/api/build/projects/:projectId", proxyToPy);
   // GitHub Fix: can push branches/open PRs with the server-side
   // GITHUB_TOKEN. Backend enforces admin KODRA_API_KEY OR a paid
   // Kodra app subscription session; gateway forwards credentials.

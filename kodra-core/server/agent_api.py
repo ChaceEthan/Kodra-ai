@@ -256,14 +256,7 @@ _GITHUB_FIX_ANSWER = (
 
 
 _BUILD_ANSWER = (
-    "You can build with Kodra right here in chat:\n"
-    "\n"
-    "1. **Describe what you want** - for example: \"Build a landing page for my shop with a contact form\" or \"Add a login page to my app\". Be specific about pages, features, and style.\n"
-    "2. **Use Ask** to plan and ask questions first - Ask is read-only, so nothing changes while you explore ideas.\n"
-    "3. **Attach your GitHub repository** with the **+** button (**Fix a GitHub repo**), pick the repository, and describe the change. Kodra makes the edit and opens a pull request you can review before it lands in your code.\n"
-    "4. **Review the pull request**, then merge it when it looks right - or choose **Open PR + Auto-merge** for that task if you want it merged for you.\n"
-    "\n"
-    "Tip: one clear task at a time works best. Start small (\"add a contact page\"), check the result, then ask for the next piece."
+    "Switch to **Build** mode at the top, describe the website or app you want - for example: \"Build a football news blog in Kinyarwanda\" or \"Build a landing page for my shop with a contact form\". Kodra builds it right here: you see a live preview, can ask for changes in the next message, view or download the HTML, and logged-in projects save to your account under **My projects**. To change an existing GitHub project instead, attach the repository with the **+** button (**Fix a GitHub repo**) and Kodra opens a pull request. Tip: one clear task at a time works best."
 )
 
 _FIX_REPO_ANSWER = (
@@ -290,7 +283,7 @@ _EXPLAIN_ANSWER = (
 _PLANS_ANSWER = (
     "Kodra has two separate subscriptions - buying one never includes the other:\n"
     "\n"
-    "- **Kodra app** (Pro $19/month, Team $49/month) gives you access to use Kodra itself: Ask, Run, and GitHub Fix. It includes monthly credits (Pro 400, Team 1,200; Free 50) - an Ask question uses 1 credit, Run uses 5, and a GitHub Fix uses 10. Greetings are free.\n"
+    "- **Kodra app** (Pro $19/month, Team $49/month) gives you access to use Kodra itself: Ask, Build, Run, and GitHub Fix. It includes monthly credits (Pro 400, Team 1,200; Free 50) - an Ask question uses 1 credit, Run uses 5, Build uses 5, and a GitHub Fix uses 10. Greetings are free.\n"
     "- **Kodra API** (Pro $19/month, Team $49/month) is for developers who want to call Kodra from their own code. Create a key under **API** with just a key name, copy it when it is shown, and call `POST /v1/chat/completions` with model `kodra-1`.\n"
     "\n"
     "Manage both under **Billing** in the tools menu - app billing and API billing are shown separately, and your plan badges open the matching section."
