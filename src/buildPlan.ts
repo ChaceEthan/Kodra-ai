@@ -53,16 +53,19 @@ const BLUEPRINT_RULES: [RegExp, string, string[], string[]][] = [
     ["customer", "admin"]],
   [/movie|film|streaming|cinema/i, "Movie streaming",
     ["Home", "Catalog", "Title Detail/Watch", "My List"],
-    ["visitor", "member"]],
+    ["user"]],
   [/church|sermon|ministry|pastor/i, "Church website",
     ["Home", "About", "Ministries", "Sermons", "Events", "Give", "Prayer Request", "Contact"],
-    ["visitor", "member"]],
+    ["user"]],
   [/business|company|agency|consulting|corporate/i, "Corporate website",
-    ["Home", "Services", "About/Team", "Projects", "Testimonials", "Pricing", "FAQ", "Contact"],
-    ["visitor", "member"]],
+    ["Home", "Services", "About/Team", "Projects", "Contact"],
+    ["user"]],
   [/crm|leads|sales pipeline/i, "CRM",
     ["Login", "Dashboard", "Leads", "Deals Pipeline", "Customers", "Tasks", "Reports", "Settings"],
     ["admin", "sales", "viewer"]],
+  [/portfolio|resume|freelancer/i, "Portfolio",
+    ["Home", "About", "Skills", "Projects", "Services", "Contact"],
+    ["user"]],
   [/dashboard|admin|analytics/i, "Dashboard app",
     ["Login", "Dashboard", "Analytics", "Data Table", "Activity", "Settings/Profile"],
     ["admin", "viewer"]],
@@ -71,27 +74,47 @@ const BLUEPRINT_RULES: [RegExp, string, string[], string[]][] = [
 /** Local blueprint summary for the Allow plan card (Phase 05).
  * The server builds the authoritative blueprint before generating
  * and verifies the result against it. */
+const BACKEND_TYPES = /school management|church management|hospital|clinic|\bcrm\b|finance|inventory|dashboard|shop|store|e-?commerce|booking|hotel|restaurant/i;
+export function selectedAgents(prompt: string, authIncluded: boolean): string[] {
+  const backend = BACKEND_TYPES.test(prompt) || authIncluded;
+  const agents = ["Requirements", "Architecture", "Template", "UI/UX", "Frontend"];
+  if (backend) agents.push("Backend", "Database", "Integration");
+  else if (/search|form|video|cart/i.test(prompt)) agents.push("Integration");
+  agents.push("Security", "Testing", "Self-Repair", "Deployment");
+  return agents;
+}
+function prunePages(pages: string[], prompt: string): string[] {
+  const justified: Record<string, RegExp> = {
+    "Testimonials": /testimonial|review/i, "Pricing": /pricing|price|plan/i,
+    "Gallery/Items": /gallery|photo|item/i, "Contact/Booking": /contact|book/i,
+    "Give": /give|donate|offering/i, "Prayer Request": /prayer/i,
+    "Wishlist": /wishlist|favorite/i, "My List": /my list|watchlist|favorite/i,
+  };
+  return pages.filter((pg) => !justified[pg] || justified[pg].test(prompt));
+}
+
 export function blueprintFromPrompt(prompt: string): BuildBlueprint {
   const auth = authDecision(prompt);
   for (const [pattern, appType, pages, roles] of BLUEPRINT_RULES) {
     if (pattern.test(prompt)) {
-      const kept = auth.included ? pages
-        : pages.filter((p) => !/^login/i.test(p));
+      const pruned = prunePages(pages, prompt);
+      const kept = auth.included ? pruned
+        : pruned.filter((p) => !/^login/i.test(p));
       return {
         appType, auth,
         pages: auth.included && !kept.some((p) => /^login/i.test(p))
           ? [...kept, "Login/Sign up"] : kept,
-        roles: auth.included ? roles : ["visitor"],
-        agents: [...BUILD_AGENTS],
+        roles: auth.included ? roles : [],
+        agents: selectedAgents(prompt, auth.included),
       };
     }
   }
   return {
     appType: "Custom website / app",
-    pages: ["Home", "Features/Services", "Gallery/Items", "Testimonials", "Contact/Booking",
-      ...(auth.included ? ["Login/Sign up"] : [])],
-    roles: auth.included ? ["visitor", "member"] : ["visitor"],
-    agents: [...BUILD_AGENTS],
+    pages: prunePages(["Home", "Features/Services", "Gallery/Items", "Testimonials", "Contact/Booking"], prompt)
+      .concat(auth.included ? ["Login/Sign up"] : []),
+    roles: auth.included ? ["user"] : [],
+    agents: selectedAgents(prompt, auth.included),
     auth,
   };
 }
@@ -144,24 +167,25 @@ export function planFromPrompt(prompt: string, isUpdate = false): BuildPlan {
   };
 }
 
+// Real stages only (PR #89): plan is derived locally before Allow,
+// then ONE generation request runs server-side (blueprint, agents,
+// quality gate, repair) - we never mark server stages complete
+// before the response actually arrives.
 export const BUILD_STEPS = [
-  "Requirements",
-  "Architecture",
-  "UI/UX design",
-  "Frontend",
-  "Backend + database",
-  "Security check",
+  "Understanding requirements",
+  "Planning architecture",
+  "Creating files (generating)",
   "Testing + repair",
-  "Preparing preview",
+  "Preparing live preview",
 ] as const;
 
 /** Which generating step to show after `elapsedSec` seconds. The
  * server generates in one request, so steps are time-based staging,
  * honestly labeled "Building" - never fake streamed tokens. */
 export function buildStepIndex(elapsedSec: number): number {
-  const marks = [3, 7, 14, 26, 40, 52, 68];
-  for (let i = 0; i < marks.length; i++) if (elapsedSec < marks[i]) return i;
-  return 7;
+  // While the single request is in flight we honestly stay on
+  // "Creating files"; later stages complete only on response.
+  return elapsedSec < 1 ? 1 : 2;
 }
 
 export function formatElapsed(elapsedSec: number): string {

@@ -46,7 +46,11 @@ class DesignEngineTests(unittest.TestCase):
         for prompt, style_id, template in REFERENCE:
             plan = select_engine_plan(prompt)
             self.assertEqual(plan["design"]["id"], style_id, prompt)
-            self.assertEqual(plan["pages"], PAGE_PLANS[template], prompt)
+            # PR #89: pages pruned to those justified by prompt
+            self.assertTrue(set(plan["pages"]) <=
+                            set(PAGE_PLANS[template]) |
+                            {"Login/Sign up"}, prompt)
+            self.assertTrue(plan["pages"], prompt)
             seen.add(style_id)
         self.assertEqual(len(seen), 6)
 

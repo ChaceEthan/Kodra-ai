@@ -130,7 +130,7 @@ _ROLES = {
                   ("admin", ["products:write", "orders:read"])],
     "dashboard": [("admin", ["all"]), ("viewer", ["read"])],
 }
-_DEFAULT_ROLES = [("visitor", ["read"]), ("member", ["account:own"])]
+_DEFAULT_ROLES = [("user", ["account:own"])]  # only when auth requested
 
 _ENTITIES = {
     "school_mgmt": ["students", "teachers", "classes", "attendance",
@@ -312,13 +312,73 @@ def detect_type(prompt: str) -> str:
     return best
 
 
-def plan_tasks() -> List[Dict[str, Any]]:
+_BACKEND_TYPES = {"school_mgmt", "church_mgmt", "hospital", "crm",
+                  "finance", "inventory", "dashboard", "ecommerce",
+                  "booking", "restaurant"}
+# Pages that must be justified by the prompt (or inherent type),
+# never auto-added to every project (PR #89).
+_JUSTIFIED_PAGES = {
+    "gallery": r"gallery|photos?|pictures",
+    "gallery/items": r"gallery|photos?|items|catalog|products?",
+    "testimonials": r"testimonials?|reviews?",
+    "reviews": r"reviews?|testimonials?",
+    "pricing": r"pricing|prices?|plans?|subscription",
+    "contact/booking": r"contact|book|appointment|reserv",
+    "faq": r"faq|frequently asked|questions",
+    "newsletter/subscribe": r"newsletter|subscribe|mailing list",
+    "trending": r"trending|popular",
+    "wishlist": r"wishlist|favorites?|favourites?",
+    "my list": r"my list|watchlist|favorites?|favourites?",
+    "give": r"give|donate|offering|tithe",
+    "prayer request": r"prayer",
+}
+_INHERENT_PAGES = {"saas": {"pricing"}, "booking": {"contact/booking"}}
+
+
+def prune_pages(pages, prompt, app_type):
+    low = (prompt or "").lower()
+    keep = []
+    for page in pages:
+        key = page.lower()
+        pattern = _JUSTIFIED_PAGES.get(key)
+        if pattern and key not in _INHERENT_PAGES.get(app_type, set()) \
+                and not re.search(pattern, low):
+            continue
+        keep.append(page)
+    return keep or ["Home"]
+
+
+def needs_backend(app_type, auth_included, features):
+    return bool(app_type in _BACKEND_TYPES or auth_included
+                or set(features) & {"payments", "crud_table",
+                                    "checkout", "booking"})
+
+
+def select_agents(app_type, auth_included, features, backend):
+    """Only agents the project actually needs: a static portfolio
+    gets no backend/database agents; management gets all relevant."""
+    agents = ["requirements", "architecture", "template", "uiux",
+              "frontend"]
+    if backend:
+        agents += ["backend", "database", "integration"]
+    elif set(features) & {"form", "search", "cart", "video"}:
+        agents.append("integration")
+    agents += ["security", "testing", "repair", "deployment"]
+    return agents
+
+
+def plan_tasks(selected=None) -> List[Dict[str, Any]]:
+    selected = selected or AGENT_IDS
+    order = {a: i + 1 for i, a in enumerate(selected)}
     tasks = []
-    for i, (agent, objective, deps) in enumerate(_TASK_GRAPH, 1):
+    for agent, objective, deps in _TASK_GRAPH:
+        if agent not in order:
+            continue
         tasks.append({
-            "id": "t%d" % i, "agent": agent, "objective": objective,
-            "depends_on": ["t%d" % (AGENT_IDS.index(d) + 1)
-                           for d in deps],
+            "id": "t%d" % order[agent], "agent": agent,
+            "objective": objective,
+            "depends_on": ["t%d" % order[d] for d in deps
+                           if d in order],
             "status": "planned", "retry_limit": 2, "attempts": 0,
             "validation": "output present and checked by testing agent",
         })
@@ -351,6 +411,7 @@ def build_blueprint(prompt: str,
     except Exception:
         from auth_policy import auth_decision
     auth = (plan.get("auth") or auth_decision(prompt, app_type))
+    pages = prune_pages(pages, prompt, app_type)
     if not auth["included"]:
         pages = [p for p in pages
                  if p.lower() not in ("login", "login/sign up")]
@@ -370,9 +431,15 @@ def build_blueprint(prompt: str,
         features.append("auth")
     if not auth["included"]:
         features = [x for x in features if x != "auth"]
-    roles = (_ROLES.get(app_type, _DEFAULT_ROLES) if auth["included"]
-             else [("visitor", ["read", "guest actions"])])
-    entities = _ENTITIES.get(app_type, _ENTITIES["general"])
+    # No auto visitor/member roles: public/guest projects have no
+    # account roles at all; roles exist only with auth.
+    roles = (_ROLES.get(app_type, _DEFAULT_ROLES)
+             if auth["included"] else [])
+    backend = needs_backend(app_type, auth["included"], features)
+    agents = select_agents(app_type, auth["included"], features,
+                           backend)
+    entities = (_ENTITIES.get(app_type, _ENTITIES["general"])
+                if backend else [])
     apis = [{"method": "GET", "path": "/api/" + e,
              "auth": "role-based"} for e in entities]
     apis += [{"method": "POST", "path": "/api/" + e,
@@ -410,8 +477,9 @@ def build_blueprint(prompt: str,
             "Sample data is realistic test data, replaced by the "
             "owner's real data after deployment.",
         ],
-        "agents": AGENT_IDS,
-        "tasks": plan_tasks(),
+        "needs_backend": backend,
+        "agents": agents,
+        "tasks": plan_tasks(agents),
         "status": "planned",
     }
 
@@ -434,6 +502,7 @@ def blueprint_summary(blueprint: Dict[str, Any]) -> Dict[str, Any]:
         "auth": blueprint.get("auth"),
         "workflows": blueprint.get("workflows") or [],
         "agents": blueprint.get("agents") or AGENT_IDS,
+        "needs_backend": blueprint.get("needs_backend"),
     }
 
 
@@ -445,16 +514,19 @@ def blueprint_prompt_block(blueprint: Dict[str, Any]) -> str:
         "Type: %s | Industry: %s | Roles: %s\n"
         "Auth: %s (%s)\n"
         "Pages: %s\nEntities: %s\nWorkflows: %s\n"
-        "Agents: requirements>architecture>template>uiux>frontend>"
-        "backend>database>integration>security>testing>repair>"
-        "deployment. Testing agent will verify each critical page "
+        "Agents selected for THIS project only: %s. Do not add "
+        "unrelated features (gallery/testimonials/booking/pricing/"
+        "chat) that the prompt did not ask for. Testing agent will "
+        "verify each critical page "
         "exists in the HTML; missing critical pages fail the build."
-        % (s["app_type"], s["industry"], ", ".join(s["roles"]),
+        % (s["app_type"], s["industry"], ", ".join(s["roles"]) or "none (public)",
            "included" if (s.get("auth") or {}).get("included")
            else "NOT included - no login/signup UI",
            (s.get("auth") or {}).get("reason", "not requested"),
-           " > ".join(s["pages"]), ", ".join(s["entities"]),
-           "; ".join(s["workflows"])))
+           " > ".join(s["pages"]),
+           ", ".join(s["entities"]) or "none (static)",
+           "; ".join(s["workflows"]),
+           ">".join(s["agents"])))
 
 
 def _visible(doc: str) -> str:

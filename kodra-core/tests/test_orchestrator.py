@@ -44,10 +44,11 @@ class BlueprintAcceptanceTest(unittest.TestCase):
         names = [p["name"] for p in bp["pages"]]
         self.assertIn(page_name, names)
         self.assertIn(role, [r["name"] for r in bp["roles"]])
-        self.assertTrue(bp["entities"] and bp["apis"]
-                        and bp["workflows"])
+        self.assertTrue(bp["workflows"])
+        if bp["needs_backend"]:
+            self.assertTrue(bp["entities"] and bp["apis"])
         tasks = bp["tasks"]
-        self.assertEqual(len(tasks), 12)
+        self.assertEqual(len(tasks), len(bp["agents"]))
         # dependencies point at earlier tasks only
         for i, task in enumerate(tasks):
             for dep in task["depends_on"]:
@@ -56,9 +57,15 @@ class BlueprintAcceptanceTest(unittest.TestCase):
         return bp
 
     def test_corporate(self):
-        self.check("Build a corporate business website for a "
-                   "consulting agency", "business", "Services",
-                   "visitor")
+        bp = build_blueprint("Build a corporate business website "
+                             "for a consulting agency")
+        self.assertEqual(bp["app_type"], "business")
+        self.assertIn("Services", [p["name"] for p in bp["pages"]])
+        self.assertEqual(bp["roles"], [])
+        self.assertFalse(bp["needs_backend"])
+        self.assertNotIn("database", bp["agents"])
+        self.assertNotIn("Testimonials",
+                         [p["name"] for p in bp["pages"]])
 
     def test_church_management(self):
         self.check("Build a church management system with members, "
@@ -75,9 +82,12 @@ class BlueprintAcceptanceTest(unittest.TestCase):
         self.assertIn("fees", summary["entities"])
 
     def test_ecommerce(self):
-        self.check("Build an e-commerce store selling electronics "
-                   "with cart and checkout", "ecommerce", "Checkout",
-                   "visitor")  # guest-first: no account by default
+        bp = build_blueprint("Build an e-commerce store selling "
+                             "electronics with cart and checkout")
+        self.assertEqual(bp["app_type"], "ecommerce")
+        self.assertIn("Checkout", [p["name"] for p in bp["pages"]])
+        self.assertEqual(bp["roles"], [])  # guest-first
+        self.assertIn("backend", bp["agents"])
 
     def test_custom(self):
         bp = build_blueprint("Build a pet grooming appointment app "
@@ -85,6 +95,41 @@ class BlueprintAcceptanceTest(unittest.TestCase):
         self.assertEqual(bp["app_type"], "general")
         self.assertTrue(bp["pages"])
         self.assertIn("booking", bp["features"])
+
+
+class PromptFirstBlueprintTest(unittest.TestCase):
+    """PR #89 acceptance: distinct blueprints, justified features,
+    agents only when needed."""
+    def test_distinct_blueprints(self):
+        portfolio = build_blueprint(
+            "Build a professional developer portfolio")
+        school = build_blueprint(
+            "Build a school management system with students, "
+            "attendance, examinations and fees")
+        church = build_blueprint(
+            "Build a church management application with members "
+            "and offerings")
+        custom = build_blueprint(
+            "Build a pet grooming appointment app")
+        page_sets = {tuple(p["name"] for p in bp["pages"])
+                     for bp in (portfolio, school, church, custom)}
+        self.assertEqual(len(page_sets), 4)
+        self.assertIn("Projects",
+                      [p["name"] for p in portfolio["pages"]])
+        self.assertNotIn("database", portfolio["agents"])
+        self.assertNotIn("backend", portfolio["agents"])
+        self.assertEqual(portfolio["roles"], [])
+        self.assertIn("database", school["agents"])
+        self.assertIn("teacher",
+                      [r["name"] for r in school["roles"]])
+        self.assertIn("pastor",
+                      [r["name"] for r in church["roles"]])
+        self.assertEqual(custom["app_type"], "general")
+        for bp in (portfolio, custom):
+            names = [p["name"] for p in bp["pages"]]
+            self.assertNotIn("Testimonials", names)
+            self.assertNotIn("Gallery/Items", names)
+            self.assertNotIn("Pricing", names)
 
 
 class CompletenessTest(unittest.TestCase):
