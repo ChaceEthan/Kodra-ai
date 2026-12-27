@@ -591,7 +591,18 @@ def template_catalog():
             orchestration = agents_catalog()
         except Exception:
             orchestration = {}
+    backend = {}
+    try:
+        from .backend_engine import backend_catalog
+        backend = backend_catalog()
+    except Exception:
+        try:
+            from backend_engine import backend_catalog
+            backend = backend_catalog()
+        except Exception:
+            backend = {}
     return {"templates": sorted(TEMPLATE_CHECKLISTS.keys()),
+            "backend": backend,
             "orchestration": orchestration,
             "design": design,
             "master_templates": master,

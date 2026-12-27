@@ -136,7 +136,7 @@ Built with Kodra Build mode.
 - \`index.html\` - page structure
 - \`styles.css\` - design (mobile-first, responsive)
 - \`app.js\` - behaviour (search, filters, forms${hasAuth ? ", demo login" : ""})
-${hasAuth ? "- `SUPABASE.md` - turn demo login into real accounts\n" : ""}${backend ? "- `server/` - Express API (products, orders, auth) + `.env.example`\n- `supabase/schema.sql` - database tables + row level security\n" : ""}
+${hasAuth ? "- `SUPABASE.md` - turn demo login into real accounts\n" : ""}${backend ? "- `server/` - Express API (auth, roles, CRUD per entity, reports, OpenAPI) + `.env.example` + `README.md`\n- `supabase/schema.sql` + `supabase/migrations/001_init.sql` - Postgres tables, foreign keys, row level security tenant policies\n" : ""}
 ## Run it
 
 Open this folder in VS Code, then either open \`index.html\` in a
@@ -165,8 +165,10 @@ The page works alone as a demo. For production:
 2. API: \`cd server && npm install\`, copy \`.env.example\` to
    \`.env\` and fill it in on your host (never commit \`.env\`,
    never put the service_role key in browser code), then
-   \`npm start\` - endpoints: GET /api/products, POST/GET
-   /api/orders, POST /api/auth/signup, POST /api/auth/login.
+   \`npm start\` - see \`server/README.md\` for endpoints,
+   required vs optional env vars, and deploy steps. It runs
+   immediately with an in-memory demo store; persistence needs
+   the Supabase env vars + schema above.
 3. Deploy the API on Render/Railway/Fly (root directory \`server\`,
    start command \`npm start\`) and the static files on
    Netlify/Vercel/Render Static. Set CORS_ORIGIN to your site URL.
@@ -320,18 +322,39 @@ create policy "users create own bookings" on bookings
   ];
 }
 
-export function projectZip(title: string, html: string): Uint8Array {
+export interface BackendPackage {
+  needed?: boolean;
+  files?: Record<string, string>;
+  summary?: string;
+}
+
+/** Phase 06: when the server generated a backend from the
+ * blueprint (management/ecommerce/SaaS), those exact files go in
+ * the ZIP; when the blueprint is static (needed=false) no backend
+ * is added. Older projects without a package keep the keyword
+ * scaffold fallback. */
+export function projectZip(title: string, html: string,
+                           backend?: BackendPackage | null): Uint8Array {
   const files = splitProject(html);
+  const generated: ZipFile[] = backend?.needed && backend.files
+    ? Object.entries(backend.files).map(([name, content]) =>
+        ({ name, content }))
+    : [];
+  const hasBackend = backend
+    ? generated.length > 0
+    : needsBackend(html);
   const zipFiles: ZipFile[] = [
     { name: "index.html", content: files.indexHtml },
     { name: "styles.css", content: files.stylesCss },
     { name: "app.js", content: files.appJs },
-    { name: "README.md", content: projectReadme(title, files.hasAuth, needsBackend(html)) },
+    { name: "README.md", content: projectReadme(title, files.hasAuth, hasBackend) },
   ];
   if (files.hasAuth) {
     zipFiles.push({ name: "SUPABASE.md", content: supabaseGuide(title) });
   }
-  if (needsBackend(html)) {
+  if (generated.length) {
+    zipFiles.push(...generated);
+  } else if (!backend && needsBackend(html)) {
     zipFiles.push(...backendFiles(title));
   }
   return createZip(zipFiles);

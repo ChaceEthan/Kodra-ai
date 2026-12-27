@@ -76,3 +76,21 @@ test("zip with cart/login includes backend scaffold", () => {
   assert.ok(!plain.includes("server/index.js"));
   assert.ok(backendFiles("TechNova").length >= 4);
 });
+
+test("phase06 generated backend files go in zip; static gets none", () => {
+  const backend = { needed: true, files: {
+    "server/index.js": "// generated api /api/students",
+    "server/openapi.json": "{}",
+    "supabase/schema.sql": "create policy tenant_isolation",
+    "supabase/migrations/001_init.sql": "-- migration",
+  } };
+  const text = new TextDecoder("latin1").decode(
+    projectZip("School", "<html><body>Log in dashboard</body></html>", backend));
+  for (const name of ["server/index.js", "server/openapi.json",
+    "supabase/migrations/001_init.sql"]) assert.ok(text.includes(name), name);
+  assert.ok(text.includes("tenant_isolation"));
+  const staticText = new TextDecoder("latin1").decode(
+    projectZip("Biz", "<html><body>Log in cart checkout</body></html>",
+      { needed: false, files: {} }));
+  assert.ok(!staticText.includes("server/index.js"));
+});
