@@ -54,3 +54,6 @@ body {
     scrollbar-width: none;  /* Firefox */
   }
 }
+
+/* Build preview fullscreen: fill the screen. */
+:fullscreen > iframe { height: 100% !important; width: 100% !important; }

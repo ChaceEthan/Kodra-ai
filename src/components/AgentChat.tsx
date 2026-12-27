@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Check, Code2, Copy, Download, Eye, FileArchive, Globe, GitPullRequest, Loader2, Plus, ShieldAlert } from "lucide-react";
+import { ArrowUp, Check, Code2, Copy, Download, Eye, FileArchive, Globe, GitPullRequest, Loader2, Maximize2, Monitor, Plus, ShieldAlert, Smartphone } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
-import { projectSlug, projectZip } from "../projectZip";
+import { projectSlug, projectZip, splitProject } from "../projectZip";
 import { friendlyError, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
@@ -120,6 +120,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [publishBusy, setPublishBusy] = useState<number | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [codeView, setCodeView] = useState<ReadonlySet<number>>(new Set());
+  const [codeTab, setCodeTab] = useState<Record<number, string>>({});
+  const [device, setDevice] = useState<Record<number, "mobile" | "desktop">>({});
+  const previewRefs = useRef(new Map<number, HTMLDivElement>());
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pollersRef = useRef(new Map<string, number>());
@@ -587,6 +590,19 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               {codeView.has(i) ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
                               {codeView.has(i) ? "Preview" : "Code"}
                             </button>
+                            {!codeView.has(i) && (<>
+                            <button onClick={() => setDevice((prev) => ({ ...prev, [i]: prev[i] === "mobile" ? "desktop" : "mobile" }))}
+                              title={device[i] === "mobile" ? "Desktop preview" : "Mobile preview"}
+                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
+                              {device[i] === "mobile" ? <Monitor className="h-3 w-3" /> : <Smartphone className="h-3 w-3" />}
+                              {device[i] === "mobile" ? "Desktop" : "Mobile"}
+                            </button>
+                            <button onClick={() => previewRefs.current.get(i)?.requestFullscreen?.().catch(() => {})}
+                              title="Fullscreen preview"
+                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
+                              <Maximize2 className="h-3 w-3" /> Fullscreen
+                            </button>
+                            </>)}
                             <button onClick={() => downloadHtml(entry.build!)}
                               className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
                               <Download className="h-3 w-3" /> Download HTML
@@ -624,12 +640,37 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               </button>
                             </div>
                           )}
-                          {codeView.has(i) ? (
-                            <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap break-all p-3.5 font-mono text-[11px] leading-relaxed text-slate-300">{entry.build.html}</pre>
-                          ) : (
-                            <iframe title={entry.build.title} sandbox="allow-scripts"
-                              srcDoc={entry.build.html}
-                              className="h-[480px] w-full bg-white" />
+                          {codeView.has(i) ? (() => {
+                            const files = splitProject(entry.build.html);
+                            const tabs: [string, string][] = [
+                              ["index.html", files.indexHtml],
+                              ["styles.css", files.stylesCss],
+                              ["app.js", files.appJs],
+                            ];
+                            const active = codeTab[i] || "index.html";
+                            return (
+                              <div>
+                                <div className="flex gap-1 border-b border-white/10 px-3 pt-2">
+                                  {tabs.map(([name]) => (
+                                    <button key={name}
+                                      onClick={() => setCodeTab((prev) => ({ ...prev, [i]: name }))}
+                                      className={`rounded-t-lg px-3 py-1.5 font-mono text-[11px] ${active === name ? "bg-white/10 text-white" : "text-slate-400 hover:text-white"}`}>
+                                      {name}
+                                    </button>
+                                  ))}
+                                </div>
+                                <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap break-all p-3.5 font-mono text-[11px] leading-relaxed text-slate-300">
+                                  {tabs.find(([n]) => n === active)?.[1]}
+                                </pre>
+                              </div>
+                            );
+                          })() : (
+                            <div ref={(el) => { if (el) previewRefs.current.set(i, el); }}
+                              className="flex justify-center bg-[#111]">
+                              <iframe title={entry.build.title} sandbox="allow-scripts"
+                                srcDoc={entry.build.html}
+                                className={`h-[480px] bg-white ${device[i] === "mobile" ? "w-[390px] max-w-full" : "w-full"}`} />
+                            </div>
                           )}
                           <p className="px-3.5 py-2.5 text-xs text-slate-400">
                             {entry.build.saved ? "Saved to your projects. " : ""}

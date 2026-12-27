@@ -1,4 +1,4 @@
-"""Kodra Build mode v1: describe a website/app, get one HTML file.
+"""Kodra Build mode v2: describe a website/app, get one HTML file.
 
 The model returns a complete single-file HTML/CSS/JS document. The
 frontend previews it in a sandboxed iframe (allow-scripts only, no
@@ -16,27 +16,65 @@ from typing import Any, Dict, List, Optional
 MAX_HTML_CHARS = 200_000
 MAX_PROJECTS_PER_USER = 50
 
-SYSTEM_PROMPT = """BUILD MODE. You are Kodra, an AI product builder.
-Reply with ONLY one complete HTML document - no markdown fences, no
-explanation before or after. Start with <!DOCTYPE html> and end with
-</html>.
+SYSTEM_PROMPT = """BUILD MODE. You are Kodra, an AI product builder like
+Google AI Studio. Reply with ONLY one complete HTML document - no
+markdown fences, no explanation. Start <!DOCTYPE html>, end </html>.
 
-Rules:
-- One self-contained file: inline <style> and <script>, no external
-  files, fonts, images, CDNs or API calls. Use CSS gradients, shapes
-  and inline SVG for visuals.
-- Polished, modern, responsive (mobile first), accessible labels.
-- Real working interactivity in vanilla JS (search, filter, tabs,
-  forms with validation, local state) - not placeholder buttons.
-- Rich realistic content, never lorem ipsum. Invent a good name when
-  the user asks you to choose one.
-- Language: write the site AND its content in the user's language.
-  If the user writes Kinyarwanda, the whole site is in Kinyarwanda.
-- Keep the document under 25000 characters so it fits one reply.
-- Never include secrets, API keys, or tracking scripts.
-- For a news/blog site: hero, category filter, search box, article
-  cards with dates, a fixtures/results or highlights section, and a
-  newsletter form that validates and confirms in-page.
+COMPLETE, NOTHING MISSING:
+- Build every feature the user asked for, fully working in vanilla
+  JS: navigation/views, search, filters, sort, detail modal/page,
+  forms with validation + success/error messages, empty states,
+  toasts. No placeholder/dead buttons, no lorem ipsum, rich
+  realistic sample data (12+ items for catalogs/movies/products).
+- Language: whole site in the user's language (Kinyarwanda if they
+  wrote Kinyarwanda). Invent a good name when asked to choose.
+
+MOBILE-FIRST LAYOUT (critical, test at 360px wide):
+- <meta name="viewport" content="width=device-width, initial-scale=1">
+- *{box-sizing:border-box} body{margin:0;overflow-x:hidden}
+- Font sizes with clamp(): h1 clamp(1.8rem,8vw,4rem); never fixed
+  huge px that overflow. Long words wrap: overflow-wrap:anywhere.
+- Header/nav flex-wrap:wrap; logo and search never overlap - search
+  goes full-width on its own row under 640px.
+- Grids: repeat(auto-fill,minmax(150px,1fr)) so cards are 2 columns
+  on phones; hero text never overlaps buttons; position:absolute
+  only inside a relative parent with padding so text stays clear.
+- Touch targets >=44px, sticky header ok, footer complete.
+
+PHOTOS AND VIDEOS (test assets, must actually load):
+- Use real https test images: https://picsum.photos/seed/<word>/600/900
+  for posters/cards, /seed/<word>/1200/600 for heroes. Different seed
+  per item. Every <img> gets alt, loading="lazy", a CSS gradient
+  background behind it, and onerror="this.style.display='none'" so a
+  failed image shows the gradient + title, never a broken icon.
+- Videos: use sample MP4s, e.g.
+  https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4
+  (also ElephantsDream, ForBiggerBlazes, ForBiggerEscapes,
+  ForBiggerFun, ForBiggerJoyrides, ForBiggerMeltdowns, Sintel,
+  SubaruOutbackOnStreetAndDirt, TearsOfSteel .mp4 in same folder).
+  <video controls preload="metadata" poster="picsum url">; Watch
+  buttons open the player/modal and play the matching sample video.
+- No other external files/CDNs/fonts/APIs; inline <style>/<script>.
+
+LOGIN / SIGNUP / LOGOUT (when the app needs accounts, or a
+streaming/shop/social app where users expect it):
+- Working Sign up, Log in, Log out UI (modal or view), email +
+  password validation, duplicate-account and wrong-password errors.
+- Demo auth stored locally: keep users in a safe storage wrapper
+  (try localStorage, catch -> in-memory object, because sandboxed
+  previews block localStorage). Store only a simple hash of the
+  password (e.g. SHA-256 via crypto.subtle with fallback), never
+  plain text. Session persists across reload where storage allows.
+- Header shows user name/avatar + Log out when signed in, Log in /
+  Sign up when not. Gate protected actions (Watch, Buy, Post,
+  Favorite) behind login with a friendly prompt. Favorites/watchlist
+  per user when relevant.
+- Label it subtly as demo account stored on this device.
+
+RULES:
+- Forms: onsubmit preventDefault, never navigate/submit anywhere.
+- Keep document under 30000 characters. No secrets/API keys/tracking.
+- Accessible labels, aria-labels on icon buttons, focus states.
 """
 
 
@@ -143,11 +181,12 @@ SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 # Published sites are user-generated code served from Kodra's own
 # origin, so they run in an opaque-origin sandbox: scripts work,
 # but the page cannot read Kodra cookies, storage, or DOM, and
-# cannot call out to the network or submit forms anywhere.
+# cannot call Kodra's API or submit forms anywhere. https images
+# and media ARE allowed so test photos/videos load (Isaac v2).
 PUBLIC_SITE_CSP = (
     "sandbox allow-scripts; default-src 'none'; "
     "style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-    "img-src data: blob:; media-src data: blob:; "
+    "img-src https: data: blob:; media-src https: data: blob:; "
     "font-src data:; connect-src 'none'; base-uri 'none'; "
     "form-action 'none'; frame-ancestors 'self'")
 

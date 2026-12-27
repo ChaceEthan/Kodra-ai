@@ -1,7 +1,8 @@
 // Download a Build project as a ZIP for VS Code, with no zip
 // dependency: a store-only (uncompressed) ZIP writer is small and
-// every unzipper / VS Code accepts it. Files: index.html (the whole
-// single-file site) + README.md (run/deploy instructions).
+// every unzipper / VS Code accepts it. Build v2 splits the single
+// generated file into index.html + styles.css + app.js + README.md
+// (+ SUPABASE.md when the site has login), like a real project.
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -93,33 +94,106 @@ export function projectSlug(title: string): string {
   );
 }
 
-export function projectReadme(title: string): string {
+export interface ProjectFiles {
+  indexHtml: string;
+  stylesCss: string;
+  appJs: string;
+  hasAuth: boolean;
+}
+
+/** Split generated single-file HTML into VS Code project files. */
+export function splitProject(html: string): ProjectFiles {
+  const styles: string[] = [];
+  const scripts: string[] = [];
+  let index = html.replace(
+    /<style\b[^>]*>([\s\S]*?)<\/style>/gi,
+    (_m, css: string) => { styles.push(css.trim()); return ""; });
+  index = index.replace(
+    /<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi,
+    (_m, js: string) => { if (js.trim()) scripts.push(js.trim()); return ""; });
+  const link = '<link rel="stylesheet" href="styles.css">';
+  if (/<\/head>/i.test(index)) index = index.replace(/<\/head>/i, `  ${link}\n</head>`);
+  else index = index.replace(/<body/i, `${link}\n<body`);
+  const script = '<script src="app.js" defer></script>';
+  if (/<\/body>/i.test(index)) index = index.replace(/<\/body>/i, `  ${script}\n</body>`);
+  else index += `\n${script}\n`;
+  return {
+    indexHtml: index,
+    stylesCss: styles.join("\n\n") || "/* Styles for this project. */\n",
+    appJs: scripts.join("\n\n") || "// Behaviour for this project.\n",
+    hasAuth: /\b(log ?in|log ?out|sign ?up|sign ?in)\b/i.test(html),
+  };
+}
+
+export function projectReadme(title: string, hasAuth = false): string {
   return `# ${title}
 
-Built with Kodra Build mode. This is a complete single-file website:
-all HTML, CSS and JavaScript live in \`index.html\`.
+Built with Kodra Build mode.
 
+## Files
+
+- \`index.html\` - page structure
+- \`styles.css\` - design (mobile-first, responsive)
+- \`app.js\` - behaviour (search, filters, forms${hasAuth ? ", demo login" : ""})
+${hasAuth ? "- `SUPABASE.md` - turn demo login into real accounts\n" : ""}
 ## Run it
 
-- Open \`index.html\` in any browser, or
-- In VS Code, use the Live Server extension, or run:
-  \`npx serve .\`
-
-## Edit it
-
-Open this folder in VS Code and edit \`index.html\`. The \`<style>\`
-block holds the design, the \`<script>\` block holds the behaviour.
+Open this folder in VS Code, then either open \`index.html\` in a
+browser, use the Live Server extension, or run \`npx serve .\`.
+Keep the three files together - index.html loads the other two.
 
 ## Put it online
 
-Upload \`index.html\` to any static host (Netlify Drop, Vercel,
+Upload the whole folder to any static host (Netlify Drop, Vercel,
 GitHub Pages, Render Static Site) - no build step needed.
+Test photos/videos load from public sample URLs; replace them with
+your own media before launch.
+${hasAuth ? `
+## Login
+
+Sign up / log in / log out work as a demo stored on the visitor's
+device (localStorage). For real accounts shared across devices,
+follow \`SUPABASE.md\`.
+` : ""}`;
+}
+
+export function supabaseGuide(title: string): string {
+  return `# Real login for ${title} (Supabase)
+
+The login in this project is a demo stored on each visitor's
+device. For real accounts (same login on phone and computer,
+password reset emails, protected data):
+
+1. Create a free project at https://supabase.com
+2. In the Supabase dashboard: Authentication -> Providers -> Email
+   (enable it). Authentication -> URL Configuration: add your site
+   URL as Site URL and redirect URL.
+3. Project Settings -> API: copy the Project URL and the anon
+   public key. Never use or share the service_role key in a website.
+4. Add the Supabase JS client and replace the demo auth functions
+   in \`app.js\` (signUp / signIn / signOut / current session) with
+   \`supabase.auth.signUp\`, \`signInWithPassword\`, \`signOut\` and
+   \`getSession\` / \`onAuthStateChange\`:
+   https://supabase.com/docs/reference/javascript/auth-signup
+5. Store per-user data (favorites, orders) in a table with Row
+   Level Security enabled and a policy like
+   \`auth.uid() = user_id\` so users only see their own rows.
+
+Keep keys in your host's environment settings where possible; the
+anon key is safe in browser code only with RLS policies in place.
 `;
 }
 
 export function projectZip(title: string, html: string): Uint8Array {
-  return createZip([
-    { name: "index.html", content: html },
-    { name: "README.md", content: projectReadme(title) },
-  ]);
+  const files = splitProject(html);
+  const zipFiles: ZipFile[] = [
+    { name: "index.html", content: files.indexHtml },
+    { name: "styles.css", content: files.stylesCss },
+    { name: "app.js", content: files.appJs },
+    { name: "README.md", content: projectReadme(title, files.hasAuth) },
+  ];
+  if (files.hasAuth) {
+    zipFiles.push({ name: "SUPABASE.md", content: supabaseGuide(title) });
+  }
+  return createZip(zipFiles);
 }
