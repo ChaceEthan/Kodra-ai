@@ -142,14 +142,42 @@ export function loadConversations(owner: ConversationOwner): Conversation[] {
   }
 }
 
+/** Cap persisted image data (~1.2M chars total): newest chats keep
+ * their large bubble images, oldest images drop first so history
+ * text always survives localStorage limits. */
+export const MAX_HISTORY_IMAGE_CHARS = 1_200_000;
+export function fitConversationsForStorage(
+  conversations: Conversation[],
+): Conversation[] {
+  let budget = MAX_HISTORY_IMAGE_CHARS;
+  return conversations.map((c) => ({
+    ...c,
+    entries: c.entries.map((e) => {
+      if (!e.images?.length) return e;
+      const kept = e.images.filter((img) => {
+        if (img.dataUrl.length > budget) return false;
+        budget -= img.dataUrl.length;
+        return true;
+      });
+      return kept.length ? { ...e, images: kept } : { ...e, images: undefined };
+    }),
+  }));
+}
+
 export function saveConversations(owner: ConversationOwner, conversations: Conversation[]): void {
+  const fitted = fitConversationsForStorage(
+    conversations.slice(0, MAX_CONVERSATIONS));
   try {
-    localStorage.setItem(
-      storageKey(owner),
-      JSON.stringify(conversations.slice(0, MAX_CONVERSATIONS)),
-    );
+    localStorage.setItem(storageKey(owner), JSON.stringify(fitted));
   } catch {
-    // Storage full/unavailable: chat still works for this session.
+    // Still too large: retry without any images, keep the text.
+    try {
+      localStorage.setItem(storageKey(owner), JSON.stringify(
+        fitted.map((c) => ({ ...c, entries: c.entries.map(
+          (e) => ({ ...e, images: undefined })) }))));
+    } catch {
+      // Storage unavailable: chat still works for this session.
+    }
   }
 }
 
