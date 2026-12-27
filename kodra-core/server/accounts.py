@@ -58,9 +58,9 @@ APP_PLANS: Dict[str, Dict[str, Any]] = {
     "free": {"price_usd_month": 0, "credits_per_month": 50,
              "features": "Ask chat (read-only), 50 credits/mo"},
     "pro": {"price_usd_month": 19, "credits_per_month": 400,
-            "features": "Ask + Run mode + GitHub Fix, 400 credits/mo"},
+            "features": "Ask + Build + GitHub Fix, 400 credits/mo"},
     "team": {"price_usd_month": 49, "credits_per_month": 1200,
-             "features": "Ask + Run mode + GitHub Fix, 1,200 credits/mo"},
+             "features": "Ask + Build + GitHub Fix, 1,200 credits/mo"},
 }
 PAID_APP_PLANS = ("pro", "team")
 PLAN_RANK = {"free": 0, "pro": 1, "team": 2}
@@ -191,10 +191,10 @@ def require_paid_app(user: Optional[Dict[str, Any]]) -> None:
             403, "upgrade_required",
             "This needs a Kodra Pro or Team subscription. "
             "Open Plans to upgrade — the API plan is separate and "
-            "does not unlock Run mode or GitHub Fix.")
+            "does not unlock GitHub Fix.")
     raise PublicApiError(
         401, "login_required",
-        "Log in to Kodra first. Run mode and GitHub Fix need a "
+        "Log in to Kodra first. GitHub Fix needs a "
         "Kodra Pro or Team subscription.")
 
 

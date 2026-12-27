@@ -90,7 +90,7 @@ def greeting_reply(task: str) -> Optional[str]:
         return (
             "Could you say a bit more? Ask me about the code — for "
             "example: \"How does training work in this project?\" — "
-            "or switch to Run mode to give me a task."
+            "or switch to Build to create a website or app."
         )
     prefixed = _GREETING_PREFIX.match(normalized)
     core = prefixed.group(2) if prefixed else normalized
@@ -98,21 +98,21 @@ def greeting_reply(task: str) -> Optional[str]:
         return (
             "Hi! I'm Kodra, an AI coding partner. Ask me about this "
             "codebase — for example: \"How does training work in this "
-            "project?\" — or switch to Run mode to give me a task."
+            "project?\" — or switch to Build to create a website or app."
         )
     if re.fullmatch(r"what (ca|can|could|do) you do( for me)?", core) or core in ("what do you do", "your capabilities", "help me"):
         return ("I'm Kodra, an AI coding partner. I can explain this "
-                "codebase in Ask mode, do tasks in Run mode, and fix "
+                "codebase in Ask mode, build websites/apps in Build mode, and fix "
                 "GitHub repos from the + menu.")
     if core in _SMALL_TALK or normalized in _SMALL_TALK:
         if core.startswith(("thank", "murakoze")):
-            return "You're welcome! Ask me anything about the code, or switch to Run mode to give me a task."
+            return "You're welcome! Ask me anything about the code, or switch to Build to create a website or app."
         if core in ("bye", "goodbye", "see you"):
             return "Goodbye! I'll be here when you need help with the code."
         if core in ("who are you", "what is your name", "what can you do"):
             return (
                 "I'm Kodra, an AI coding partner. I can explain this "
-                "codebase in Ask mode, do tasks in Run mode, and fix "
+                "codebase in Ask mode, build websites/apps in Build mode, and fix "
                 "GitHub repos from the + menu."
             )
         return (
@@ -283,7 +283,7 @@ _EXPLAIN_ANSWER = (
 _PLANS_ANSWER = (
     "Kodra has two separate subscriptions - buying one never includes the other:\n"
     "\n"
-    "- **Kodra app** (Pro $19/month, Team $49/month) gives you access to use Kodra itself: Ask, Build, Run, and GitHub Fix. It includes monthly credits (Pro 400, Team 1,200; Free 50) - an Ask question uses 1 credit, Run uses 5, Build uses 5, and a GitHub Fix uses 10. Greetings are free.\n"
+    "- **Kodra app** (Pro $19/month, Team $49/month) gives you access to use Kodra itself: Ask, Build, and GitHub Fix. It includes monthly credits (Pro 400, Team 1,200; Free 50) - an Ask question uses 1 credit, Build uses 5, and a GitHub Fix uses 10. Greetings are free.\n"
     "- **Kodra API** (Pro $19/month, Team $49/month) is for developers who want to call Kodra from their own code. Create a key under **API** with just a key name, copy it when it is shown, and call `POST /v1/chat/completions` with model `kodra-1`.\n"
     "\n"
     "Manage both under **Billing** in the tools menu - app billing and API billing are shown separately, and your plan badges open the matching section."

@@ -22,3 +22,23 @@ export function effectiveDeveloperMode(
 ): boolean {
   return preference === true && canSeeDeveloperMode(user, adminKeyValidated);
 }
+
+/**
+ * Run mode is an admin/developer tool (it can change server files).
+ * Normal, anonymous and paid users see Ask / Build only; Run appears
+ * only for an admin account or a validated admin key — the same gate
+ * as Developer mode. GitHub Fix stays available via the + menu.
+ */
+export type VisibleAgentMode = "ask" | "build" | "run";
+
+export function visibleAgentModes(isAdmin: boolean): VisibleAgentMode[] {
+  return isAdmin ? ["ask", "build", "run"] : ["ask", "build"];
+}
+
+/** A persisted/selected Run falls back to Ask for non-admins. */
+export function effectiveAgentMode(
+  mode: VisibleAgentMode,
+  isAdmin: boolean,
+): VisibleAgentMode {
+  return mode === "run" && !isAdmin ? "ask" : mode;
+}

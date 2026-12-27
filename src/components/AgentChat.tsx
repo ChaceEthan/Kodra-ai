@@ -4,6 +4,7 @@ import { ArrowUp, Briefcase, CalendarCheck, Check, Code2, Copy, Download, Eye, F
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
+import { effectiveAgentMode } from "../adminAccess";
 import { projectSlug, projectZip, splitProject, type BackendPackage } from "../projectZip";
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
 import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
@@ -101,6 +102,8 @@ interface AgentChatProps {
   entries: ChatEntry[];
   onEntriesChange: (update: EntriesUpdate) => void;
   mode: AgentMode;
+  /** Run (server file changes) is admin-only; others fall back to Ask. */
+  canUseRun?: boolean;
   developerMode: boolean;
   onOpenTool: (id: string) => void;
   /** Increment to attach the repo picker (e.g. from the sidebar). */
@@ -137,13 +140,17 @@ function toolsUsed(steps: AgentStep[]): string[] {
 export const AgentChat: React.FC<AgentChatProps> = ({
   entries,
   onEntriesChange,
-  mode,
+  mode: requestedMode,
+  canUseRun = false,
   developerMode,
   onOpenTool,
   attachFixSignal = 0,
   onAttachFixConsumed,
   openProjectSignal = null,
 }) => {
+  // Defence in depth: even if a stale Run selection reaches here,
+  // a non-admin never sees the approve banner or sends a Run task.
+  const mode = effectiveAgentMode(requestedMode, canUseRun);
   const [task, setTask] = useState("");
   const [templateQuery, setTemplateQuery] = useState("");
   const [templateCategory, setTemplateCategory] = useState<"All" | "Websites" | "Applications">("All");

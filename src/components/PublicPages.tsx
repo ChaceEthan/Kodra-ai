@@ -113,9 +113,9 @@ function Shell(props: PublicPageProps & { children: React.ReactNode }) {
 }
 
 const appPlans = [
-  { name: "Free", price: "$0", note: "50 credits/mo", features: ["Ask chat (read-only)", "Explore code and ask questions", "No Run mode or GitHub Fix"] },
-  { name: "Pro", price: "$19/mo", note: "400 credits/mo", features: ["Ask + Run mode", "GitHub Fix — get a PR in chat", "Ask 1 credit · Run 5 · GitHub Fix 10"] },
-  { name: "Team", price: "$49/mo", note: "1,200 credits/mo", features: ["Ask + Run mode", "GitHub Fix for your team", "Ask 1 credit · Run 5 · GitHub Fix 10"] },
+  { name: "Free", price: "$0", note: "50 credits/mo", features: ["Ask chat (read-only)", "Explore code and ask questions", "No Build projects saved or GitHub Fix"] },
+  { name: "Pro", price: "$19/mo", note: "400 credits/mo", features: ["Ask + Build websites/apps", "GitHub Fix — get a PR in chat", "Ask 1 credit · Build 5 · GitHub Fix 10"] },
+  { name: "Team", price: "$49/mo", note: "1,200 credits/mo", features: ["Ask + Build websites/apps", "GitHub Fix for your team", "Ask 1 credit · Build 5 · GitHub Fix 10"] },
 ];
 
 const apiPlans = [
@@ -168,7 +168,7 @@ export function LandingPage(props: PublicPageProps) {
     [KeyRound, "Kodra API", "Use model kodra-1 from your own app with per-user API keys, quotas, and usage tracking."],
   ] as const;
   const faqs = [
-    ["Is the Kodra subscription the same as the Kodra API?", "No. The Kodra subscription gives you access to use Kodra itself, including Run mode and GitHub Fix. The Kodra API is bought separately and gives API keys and quota for building with kodra-1."],
+    ["Is the Kodra subscription the same as the Kodra API?", "No. The Kodra subscription gives you access to use Kodra itself, including Build and GitHub Fix. The Kodra API is bought separately and gives API keys and quota for building with kodra-1."],
     ["Do I need an account to try Kodra?", "You can open Kodra and use Ask chat. Create an account when you want a subscription, API keys, or paid features."],
     ["Does Kodra merge code for me?", "No. GitHub Fix opens a pull request for your review. You stay in control of merging."],
     ["How are subscriptions billed?", "Paid plans are billed monthly in USD through Paddle, our merchant of record. Taxes may apply depending on your location."],
@@ -250,12 +250,12 @@ export function LandingPage(props: PublicPageProps) {
         <div className="grid gap-4 lg:grid-cols-2">
           <article className="rounded-3xl border border-cyan-500/30 bg-cyan-500/[0.06] p-7">
             <h2 className="text-2xl font-bold text-white">Billing — Kodra app</h2>
-            <p className="mt-3 leading-7 text-slate-300">A monthly subscription to use Kodra itself: Ask chat, Run mode, and GitHub Fix. It does not include Kodra API quota.</p>
+            <p className="mt-3 leading-7 text-slate-300">A monthly subscription to use Kodra itself: Ask chat, Build, and GitHub Fix. It does not include Kodra API quota.</p>
             <button onClick={() => props.onOpenBilling("app")} className="mt-6 rounded-full bg-cyan-600 px-5 py-3 text-sm font-semibold text-white hover:bg-cyan-500">View Kodra plans</button>
           </article>
           <article className="rounded-3xl border border-white/10 bg-white/[0.03] p-7">
             <h2 className="text-2xl font-bold text-white">API billing — Kodra API</h2>
-            <p className="mt-3 leading-7 text-slate-300">A separate subscription for developers building with model kodra-1: API keys, monthly quota, and usage. It does not unlock Run mode or GitHub Fix.</p>
+            <p className="mt-3 leading-7 text-slate-300">A separate subscription for developers building with model kodra-1: API keys, monthly quota, and usage. It does not unlock Build or GitHub Fix.</p>
             <button onClick={() => props.onOpenBilling("api")} className="mt-6 rounded-full bg-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/20">View API plans</button>
           </article>
         </div>
@@ -304,7 +304,7 @@ export function PricingPage(props: PublicPageProps) {
         </p>
 
         <h2 className="mt-14 text-3xl font-bold text-white">Billing — Kodra app</h2>
-        <p className="mt-2 text-slate-400">Use Kodra itself for the month: Ask, Run mode, and GitHub Fix.</p>
+        <p className="mt-2 text-slate-400">Use Kodra itself for the month: Ask, Build, and GitHub Fix.</p>
         <div className="mt-7"><PlanCards plans={appPlans} cta="Subscribe to Kodra" onCta={() => props.onOpenBilling("app")} /></div>
 
         <h2 className="mt-16 text-3xl font-bold text-white">API billing — Kodra API</h2>
@@ -382,7 +382,7 @@ export function PrivacyPage(props: PublicPageProps) {
       intro="This policy explains what data Kodra AI collects, why we use it, and the choices you have. We do not sell personal data."
       sections={[
         { title: "Data we collect", body: <><p>Account data: email address, hashed password, session tokens stored hashed, plan and subscription status.</p><p>Billing data: Paddle customer and subscription identifiers, plan, status, and billing period. Card details are handled by Paddle and are not stored by Kodra.</p><p>Content you submit: chats, tasks, code, repository names and contents Kodra accesses at your request, pull-request details, and API requests and responses needed to operate the service.</p><p>Usage and technical data: API key identifiers and hashes, request counts and token estimates, timestamps, IP address, device/browser information, error and security logs, and local/session storage used by the web app.</p></> },
-        { title: "How we use data", body: <p>We use data to create and secure accounts, provide chat, Run mode, GitHub Fix, and the API, process subscriptions, enforce quotas and acceptable use, prevent abuse, debug and improve reliability, and communicate about your account or service changes.</p> },
+        { title: "How we use data", body: <p>We use data to create and secure accounts, provide chat, Build, GitHub Fix, and the API, process subscriptions, enforce quotas and acceptable use, prevent abuse, debug and improve reliability, and communicate about your account or service changes.</p> },
         { title: "Processors and third parties", body: <p>We use service providers for hosting and database storage, payment processing through Paddle, GitHub integration, and third-party AI model providers that may process prompts, code context, and tasks to generate responses. Providers process data only as needed to provide their services, subject to their terms and privacy commitments. We may disclose data where required by law or to protect rights, safety, and security.</p> },
         { title: "Cookies and browser storage", body: <p>Kodra uses local storage for sign-in session and preferences such as chat history and developer mode, and session storage for newly generated API keys so you can reveal or copy them during the same browser session. We do not use this storage to sell personal data.</p> },
         { title: "Retention and deletion", body: <p>We retain account, billing, usage, and content data while your account is active and as needed for security, legal, tax, and dispute purposes. Chat history stored in your browser remains under your control. You can request account or data deletion by contacting us; some records may need to be retained where legally required.</p> },
@@ -448,9 +448,9 @@ const faqs: [string, string][] = [
   ["Kodra says it is busy. What should I do?",
    "Wait a minute and tap Retry. Busy means the AI providers could not finish that time; your credits are not charged for a failed build. A smaller, more specific description also helps."],
   ["What is the difference between the Kodra app and the Kodra API?",
-   "They are separate subscriptions. The Kodra app gives you Ask, Build, Run mode and GitHub Fix for the month. The Kodra API gives developers API keys and quota for model kodra-1. Buying one does not include the other."],
+   "They are separate subscriptions. The Kodra app gives you Ask, Build and GitHub Fix for the month. The Kodra API gives developers API keys and quota for model kodra-1. Buying one does not include the other."],
   ["How do credits work?",
-   "Ask costs 1 credit, Build and Run cost 5, GitHub Fix costs 10, and simple greetings are free. Free includes 50 credits a month, Pro 400 and Team 1,200. Failed builds are refunded."],
+   "Ask costs 1 credit, Build costs 5, GitHub Fix costs 10, and simple greetings are free. Free includes 50 credits a month, Pro 400 and Team 1,200. Failed builds are refunded."],
   ["I did not receive the verification or password-reset email.",
    "Check spam first, then use Resend verification in Settings. If it still does not arrive, email us from your account address and we will help. Never send your password or API keys by email."],
   ["Can I use the code Kodra generates?",

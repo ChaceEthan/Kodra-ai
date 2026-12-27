@@ -18,7 +18,7 @@ import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages"
 import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, SupportPage, TermsPage, type PublicRoute } from "./components/PublicPages";
 import { cachedUser, fetchMe, logout, planLabel, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
-import { canSeeDeveloperMode, effectiveDeveloperMode } from "./adminAccess";
+import { canSeeDeveloperMode, effectiveAgentMode, effectiveDeveloperMode, visibleAgentModes } from "./adminAccess";
 import {
   applyEntriesUpdate,
   loadConversations,
@@ -69,6 +69,10 @@ export default function App() {
     authChecked ? user : null, adminKeyValidated);
   const developerMode = effectiveDeveloperMode(
     developerModePreference, authChecked ? user : null, adminKeyValidated);
+  // Run is admin-only: normal/paid users get Ask / Build. A Run
+  // selection left over from an admin session falls back to Ask
+  // until admin is confirmed again.
+  const effectiveMode = effectiveAgentMode(mode, isAdmin);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountMode, setAccountMode] = useState<"login" | "signup">("login");
   const [path, setPath] = useState(() => window.location.pathname.replace(/\/+$/, "") || "/");
@@ -536,14 +540,14 @@ export default function App() {
                   Log in
                 </button>
               )}
-              {/* Ask / Build / Run */}
+              {/* Ask / Build (+ Run for admin only) */}
               <div className="flex shrink-0 rounded-full border border-white/10 bg-white/5 p-1">
-                {(["ask", "build", "run"] as AgentMode[]).map((m) => (
+                {visibleAgentModes(isAdmin).map((m) => (
                   <button
                     key={m}
                     onClick={() => setMode(m)}
                     className={`rounded-full px-3 py-1.5 text-xs font-semibold capitalize transition-colors ${
-                      mode === m ? "bg-white text-black" : "text-slate-400 hover:text-white"
+                      effectiveMode === m ? "bg-white text-black" : "text-slate-400 hover:text-white"
                     }`}
                   >
                     {m}
@@ -577,7 +581,8 @@ export default function App() {
                 key={activeConversation.id}
                 entries={activeConversation.entries}
                 onEntriesChange={updateEntries}
-                mode={mode}
+                mode={effectiveMode}
+                canUseRun={isAdmin}
                 developerMode={developerMode}
                 onOpenTool={openTool}
                 attachFixSignal={attachFixSignal}

@@ -61,11 +61,11 @@ function loadPaddleJs(): Promise<void> {
 // Kodra subscription: using Kodra itself. Does NOT include an API key.
 const APP_PLANS = [
   { id: "free", label: "Free", price: "$0", lines: ["Ask chat (read-only)", "50 credits/mo"] },
-  { id: "pro", label: "Pro", price: "$19/mo", lines: ["Ask + Run mode + GitHub Fix", "400 credits/mo"] },
-  { id: "team", label: "Team", price: "$49/mo", lines: ["Ask + Run mode + GitHub Fix", "1,200 credits/mo"] },
+  { id: "pro", label: "Pro", price: "$19/mo", lines: ["Ask + Build + GitHub Fix", "400 credits/mo"] },
+  { id: "team", label: "Team", price: "$49/mo", lines: ["Ask + Build + GitHub Fix", "1,200 credits/mo"] },
 ];
 
-// Kodra API: developer API key + quota only. Does NOT unlock Run/GitHub Fix.
+// Kodra API: developer API key + quota only. Does NOT unlock Build/GitHub Fix.
 const API_PLANS = [
   { id: "free", label: "Free", price: "$0", lines: ["50 requests/mo", "100k tokens/mo", "5/min rate limit"] },
   { id: "pro", label: "Pro", price: "$19/mo", lines: ["1,000 requests/mo", "3M tokens/mo", "30/min rate limit"] },
@@ -395,7 +395,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
       if (data?.status === "ready" && purpose === "app") {
         await onRefreshUser();
         setNote(
-          `Your Kodra ${planLabel(data.app_plan || data.plan)} subscription is active. Run mode and GitHub Fix are unlocked.`,
+          `Your Kodra ${planLabel(data.app_plan || data.plan)} subscription is active. Build and GitHub Fix are unlocked.`,
         );
         return;
       }
@@ -414,7 +414,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
         if (purpose === "api") await loadKeys();
         setNote(
           purpose === "app"
-            ? `Your Kodra ${planLabel(data.app_plan || data.plan)} subscription is active. Run mode and GitHub Fix are unlocked.`
+            ? `Your Kodra ${planLabel(data.app_plan || data.plan)} subscription is active. Build and GitHub Fix are unlocked.`
             : "Your key was already shown. Create a replacement key below if you lost it.",
         );
         return;
@@ -628,7 +628,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
             </span>
           </div>
           <p className="mt-1 text-sm leading-6 text-slate-400">
-            Monthly access to use Kodra itself — chat, Run mode, and GitHub Fix.
+            Monthly access to use Kodra itself — chat, Build, and GitHub Fix.
             This does <strong className="text-slate-200">not</strong> include an API key.
           </p>
           {user?.credits && (
@@ -637,7 +637,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
                 {user.credits.credits_remaining.toLocaleString()}
               </span>{" "}
               / {user.credits.credits_total.toLocaleString()} credits left
-              this month · Ask 1 · Run 5 · GitHub Fix 10 · resets on the
+              this month · Ask 1 · Build 5 · GitHub Fix 10 · resets on the
               1st (UTC)
             </p>
           )}
@@ -666,7 +666,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
           </div>
           <p className="mt-1 text-sm leading-6 text-slate-400">
             For developers: an API key with monthly quota and rate limit.
-            This does <strong className="text-slate-200">not</strong> unlock Run mode or GitHub Fix.
+            This does <strong className="text-slate-200">not</strong> unlock Build or GitHub Fix.
           </p>
         </div>
         {renderPlans("api", API_PLANS, user?.api_plan || "free")}
