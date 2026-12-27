@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Check, Code2, Copy, Download, Eye, FileArchive, Globe, GitPullRequest, Loader2, Maximize2, Monitor, Plus, ShieldAlert, Smartphone, Pencil, Play, RotateCcw } from "lucide-react";
+import { ArrowUp, Briefcase, CalendarCheck, Check, Code2, Copy, Download, Eye, FileArchive, Film, Globe, GitPullRequest, LayoutDashboard, Loader2, Maximize2, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
 import { projectSlug, projectZip, splitProject } from "../projectZip";
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
+import { BUILD_TEMPLATES } from "../buildTemplates";
 import { BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, revealedLines } from "../buildPlan";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import {
@@ -92,12 +93,11 @@ const EXAMPLES = [
   "How do plans, credits and the Kodra API work?",
 ];
 
-const BUILD_EXAMPLES = [
-  "Build a football news blog in Kinyarwanda, teams from all over the world",
-  "Build a landing page for my shop with a contact form",
-  "Build a to-do app with add, complete and filter",
-  "Build a restaurant menu website with prices",
-];
+const TEMPLATE_ICONS: Record<string, React.FC<{ className?: string }>> = {
+  cart: ShoppingCart, film: Film, utensils: UtensilsCrossed,
+  trophy: Trophy, briefcase: Briefcase, rocket: Rocket,
+  chart: LayoutDashboard, calendar: CalendarCheck,
+};
 
 const FIX_EXAMPLES = [
   "Review this app for bugs and fix the most important problem you find",
@@ -657,8 +657,40 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                     ? "Describe the website or app you want and Kodra builds it here with a live preview."
                     : "Ask about the code, switch to Build to create a website or app, or attach a GitHub repo from the + menu."}
               </p>
+              {mode === "build" && !fixAttached ? (
+                <div className="mt-7 w-full text-left">
+                  <p className="mb-3 text-center text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Start from a template
+                  </p>
+                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    {BUILD_TEMPLATES.map((t) => {
+                      const Icon = TEMPLATE_ICONS[t.icon] || Rocket;
+                      return (
+                        <button key={t.id} onClick={() => send(t.prompt)}
+                          className="overflow-hidden rounded-2xl border border-white/10 bg-white/5 text-left transition hover:border-cyan-500/50 hover:bg-white/10">
+                          <span className={`flex h-20 items-center justify-center bg-gradient-to-br ${t.gradient}`}>
+                            <Icon className="h-9 w-9 text-white drop-shadow" />
+                          </span>
+                          <span className="block p-3">
+                            <span className="block text-sm font-semibold text-white">{t.title}</span>
+                            <span className="mt-0.5 block text-xs text-slate-400">{t.description}</span>
+                            <span className="mt-2 flex flex-wrap gap-1">
+                              {t.features.map((f) => (
+                                <span key={f} className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-slate-300">{f}</span>
+                              ))}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-3 text-center text-xs text-slate-500">
+                    Or describe your own website below.
+                  </p>
+                </div>
+              ) : (
               <div className="mt-7 flex flex-wrap justify-center gap-2">
-                {(fixAttached ? FIX_EXAMPLES : mode === "build" ? BUILD_EXAMPLES : EXAMPLES).map((ex) => (
+                {(fixAttached ? FIX_EXAMPLES : EXAMPLES).map((ex) => (
                   <button
                     key={ex}
                     onClick={() => {
@@ -675,6 +707,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                   </button>
                 ))}
               </div>
+              )}
             </div>
           ) : (
             <div className="space-y-7 py-8">
