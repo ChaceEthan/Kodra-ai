@@ -687,7 +687,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       <b>Template Control Centre (admin)</b> — {BUILD_TEMPLATES.length} templates
                       ({BUILD_TEMPLATES.filter((t) => t.category === "Websites").length} websites,{" "}
                       {BUILD_TEMPLATES.filter((t) => t.category === "Applications").length} applications).
-                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles + page plans in catalog API: GET /api/build/templates/catalog (admin key).
+                      Master templates with manifests + validation: business-website, school-management, ecommerce-store. Design styles: {BUILD_STYLES.length - 1} token styles. Knowledge base: 58 verified entries, 13 industry packs, hybrid TF-IDF+keyword retrieval (no vector embeddings), error solutions, project memory, learning stats in catalog API: GET /api/build/templates/catalog (admin key).
                       <span className="mt-1 block text-amber-200/70">{BUILD_TEMPLATES.map((t) => t.id).join(" · ")}</span>
                     </div>
                   )}

@@ -508,7 +508,13 @@ def build_template_catalog(authorization: Optional[str] = Header(default=None),
     if denied is not None:
         return denied
     from server.build_api import template_catalog
-    return template_catalog()
+    catalog = template_catalog()
+    try:
+        catalog["knowledge"]["learning"] = \
+            _get_storage().outcome_stats()
+    except Exception:
+        pass
+    return catalog
 
 
 @app.post("/api/build/generate")
@@ -528,7 +534,8 @@ def build_generate(
     from agent.providers import ProviderError, build_provider
     from server.build_api import (
         BuildFailed, MAX_PROJECTS_PER_USER, generate_build,
-        new_project, public_project)
+        new_project, project_memory, public_project,
+        select_engine_plan)
     from server.friendly_errors import BUSY, log_and_friendly
     from server.usage_meter import MeteringProvider
 
@@ -557,22 +564,43 @@ def build_generate(
         request, authorization, x_api_key, "build")
     if denied is not None:
         return denied
+    memory = (project or {}).get("memory") if project else None
+    plan = select_engine_plan(prompt)
+
+    def _record_outcome(success):
+        # Continuous learning stats only: template/style/outcome.
+        # No prompt text, no private code, no user identity.
+        try:
+            import time as _t, uuid as _u
+            storage.outcome_insert({
+                "id": _u.uuid4().hex, "success": bool(success),
+                "template": plan["template"],
+                "style": (plan.get("design") or {}).get("id"),
+                "industry_pack": plan.get("industry_pack"),
+                "knowledge_ids": plan.get("knowledge_ids") or [],
+                "at": _t.time()})
+        except Exception:
+            pass
+
     try:
         metered = MeteringProvider(build_provider())
-        result = generate_build(metered, prompt, current_html)
+        result = generate_build(metered, prompt, current_html, memory)
     except ProviderError as e:
+        _record_outcome(False)
         _settle_app_credits(meter_user, "build", 0.0, refund=True)
         import logging
         logging.getLogger("kodra.accounts").warning(
             "kodra build provider failed: %s", str(e)[:300])
         raise HTTPException(status_code=503, detail=BUSY)
     except BuildFailed as e:
+        _record_outcome(False)
         # Honest busy/invalid message (never "more specifically" for a
         # provider failure); generate_build already logged the reason.
         _settle_app_credits(meter_user, "build", 0.0, refund=True)
         raise HTTPException(
             status_code=503 if e.kind == "busy" else 502,
             detail=str(e))
+    _record_outcome(True)
     credits = _settle_app_credits(meter_user, "build", metered.cost_usd)
 
     saved = False
@@ -583,6 +611,8 @@ def build_generate(
             if project:
                 project.update(title=result["title"], prompt=prompt,
                                html=result["html"],
+                               memory=project_memory(
+                                   prompt, project.get("memory")),
                                updated_at=_time.time())
                 saved = storage.project_update(project)
                 saved_project = project if saved else None

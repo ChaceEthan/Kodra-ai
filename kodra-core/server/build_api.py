@@ -471,7 +471,21 @@ def select_engine_plan(prompt: str):
                   "reason": st["reason"], "dark": st["dark"],
                   "primary": st["primary"], "accent": st["accent"]}
         pages = PAGE_PLANS.get(kind, PAGE_PLANS["general"])
+    # Phase 04: hybrid knowledge retrieval + industry pack
+    knowledge_ids = []; industry = None
+    try:
+        from .knowledge_engine import retrieve, industry_pack_for
+    except Exception:
+        try:
+            from knowledge_engine import retrieve, industry_pack_for
+        except Exception:
+            retrieve = industry_pack_for = None
+    if retrieve:
+        knowledge_ids = [h["entry"]["id"] for h in retrieve(prompt)]
+        pack = industry_pack_for(prompt)
+        industry = pack["id"] if pack else None
     return {"template": kind, "modules": composed, "knowledge": knowledge,
+            "knowledge_ids": knowledge_ids, "industry_pack": industry,
             "master_template": master, "modules_added_for_dependencies": added,
             "design": design, "pages": pages}
 
@@ -500,7 +514,19 @@ def engine_prompt_block(prompt: str) -> str:
             design_prompt_block = None
     if design_prompt_block:
         lines.append(design_prompt_block(prompt, plan["template"]))
-    if plan["knowledge"]:
+    block = ""
+    try:
+        from .knowledge_engine import context_block
+    except Exception:
+        try:
+            from knowledge_engine import context_block
+        except Exception:
+            context_block = None
+    if context_block:
+        block, _ids = context_block(prompt)
+    if block:
+        lines.append(block)
+    elif plan["knowledge"]:
         lines.append("KNOWLEDGE RETRIEVED (apply these verified patterns):")
         for title, body in plan["knowledge"]:
             lines.append("- %s: %s" % (title, body))
@@ -527,11 +553,22 @@ def template_catalog():
             design = design_catalog()
         except Exception:
             design = {}
+    knowledge = {}
+    try:
+        from .knowledge_engine import knowledge_catalog
+        knowledge = knowledge_catalog()
+    except Exception:
+        try:
+            from knowledge_engine import knowledge_catalog
+            knowledge = knowledge_catalog()
+        except Exception:
+            knowledge = {}
     return {"templates": sorted(TEMPLATE_CHECKLISTS.keys()),
             "design": design,
             "master_templates": master,
             "modules": sorted(MODULES.keys()),
             "knowledge_patterns": len(KNOWLEDGE_BASE),
+            "knowledge": knowledge,
             "pipeline": PIPELINE_STAGES}
 
 def image_library_for(prompt: str) -> str:
@@ -576,7 +613,8 @@ class BuildFailed(ValueError):
 
 
 def build_messages(prompt: str,
-                   current_html: Optional[str] = None) -> List[Dict[str, str]]:
+                   current_html: Optional[str] = None,
+                   memory: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
     if current_html:
         user = (
             "Update this existing single-file website/app according to "
@@ -586,6 +624,7 @@ def build_messages(prompt: str,
             + "\n\nCURATED IMAGE LIBRARY (replace any wrong/"
               "random photos with these, matched to each item):\n"
             + image_library_for(prompt)
+            + memory_prompt_block(memory)
             + "\n\nCurrent HTML:\n" + current_html[:60000])
     else:
         user = ("Build this website/app:\n\n" + prompt.strip()
@@ -807,7 +846,8 @@ def title_from_html(doc: str, fallback: str = "My Kodra project") -> str:
 
 
 def generate_build(provider, prompt: str,
-                   current_html: Optional[str] = None) -> Dict[str, str]:
+                   current_html: Optional[str] = None,
+                   memory: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
     """Provider completion -> {title, html}, with one compact retry.
 
     Big sites truncate (output cap) or time out on free brains, which
@@ -828,7 +868,7 @@ def generate_build(provider, prompt: str,
             SYSTEM_PROMPT + COMPACT_SUFFIX + quality_note)
         try:
             text = provider.complete(
-                system, build_messages(prompt, current_html))
+                system, build_messages(prompt, current_html, memory))
         except Exception as e:  # ProviderError + surprises; chain tried all
             last_reason = "%s: %s" % (type(e).__name__, str(e)[:200])
             log.warning("kodra build attempt=%d failed reason=%s",
@@ -858,12 +898,25 @@ def generate_build(provider, prompt: str,
             # success. Retry compact with the problems named.
             saw_busy_failure = True
             last_reason = "quality gate: " + "; ".join(problems)
+            solutions = []
+            try:
+                from .knowledge_engine import error_solutions_for
+            except Exception:
+                try:
+                    from knowledge_engine import error_solutions_for
+                except Exception:
+                    error_solutions_for = None
+            if error_solutions_for:
+                solutions = error_solutions_for(problems)
             quality_note = (
                 "\nSELF-REPAIR (Testing agent failed, Repair agent): fix exactly these errors: "
                 + "; ".join(problems)
                 + ". Render all sample items as static HTML, keep "
                 "the JavaScript valid, and include every requested "
-                "feature visibly in the page body.")
+                "feature visibly in the page body."
+                + (("\nVERIFIED ERROR SOLUTIONS (apply):\n"
+                    + "\n".join("- " + x for x in solutions))
+                   if solutions else ""))
         else:
             # Truncated but passes the gate: keep as salvage while
             # the compact retry tries for a complete document.
@@ -882,6 +935,39 @@ def generate_build(provider, prompt: str,
     raise BuildFailed("busy" if busy else "invalid")
 
 
+def project_memory(prompt: str, previous: Optional[Dict[str, Any]] = None):
+    """Phase 04 project memory: requirements/template/style/modules/
+    features, isolated inside the owner's project record. No private
+    code is used for broader learning."""
+    plan = select_engine_plan(prompt)
+    prev = previous or {}
+    history = list(prev.get("history") or [])[-9:]
+    history.append(prompt[:500])
+    return {
+        "requirements": (prev.get("requirements") or prompt)[:2000],
+        "template": plan["template"],
+        "master_template": (plan["master_template"] or {}).get("id"),
+        "style": (plan.get("design") or {}).get("id"),
+        "modules": plan["modules"],
+        "pages": plan.get("pages") or [],
+        "industry_pack": plan.get("industry_pack"),
+        "knowledge_ids": plan.get("knowledge_ids") or [],
+        "history": history,
+    }
+
+
+def memory_prompt_block(memory: Optional[Dict[str, Any]]) -> str:
+    if not memory:
+        return ""
+    return ("\n\nPROJECT MEMORY (preserve every working feature; "
+            "change only what the request asks): template=%s style=%s "
+            "modules=%s pages=%s original requirements: %s" % (
+                memory.get("template"), memory.get("style"),
+                ",".join(memory.get("modules") or []),
+                ",".join(memory.get("pages") or []),
+                (memory.get("requirements") or "")[:800]))
+
+
 def new_project(user_id: str, title: str, prompt: str,
                 doc: str) -> Dict[str, Any]:
     now = time.time()
@@ -891,6 +977,7 @@ def new_project(user_id: str, title: str, prompt: str,
         "title": title,
         "prompt": prompt[:2000],
         "html": doc,
+        "memory": project_memory(prompt),
         "created_at": now,
         "updated_at": now,
         "published": False,
@@ -912,6 +999,8 @@ def public_project(record: Dict[str, Any],
         "public_path": ("/p/" + record["public_slug"]
                         if record.get("published")
                         and record.get("public_slug") else None),
+        "memory": {k: (record.get("memory") or {}).get(k) for k in
+                   ("template", "style", "modules", "industry_pack")},
     }
     if include_html:
         out["html"] = record.get("html") or ""

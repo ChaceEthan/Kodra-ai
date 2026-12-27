@@ -1,0 +1,164 @@
+[
+ {
+  "id": "error-empty-body",
+  "title": "Empty page body repair",
+  "category": "error-solution",
+  "tags": [
+   "empty",
+   "blank",
+   "main content",
+   "header footer only"
+  ],
+  "content": "Root cause: items rendered only by JS that failed or data empty. Repair: render sample items as static HTML first, JS enhances; main visible text at least 150 chars; check script errors.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "error-js-syntax",
+  "title": "JavaScript syntax repair",
+  "category": "error-solution",
+  "tags": [
+   "javascript",
+   "syntax",
+   "script error",
+   "broken"
+  ],
+  "content": "Find unclosed brace/quote/template literal; simplify nested template strings; run node --check on inline script; keep functions small; retest buttons.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "error-missing-login",
+  "title": "Missing login feature repair",
+  "category": "error-solution",
+  "tags": [
+   "login",
+   "sign up",
+   "log out",
+   "auth missing"
+  ],
+  "content": "Add visible Sign up / Log in / Log out controls in header, auth modal with validation, session state changes header, gated action prompts login.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "error-catalog-count",
+  "title": "Catalog too few items repair",
+  "category": "error-solution",
+  "tags": [
+   "catalog",
+   "items",
+   "products",
+   "movies",
+   "cards"
+  ],
+  "content": "Add at least 8-12 static item cards with image, title, price/rating; filters must not hide all by default.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "error-overflow",
+  "title": "Horizontal overflow repair",
+  "category": "error-solution",
+  "tags": [
+   "overflow",
+   "mobile",
+   "layout",
+   "overlap",
+   "responsive"
+  ],
+  "content": "overflow-x hidden guard, max-width 100% images, wrap flex headers, table scroll wrapper, clamp font sizes, grid minmax(0,1fr), test 320px and 360px.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "error-contrast",
+  "title": "Low contrast repair",
+  "category": "error-solution",
+  "tags": [
+   "contrast",
+   "readable",
+   "color",
+   "accessibility"
+  ],
+  "content": "Darken text or lighten background to reach 4.5:1 body contrast; muted text not below 3:1; check button text on primary color.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "error-image",
+  "title": "Broken or irrelevant image repair",
+  "category": "error-solution",
+  "tags": [
+   "image",
+   "photo",
+   "poster",
+   "broken",
+   "alt"
+  ],
+  "content": "Use curated category-matched Unsplash URLs only, alt text, onerror gradient fallback; never random nature photos for products.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "error-truncated",
+  "title": "Truncated generation repair",
+  "category": "error-solution",
+  "tags": [
+   "truncated",
+   "incomplete",
+   "timeout",
+   "busy"
+  ],
+  "content": "Compact retry 10-12k chars, fewer items, lean CSS/JS, must end with closing html tag; salvage only if rich content and valid JS.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "error-viewport",
+  "title": "Missing viewport repair",
+  "category": "error-solution",
+  "tags": [
+   "viewport",
+   "mobile",
+   "meta"
+  ],
+  "content": "Add meta viewport width=device-width initial-scale=1 in head; responsive breakpoints; no fixed widths over 480px without max-width.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "error-dead-button",
+  "title": "Dead control repair",
+  "category": "error-solution",
+  "tags": [
+   "button",
+   "dead",
+   "not working",
+   "link"
+  ],
+  "content": "Every button needs handler or href to real section; forms preventDefault with feedback; nav links scroll/switch view; remove decorative controls.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ }
+]

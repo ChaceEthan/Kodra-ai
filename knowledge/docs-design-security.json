@@ -1,0 +1,223 @@
+[
+ {
+  "id": "doc-html-css-js",
+  "title": "HTML CSS JavaScript generation rules",
+  "category": "documentation",
+  "tags": [
+   "html",
+   "css",
+   "javascript",
+   "frontend",
+   "responsive"
+  ],
+  "content": "Semantic landmarks, viewport meta, CSS variables for tokens, mobile-first breakpoints 320/375/768/1024/1440, overflow-x guard, touch targets 44px, clamp typography, alt text and onerror fallback on images.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "doc-react",
+  "title": "React knowledge (knowledge-only in Build preview)",
+  "category": "documentation",
+  "tags": [
+   "react",
+   "nextjs",
+   "vue",
+   "angular",
+   "typescript"
+  ],
+  "content": "Component state, props, hooks rules, list keys, controlled forms. Kodra Build preview generates single-file HTML; React/Next/Vue/Angular are knowledge-only until a build runtime exists - do not claim they run in preview.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "knowledge-only"
+ },
+ {
+  "id": "doc-node-express",
+  "title": "Node and Express API pattern",
+  "category": "documentation",
+  "tags": [
+   "node",
+   "express",
+   "nestjs",
+   "backend",
+   "api"
+  ],
+  "content": "REST routes per resource, JSON body validation, auth middleware, hashed passwords, env config, CORS allowlist, error handler returning friendly JSON, health route. ZIP scaffold uses Express.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "doc-python",
+  "title": "Python FastAPI and Django knowledge",
+  "category": "documentation",
+  "tags": [
+   "python",
+   "fastapi",
+   "django",
+   "backend"
+  ],
+  "content": "FastAPI routers with pydantic validation; Django models/admin/auth. Kodra backend itself is FastAPI; generated ZIP scaffold is Express - Python frameworks knowledge-only for generated projects.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "knowledge-only"
+ },
+ {
+  "id": "doc-mobile",
+  "title": "Flutter and React Native knowledge",
+  "category": "documentation",
+  "tags": [
+   "flutter",
+   "react native",
+   "mobile",
+   "android",
+   "ios"
+  ],
+  "content": "Screens, navigation, state, API client, secure storage. Knowledge-only: Kodra Build does not compile mobile apps yet.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "knowledge-only"
+ },
+ {
+  "id": "doc-databases",
+  "title": "Database selection knowledge",
+  "category": "documentation",
+  "tags": [
+   "postgres",
+   "mysql",
+   "mongodb",
+   "sqlite",
+   "prisma",
+   "supabase",
+   "firebase",
+   "database"
+  ],
+  "content": "Postgres/Supabase default for relational + RLS; SQLite for local; Mongo for document data; Prisma ORM for TypeScript. Generated schema.sql targets Supabase Postgres.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "doc-tailwind-docker",
+  "title": "Tailwind and Docker knowledge",
+  "category": "documentation",
+  "tags": [
+   "tailwind",
+   "docker",
+   "css",
+   "deployment"
+  ],
+  "content": "Utility classes with design tokens; Dockerfile multi-stage, non-root, healthcheck. Build preview uses inline CSS (no CDN under CSP).",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "design-system",
+  "title": "Design system guidance",
+  "category": "design",
+  "tags": [
+   "design",
+   "ui",
+   "ux",
+   "typography",
+   "color",
+   "layout"
+  ],
+  "content": "One style per project from design engine tokens; consistent spacing 8/16/24/32, radius and shadows; hierarchy via size/weight/color; contrast at least 4.5:1 body text; distinct identity per industry, never same layout for all.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "design-accessibility",
+  "title": "Accessibility guidance",
+  "category": "design",
+  "tags": [
+   "accessibility",
+   "a11y",
+   "contrast",
+   "keyboard",
+   "aria"
+  ],
+  "content": "Labels on inputs, focus visible, aria-label icon buttons, alt text, keyboard-operable modals (Esc close), contrast 4.5:1, text at least 12px, touch 44px.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "security-xss",
+  "title": "XSS prevention",
+  "category": "security",
+  "tags": [
+   "security",
+   "xss",
+   "escape",
+   "injection"
+  ],
+  "content": "Escape all user text before innerHTML or use textContent; never insert untrusted HTML; CSP sandbox on published sites; validate inputs server-side too.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "security-secrets",
+  "title": "Secrets handling",
+  "category": "security",
+  "tags": [
+   "security",
+   "secrets",
+   "api key",
+   "token",
+   "password"
+  ],
+  "content": "Keys only in server env vars, never in frontend, GitHub or chat; hash passwords and API keys; rotate exposed values; redact secrets from logs.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "security-authz",
+  "title": "Authentication and authorization security",
+  "category": "security",
+  "tags": [
+   "security",
+   "auth",
+   "authorization",
+   "session",
+   "csrf"
+  ],
+  "content": "Server verifies session and role on every request; ownership check per record (user_id match) prevents cross-user access; tokens hashed, single-use, expiring for email links.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ },
+ {
+  "id": "security-headers",
+  "title": "Security headers",
+  "category": "security",
+  "tags": [
+   "security",
+   "headers",
+   "csp",
+   "https"
+  ],
+  "content": "CSP sandbox for generated sites, X-Content-Type-Options nosniff, Referrer-Policy, frame-ancestors self, HTTPS only, form-action none in preview.",
+  "source": "Kodra curated knowledge v1 (original, verified in Kodra builds)",
+  "version": "1.0.0",
+  "validation": "verified",
+  "compatibility": "single-file-html,express,supabase"
+ }
+]
