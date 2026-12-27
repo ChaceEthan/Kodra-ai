@@ -15,7 +15,7 @@ import { ApiPage } from "./components/ApiPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { AccountModal } from "./components/AccountModal";
 import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages";
-import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, TermsPage, type PublicRoute } from "./components/PublicPages";
+import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, SupportPage, TermsPage, type PublicRoute } from "./components/PublicPages";
 import { cachedUser, fetchMe, logout, planLabel, type KodraUser } from "./account";
 import { TOOLS, isDeveloperTool, type BillingSection } from "./tools";
 import { canSeeDeveloperMode, effectiveDeveloperMode } from "./adminAccess";
@@ -125,6 +125,7 @@ export default function App() {
       "/privacy": "Privacy Policy — Kodra",
       "/refund": "Refund & Cancellation — Kodra",
       "/contact": "Contact — Kodra",
+      "/support": "Support — Kodra",
       "/verify-email": "Verify your email — Kodra",
       "/reset-password": "Reset your password — Kodra",
     };
@@ -428,7 +429,7 @@ export default function App() {
     onOpenAccount: openAccount,
     onOpenBilling: openBilling,
   };
-  const publicRoute = (["/pricing", "/terms", "/privacy", "/refund", "/contact"] as PublicRoute[]).includes(path as PublicRoute)
+  const publicRoute = (["/pricing", "/terms", "/privacy", "/refund", "/contact", "/support"] as PublicRoute[]).includes(path as PublicRoute)
     ? (path as PublicRoute)
     : null;
   const showLanding = path === "/" && authChecked && !user;
@@ -463,6 +464,7 @@ export default function App() {
         {publicRoute === "/privacy" && <PrivacyPage {...publicProps} />}
         {publicRoute === "/refund" && <RefundPage {...publicProps} />}
         {publicRoute === "/contact" && <ContactPage {...publicProps} />}
+        {publicRoute === "/support" && <SupportPage {...publicProps} />}
         {accountOpen && (
           <AccountModal
             initialMode={accountMode}

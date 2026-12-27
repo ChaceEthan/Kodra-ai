@@ -332,6 +332,16 @@ def get_status():
     }
 
 
+@app.get("/api/health/readiness")
+def health_readiness():
+    """Phase 10 release readiness: config presence only (booleans,
+    counts, sandbox-vs-live), storage kind, build commit, and the
+    honest blocker list. Never exposes a secret value, and never
+    declares production approval - that is the owner's decision."""
+    from server.release_readiness import release_readiness
+    return release_readiness()
+
+
 @app.get("/api/agent/status")
 def agent_status():
     """Real, unembellished status of the Kodra Agent and its brain:
@@ -527,6 +537,11 @@ def build_template_catalog(authorization: Optional[str] = Header(default=None),
     try:
         catalog.setdefault("intelligence", {})["feedback"] = \
             _get_storage().feedback_stats()
+    except Exception:
+        pass
+    try:
+        from server.release_readiness import release_summary
+        catalog["release"] = release_summary()
     except Exception:
         pass
     return catalog

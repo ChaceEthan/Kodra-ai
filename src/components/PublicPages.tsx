@@ -12,7 +12,7 @@ import {
 import { KodraLogo } from "./KodraLogo";
 import type { KodraUser } from "../account";
 
-export type PublicRoute = "/" | "/pricing" | "/terms" | "/privacy" | "/refund" | "/contact";
+export type PublicRoute = "/" | "/pricing" | "/terms" | "/privacy" | "/refund" | "/contact" | "/support";
 
 export interface PublicPageProps {
   user: KodraUser | null;
@@ -42,6 +42,7 @@ function Header(props: PublicPageProps) {
           <a {...linkProps(props, "/pricing")} className="hover:text-white">Pricing</a>
           <a {...linkProps(props, "/terms")} className="hover:text-white">Terms</a>
           <a {...linkProps(props, "/privacy")} className="hover:text-white">Privacy</a>
+          <a {...linkProps(props, "/support")} className="hover:text-white">Support</a>
           <a {...linkProps(props, "/contact")} className="hover:text-white">Contact</a>
         </nav>
         <div className="ml-auto flex items-center gap-2">
@@ -71,6 +72,7 @@ function Footer(props: PublicPageProps) {
     ["Terms", "/terms"],
     ["Privacy", "/privacy"],
     ["Refund & cancellation", "/refund"],
+    ["Support", "/support"],
     ["Contact", "/contact"],
     ["Open Kodra", "/app"],
   ];
@@ -426,6 +428,62 @@ export function ContactPage(props: PublicPageProps) {
             ["Pricing", "/pricing", "Compare Kodra app and Kodra API plans."],
             ["Terms", "/terms", "Rules for using Kodra and the API."],
             ["Privacy", "/privacy", "How Kodra handles your data."],
+          ].map(([label, path, body]) => (
+            <a key={path} {...linkProps(props, path)} className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 hover:bg-white/[0.06]">
+              <h2 className="font-semibold text-white">{label}</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-400">{body}</p>
+            </a>
+          ))}
+        </div>
+      </section>
+    </Shell>
+  );
+}
+
+const faqs: [string, string][] = [
+  ["How do I build a website or app with Kodra?",
+   "Open Kodra, choose Build mode, describe the website or app you want, review the plan, and tap Allow build. Kodra generates a live preview you can edit, publish with a share link, or download as a ZIP with the full code."],
+  ["How does GitHub Fix work?",
+   "In the chat, attach GitHub Fix, pick the repository, and describe the task in plain words - no issue number needed. Kodra opens a pull request in that repository for you to review. Choose Dry run, Open PR, or Open PR + Auto-merge per task."],
+  ["Kodra says it is busy. What should I do?",
+   "Wait a minute and tap Retry. Busy means the AI providers could not finish that time; your credits are not charged for a failed build. A smaller, more specific description also helps."],
+  ["What is the difference between the Kodra app and the Kodra API?",
+   "They are separate subscriptions. The Kodra app gives you Ask, Build, Run mode and GitHub Fix for the month. The Kodra API gives developers API keys and quota for model kodra-1. Buying one does not include the other."],
+  ["How do credits work?",
+   "Ask costs 1 credit, Build and Run cost 5, GitHub Fix costs 10, and simple greetings are free. Free includes 50 credits a month, Pro 400 and Team 1,200. Failed builds are refunded."],
+  ["I did not receive the verification or password-reset email.",
+   "Check spam first, then use Resend verification in Settings. If it still does not arrive, email us from your account address and we will help. Never send your password or API keys by email."],
+  ["Can I use the code Kodra generates?",
+   "Yes. Download the ZIP for the full project (frontend, plus a backend scaffold and database schema when your app needs them), or publish the site with a Kodra share link. Review generated code before using it in production - AI can make mistakes."],
+  ["How do I cancel or ask for a refund?",
+   "You can cancel a subscription at any time to stop future renewals. For refund requests within 14 days of a charge, see the refund and cancellation policy and email us with your account email, product and charge date."],
+];
+
+export function SupportPage(props: PublicPageProps) {
+  return (
+    <Shell {...props}>
+      <section className="mx-auto max-w-4xl px-4 py-16 sm:px-6">
+        <p className="text-sm font-semibold uppercase tracking-wider text-cyan-400">Support</p>
+        <h1 className="mt-3 text-4xl font-bold tracking-tight text-white">Help &amp; FAQ</h1>
+        <p className="mt-5 max-w-2xl leading-7 text-slate-400">
+          Answers to the questions people ask most. Still stuck? Email us - include your account email and what you were trying to do. Never send passwords, API keys, or card details.
+        </p>
+        <a href="mailto:digimboni@gmail.com" className="mt-8 inline-flex rounded-full bg-cyan-600 px-6 py-3.5 font-semibold text-white hover:bg-cyan-500">
+          Email digimboni@gmail.com
+        </a>
+        <div className="mt-12 space-y-3">
+          {faqs.map(([question, answer]) => (
+            <details key={question} className="rounded-3xl border border-white/10 bg-white/[0.03] px-6 py-5">
+              <summary className="cursor-pointer font-semibold text-white">{question}</summary>
+              <p className="mt-3 text-sm leading-6 text-slate-400">{answer}</p>
+            </details>
+          ))}
+        </div>
+        <div className="mt-12 grid gap-4 sm:grid-cols-3">
+          {[
+            ["Pricing", "/pricing", "Compare Kodra app and Kodra API plans."],
+            ["Refund policy", "/refund", "Cancellation and refund rules."],
+            ["Contact", "/contact", "Account, billing and privacy questions."],
           ].map(([label, path, body]) => (
             <a key={path} {...linkProps(props, path)} className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 hover:bg-white/[0.06]">
               <h2 className="font-semibold text-white">{label}</h2>
