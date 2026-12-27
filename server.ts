@@ -469,11 +469,23 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    // index.html must never be cached: a stale phone bundle kept calling
+    // old code after deploys (2026-12-27 Ask regression). Hashed assets
+    // stay cacheable; only the entry HTML revalidates every load.
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith("index.html")) {
+            res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          }
+        },
+      })
+    );
     app.get("*", (req, res) => {
       if (!isSpaRoute(req.path)) {
         return res.status(404).json({ success: false, error: "Not found" });
       }
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
