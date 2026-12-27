@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Check, Code2, Copy, Download, Eye, FileArchive, Globe, GitPullRequest, Loader2, Maximize2, Monitor, Plus, ShieldAlert, Smartphone, Pencil, Play } from "lucide-react";
+import { ArrowUp, Check, Code2, Copy, Download, Eye, FileArchive, Globe, GitPullRequest, Loader2, Maximize2, Monitor, Plus, ShieldAlert, Smartphone, Pencil, Play, RotateCcw } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
 import { TypingText } from "./TypingText";
 import { visibleTools } from "../tools";
@@ -421,7 +421,24 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const allowBuild = (index: number) => {
     const entry = entries[index];
     if (!entry?.buildPlan || entry.buildPlan.status !== "plan") return;
-    const trimmed = entry.task;
+    runBuild(index, entry.task, !!entry.buildPlan.fresh);
+  };
+
+  // Busy/failed build: one-tap Retry resends the SAME prompt
+  // directly (no retyping, no plan card again - already allowed).
+  const retryBuild = (index: number) => {
+    const entry = entries[index];
+    if (!entry || entry.mode !== "build" || !entry.error) return;
+    const plan = planFromPrompt(entry.task, false);
+    onEntriesChange((prev) => prev.map((e, i) => i === index
+      ? { task: e.task, mode: "build" as AgentMode,
+          buildPlan: { title: plan.title, features: plan.features,
+                       status: "plan" as const, fresh: true } }
+      : e));
+    runBuild(index, entry.task, true);
+  };
+
+  const runBuild = (index: number, trimmed: string, fresh: boolean) => {
     stickToBottomRef.current = false;
     entryRefs.current.get(index)?.scrollIntoView({ block: "start", behavior: "smooth" });
     onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
@@ -433,8 +450,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt: trimmed,
-        project_id: entry.buildPlan.fresh ? null : currentBuild?.projectId || null,
-        current_html: entry.buildPlan.fresh ? null : currentBuild?.html || null,
+        project_id: fresh ? null : currentBuild?.projectId || null,
+        current_html: fresh ? null : currentBuild?.html || null,
       }),
     })
       .then(async (res) => {
@@ -450,7 +467,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         const build: BuildProjectState = {
           title: data.title || "My Kodra project",
           html: data.html,
-          projectId: data.project?.id || (entry.buildPlan?.fresh ? null : currentBuild?.projectId) || null,
+          projectId: data.project?.id || (fresh ? null : currentBuild?.projectId) || null,
           saved: !!data.saved,
           message: data.message,
           published: !!data.project?.published,
@@ -806,9 +823,17 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                           onSummaryDone={() => markSummaryTypedDone(i)}
                         />
                       ) : entry.error ? (
-                        <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-red-300">
-                          {developerMode ? entry.error : friendlyError(entry.error)}
-                        </p>
+                        <div>
+                          <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-red-300">
+                            {developerMode ? entry.error : friendlyError(entry.error)}
+                          </p>
+                          {entry.mode === "build" && (
+                            <button onClick={() => retryBuild(i)}
+                              className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-400">
+                              <RotateCcw className="h-3.5 w-3.5" /> Retry build
+                            </button>
+                          )}
+                        </div>
                       ) : (
                         <>
                           <TypingText

@@ -30,7 +30,7 @@ COMPLETE, NOTHING MISSING:
   JS: navigation/views, search, filters, sort, detail modal/page,
   forms with validation + success/error messages, empty states,
   toasts. No placeholder/dead buttons, no lorem ipsum, rich
-  realistic sample data (12+ items for catalogs/movies/products).
+  realistic sample data (8-12 items for catalogs/movies/products).
 - Language: whole site in the user's language (Kinyarwanda if they
   wrote Kinyarwanda). Invent a good name when asked to choose.
 
@@ -88,16 +88,19 @@ STATIC CONTENT FIRST (critical):
 
 RULES:
 - Forms: onsubmit preventDefault, never navigate/submit anywhere.
-- Keep document under 22000 characters (compact CSS/JS, no repetition) so it finishes in one reply. No secrets/API keys/tracking.
+- COMPACT FIRST: target 14000-18000 characters total, hard max
+  18000. Concise grouped CSS, short JS, no repetition, no long
+  comments. A complete lean site that finishes beats a big one
+  that truncates. No secrets/API keys/tracking.
 - Accessible labels, aria-labels on icon buttons, focus states.
 """
 
 
 COMPACT_SUFFIX = """
 COMPACT RETRY: the previous attempt did not finish. Build the SAME
-site but much more compact: under 16000 characters total, 8 sample
-items, short CSS (group selectors), short JS, only the features the
-user explicitly asked for (keep login/logout if asked). It MUST end
+site but much leaner: 10000-12000 characters total, 8 sample items,
+very short grouped CSS, minimal JS, only the features the user
+explicitly asked for (keep login/logout if asked). It MUST end
 with </html> - a complete smaller site beats a truncated big one.
 """
 
@@ -276,14 +279,20 @@ def validate_build_html(doc: str, prompt: str = "") -> List[str]:
                         % len(visible))
     if not _js_syntax_ok(doc):
         problems.append("inline JavaScript has a syntax error")
+    # Rich content: a missing minor signal (one auth label, search,
+    # video tag, a couple of cards) must not reject an otherwise
+    # complete site - that turned good builds into "busy" for Isaac.
+    # Hard failures above (empty body, broken JS) still reject.
+    rich = len(main_text) >= 600 and len(visible) >= 1000
+    minor: List[str] = []
     p = (prompt or "").lower()
     if re.search(r"log ?in|sign ?up|register|account", p):
         if not re.search(r"log ?in|sign ?in|kwinjira", low):
-            problems.append("login requested but missing")
+            minor.append("login requested but missing")
         if not re.search(r"sign ?up|register|create account", low):
-            problems.append("sign up requested but missing")
+            minor.append("sign up requested but missing")
         if not re.search(r"log ?out|sign ?out", low):
-            problems.append("log out requested but missing")
+            minor.append("log out requested but missing")
     if _CATALOG_RE.search(p):
         items = len(re.findall(
             r"<article\b|<li\b|class=\"[^\"]*"
@@ -291,18 +300,29 @@ def validate_build_html(doc: str, prompt: str = "") -> List[str]:
         images = low.count("<img")
         headings = len(re.findall(r"<h[234]\b", low))
         if max(items, images, headings) < 6:
-            problems.append(
+            minor.append(
                 "catalog requested but only %d static items "
                 "(need 6+ cards/items in HTML, not JS-only)"
                 % max(items, images, headings))
     if "search" in p and "search" not in low:
-        problems.append("search requested but missing")
+        minor.append("search requested but missing")
     if re.search(r"watch|video|stream|trailer", p) \
             and "<video" not in low:
-        problems.append("video/watch requested but no <video>")
+        minor.append("video/watch requested but no <video>")
     if re.search(r"contact form|booking form|form\b", p) \
             and "<form" not in low:
-        problems.append("form requested but missing")
+        minor.append("form requested but missing")
+    if minor:
+        if rich and not problems:
+            log.warning(
+                "kodra build quality minor signals ignored "
+                "(rich content main=%d visible=%d): %s",
+                len(main_text), len(visible), "; ".join(minor))
+        else:
+            problems.extend(minor)
+    if problems:
+        log.warning("kodra build quality gate rejected: %s",
+                    "; ".join(problems))
     return problems
 
 
@@ -349,6 +369,14 @@ def generate_build(provider, prompt: str,
         if not problems and _is_complete(text):
             if attempt:
                 log.warning("kodra build recovered on compact retry")
+            return {"title": title_from_html(doc), "html": doc}
+        if not problems and len(_main_visible_text(doc)) >= 600:
+            # Truncated after rich static content and valid JS:
+            # accept the salvage now instead of spending a second
+            # provider call (and ~a minute) chasing </html>.
+            log.warning(
+                "kodra build accepting rich salvaged document "
+                "(%d chars)", len(doc))
             return {"title": title_from_html(doc), "html": doc}
         if problems:
             # Broken/empty document: never save/publish it as

@@ -237,6 +237,26 @@ class TestFallbackChain(unittest.TestCase):
         chain.complete("normal prompt", TASK)
         self.assertEqual(calls, ["kodra"])
 
+    def test_build_mode_external_first_skips_kodra(self):
+        calls = []
+        def make(name, text):
+            def factory():
+                class P:
+                    last_brain = name
+                    def complete(self, system_prompt, messages):
+                        calls.append(name)
+                        return text
+                return P()
+            return factory
+        chain = FallbackChainProvider(
+            [("kodra", make("kodra", "local")),
+             ("gemini", make("gemini", "gemini html")),
+             ("openrouter", make("openrouter", "or html"))],
+            mode_name="hybrid")
+        out = chain.complete("BUILD MODE. build a site", TASK)
+        self.assertEqual(calls, ["gemini"])
+        self.assertEqual(out, "gemini html")
+
     def test_all_fail_reports_each_brain(self):
         def fail(name):
             def factory():

@@ -217,6 +217,29 @@ class BuildApiTests(unittest.TestCase):
         self.assertNotIn("specifically", str(ctx.exception))
         self.assertIn("not charged", str(ctx.exception))
 
+    def test_compact_first_sizes(self):
+        from server.build_api import COMPACT_SUFFIX, SYSTEM_PROMPT
+        self.assertIn("14000-18000", SYSTEM_PROMPT)
+        self.assertIn("8-12 items", SYSTEM_PROMPT)
+        self.assertIn("10000-12000", COMPACT_SUFFIX)
+
+    def test_quality_gate_rich_doc_minor_signal_ignored(self):
+        # Rich static content but no login/video labels: a minor
+        # missing signal must not reject the whole build as busy.
+        rich = DOC.replace("<button>Log in</button>", "") \
+            .replace("<button>Sign up</button>", "") \
+            .replace("<button>Log out</button>", "") \
+            .replace("<video controls src=\"https://example.com/test.mp4\"></video>", "")
+        self.assertEqual(validate_build_html(
+            rich, "Build a shop with login and watch video"), [])
+
+    def test_rich_salvage_accepted_without_second_call(self):
+        truncated = DOC.replace("</main>", "").split("<video")[0]
+        provider = ScriptedProvider([truncated])
+        out = generate_build(provider, "Build a football news blog")
+        self.assertTrue(out["html"].endswith("</html>"))
+        self.assertEqual(len(provider.calls), 1)
+
     def test_system_prompt_v2_complete_sites(self):
         from server.build_api import SYSTEM_PROMPT
         for needle in ("MOBILE-FIRST", "clamp()", "picsum.photos",
