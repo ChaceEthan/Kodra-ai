@@ -21,9 +21,11 @@ class TestMasterTemplateEngine(unittest.TestCase):
         self.assertEqual(m["id"], "school-management")
         self.assertIn("roles", m["modules"])
     def test_acceptance_custom_assembled(self):
-        # custom: ecommerce + payments -> auth dependency auto-added
+        # guest-first: payments do not force auth; reports -> dashboard
         modules, added, errors = compose_modules(["payments", "reports"])
-        self.assertIn("auth", modules); self.assertIn("dashboard", modules)
+        self.assertNotIn("auth", modules); self.assertIn("dashboard", modules)
+        modules, added, errors = compose_modules(["roles"])
+        self.assertIn("auth", modules)
         self.assertEqual(errors, [])
         m = select_template("online store to sell products with cart and checkout")
         self.assertEqual(m["id"], "ecommerce-store")

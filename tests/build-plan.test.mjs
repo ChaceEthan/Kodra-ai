@@ -68,3 +68,23 @@ test("blueprint summary for school management and custom", () => {
   assert.ok(plan.blueprint.pages.includes("Checkout"));
   assert.equal(blueprintFromPrompt("something unusual").appType, "Custom website / app");
 });
+
+// Isaac 2026-12-27: not every website/app gets login/create account.
+test("auth only when requested or inherent", () => {
+  const saas = planFromPrompt("Build a SaaS landing page called FlowDesk with pricing");
+  assert.equal(saas.blueprint.auth.included, false);
+  assert.ok(!saas.features.includes("Sign up / Log in / Log out"));
+  assert.ok(!saas.blueprint.pages.some((p) => /^login/i.test(p)));
+  const shop = blueprintFromPrompt("Build an e-commerce store with cart");
+  assert.equal(shop.auth.included, false);
+  assert.deepEqual(shop.roles, ["visitor"]);
+  const mgmt = blueprintFromPrompt("Build a school management system");
+  assert.equal(mgmt.auth.included, true);
+  assert.ok(mgmt.pages.includes("Login"));
+  const asked = planFromPrompt("Build a business website with login and sign up");
+  assert.equal(asked.blueprint.auth.included, true);
+  assert.ok(asked.features.includes("Sign up / Log in / Log out"));
+  const forbidden = blueprintFromPrompt("Build a dashboard app, no login");
+  assert.equal(forbidden.auth.included, false);
+  assert.ok(!forbidden.pages.some((p) => /^login/i.test(p)));
+});

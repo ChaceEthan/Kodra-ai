@@ -177,7 +177,7 @@ _WORKFLOWS = {
 _DEFAULT_WORKFLOWS = ["browse content", "contact / inquiry"]
 
 _FEATURE_RULES = [
-    (r"log ?in|sign ?up|account|register|management|dashboard|system",
+    (r"log ?in|sign ?up|create account|user account|register",
      "auth", ("log in", "sign in", "kwinjira")),
     (r"search", "search", ("search",)),
     (r"cart|checkout|shop|store", "cart", ("cart",)),
@@ -346,7 +346,19 @@ def build_blueprint(prompt: str,
                 PAGE_PLANS = {}
         pages = list(PAGE_PLANS.get(app_type,
                                     PAGE_PLANS.get("general", ["Home"])))
-    critical = _CRITICAL.get(app_type, pages[:2])
+    try:
+        from .auth_policy import auth_decision
+    except Exception:
+        from auth_policy import auth_decision
+    auth = (plan.get("auth") or auth_decision(prompt, app_type))
+    if not auth["included"]:
+        pages = [p for p in pages
+                 if p.lower() not in ("login", "login/sign up")]
+    elif not any(p.lower().startswith("login") for p in pages):
+        pages = pages + ["Login/Sign up"]
+    critical = [c for c in _CRITICAL.get(app_type, pages[:2])
+                if auth["included"]
+                or c.lower() not in ("login", "login/sign up")]
     features = []
     for pattern, name, _syn in _FEATURE_RULES:
         if re.search(pattern, low) and name not in features:
@@ -354,13 +366,18 @@ def build_blueprint(prompt: str,
     for module in plan.get("modules") or []:
         if module not in features:
             features.append(module)
-    roles = _ROLES.get(app_type, _DEFAULT_ROLES)
+    if auth["included"] and "auth" not in features:
+        features.append("auth")
+    if not auth["included"]:
+        features = [x for x in features if x != "auth"]
+    roles = (_ROLES.get(app_type, _DEFAULT_ROLES) if auth["included"]
+             else [("visitor", ["read", "guest actions"])])
     entities = _ENTITIES.get(app_type, _ENTITIES["general"])
     apis = [{"method": "GET", "path": "/api/" + e,
              "auth": "role-based"} for e in entities]
     apis += [{"method": "POST", "path": "/api/" + e,
               "auth": "role-based"} for e in entities[:4]]
-    if any(r[0] in ("admin", "member", "customer") for r in roles):
+    if auth["included"]:
         apis.insert(0, {"method": "POST", "path": "/api/auth/login",
                         "auth": "public"})
     return {
@@ -371,7 +388,9 @@ def build_blueprint(prompt: str,
         "template": app_type,
         "master_template": (plan.get("master_template") or {}).get("id"),
         "style": (plan.get("design") or {}).get("id"),
-        "modules": plan.get("modules") or [],
+        "modules": [m for m in (plan.get("modules") or [])
+                    if auth["included"] or m not in ("auth", "roles")],
+        "auth": auth,
         "features": features,
         "pages": [{"name": p, "critical": p in critical}
                   for p in pages],
@@ -382,6 +401,10 @@ def build_blueprint(prompt: str,
         "apis": apis,
         "workflows": _WORKFLOWS.get(app_type, _DEFAULT_WORKFLOWS),
         "assumptions": [
+            ("Auth included: " + auth["reason"] + "."
+             if auth["included"] else
+             "Auth NOT included: " + auth["reason"]
+             + "; everything works as guest."),
             "Single-file preview with demo storage; ZIP carries the "
             "Express API + Supabase schema for real deployment.",
             "Sample data is realistic test data, replaced by the "
@@ -408,6 +431,7 @@ def blueprint_summary(blueprint: Dict[str, Any]) -> Dict[str, Any]:
         "entities": [e["name"] for e in
                      blueprint.get("entities") or []],
         "features": blueprint.get("features") or [],
+        "auth": blueprint.get("auth"),
         "workflows": blueprint.get("workflows") or [],
         "agents": blueprint.get("agents") or AGENT_IDS,
     }
@@ -419,12 +443,16 @@ def blueprint_prompt_block(blueprint: Dict[str, Any]) -> str:
         "\n\nORCHESTRATOR BLUEPRINT (authoritative - build ALL of it, "
         "every page reachable from navigation as a view/section):\n"
         "Type: %s | Industry: %s | Roles: %s\n"
+        "Auth: %s (%s)\n"
         "Pages: %s\nEntities: %s\nWorkflows: %s\n"
         "Agents: requirements>architecture>template>uiux>frontend>"
         "backend>database>integration>security>testing>repair>"
         "deployment. Testing agent will verify each critical page "
         "exists in the HTML; missing critical pages fail the build."
         % (s["app_type"], s["industry"], ", ".join(s["roles"]),
+           "included" if (s.get("auth") or {}).get("included")
+           else "NOT included - no login/signup UI",
+           (s.get("auth") or {}).get("reason", "not requested"),
            " > ".join(s["pages"]), ", ".join(s["entities"]),
            "; ".join(s["workflows"])))
 

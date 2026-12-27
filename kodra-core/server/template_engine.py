@@ -12,9 +12,11 @@ REQUIRED = ["id","name","description","category","version","stack","platforms",
             "pages","modules","dependencies","env","database","integrations",
             "build_command","test_command","deploy","compatibility","validation_status"]
 # module -> required modules
-MODULE_DEPS = {"payments":["auth"],"orders":["auth","cart"],"roles":["auth"],
-               "reports":["dashboard"],"crud":["auth"],"notifications":["auth"],
-               "audit":["auth"],"export":["dashboard"]}
+# Guest-first: payments/orders/crud work without an account;
+# only roles truly require auth (Isaac 2026-12-27).
+MODULE_DEPS = {"payments":[],"orders":["cart"],"roles":["auth"],
+               "reports":["dashboard"],"crud":[],"notifications":[],
+               "audit":["dashboard"],"export":["dashboard"]}
 KEYWORDS = {
  "business-website":["business","company","corporate","agency","consulting"],
  "school-management":["school management","students","fees","teacher","class","school system","school app"],

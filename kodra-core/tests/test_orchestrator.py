@@ -77,7 +77,7 @@ class BlueprintAcceptanceTest(unittest.TestCase):
     def test_ecommerce(self):
         self.check("Build an e-commerce store selling electronics "
                    "with cart and checkout", "ecommerce", "Checkout",
-                   "customer")
+                   "visitor")  # guest-first: no account by default
 
     def test_custom(self):
         bp = build_blueprint("Build a pet grooming appointment app "

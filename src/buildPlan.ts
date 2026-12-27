@@ -9,6 +9,21 @@ export interface BuildBlueprint {
   pages: string[];
   roles: string[];
   agents: string[];
+  auth: { included: boolean; reason: string };
+}
+
+/** Auth only when requested or inherent (Isaac 2026-12-27): public
+ * websites and guest-first shop/streaming/booking get no login. */
+export function authDecision(prompt: string): { included: boolean; reason: string } {
+  if (/\bno\s+(log ?in|sign ?up|accounts?|auth)|\bwithout\s+(log ?in|sign ?up|accounts?)|guest[ -]?only/i.test(prompt))
+    return { included: false, reason: "you asked for no login" };
+  if (/log ?in|log ?out|sign ?up|sign ?in|create (an )?account|user accounts?|authentication|register/i.test(prompt))
+    return { included: true, reason: "you asked for login/accounts" };
+  if (/school management|church management|hospital|clinic|patient|\bcrm\b|finance (app|management|manager)|inventory|dashboard|admin (app|panel|system)/i.test(prompt))
+    return { included: true, reason: "this app type needs accounts and roles" };
+  if (/shop|store|e-?commerce|movie|film|streaming|booking|hotel|restaurant/i.test(prompt))
+    return { included: false, reason: "guest-first; account only if you ask" };
+  return { included: false, reason: "public website; no login needed" };
 }
 
 export interface BuildPlan {
@@ -34,10 +49,10 @@ const BLUEPRINT_RULES: [RegExp, string, string[], string[]][] = [
     ["Login", "Dashboard", "Patients", "Appointments", "Doctors", "Departments", "Billing", "Reports", "Settings"],
     ["admin", "doctor", "receptionist", "patient"]],
   [/shop|store|e-?commerce|cart|product|electronics/i, "E-commerce",
-    ["Home", "Shop/Catalog", "Product Detail", "Cart", "Checkout", "Orders", "Wishlist", "Login/Sign up", "Contact"],
+    ["Home", "Shop/Catalog", "Product Detail", "Cart", "Checkout", "Orders", "Wishlist", "Contact"],
     ["customer", "admin"]],
   [/movie|film|streaming|cinema/i, "Movie streaming",
-    ["Home", "Catalog", "Title Detail/Watch", "My List", "Login/Sign up"],
+    ["Home", "Catalog", "Title Detail/Watch", "My List"],
     ["visitor", "member"]],
   [/church|sermon|ministry|pastor/i, "Church website",
     ["Home", "About", "Ministries", "Sermons", "Events", "Give", "Prayer Request", "Contact"],
@@ -57,20 +72,31 @@ const BLUEPRINT_RULES: [RegExp, string, string[], string[]][] = [
  * The server builds the authoritative blueprint before generating
  * and verifies the result against it. */
 export function blueprintFromPrompt(prompt: string): BuildBlueprint {
+  const auth = authDecision(prompt);
   for (const [pattern, appType, pages, roles] of BLUEPRINT_RULES) {
-    if (pattern.test(prompt))
-      return { appType, pages, roles, agents: [...BUILD_AGENTS] };
+    if (pattern.test(prompt)) {
+      const kept = auth.included ? pages
+        : pages.filter((p) => !/^login/i.test(p));
+      return {
+        appType, auth,
+        pages: auth.included && !kept.some((p) => /^login/i.test(p))
+          ? [...kept, "Login/Sign up"] : kept,
+        roles: auth.included ? roles : ["visitor"],
+        agents: [...BUILD_AGENTS],
+      };
+    }
   }
   return {
     appType: "Custom website / app",
-    pages: ["Home", "Features/Services", "Gallery/Items", "Testimonials", "Contact/Booking"],
-    roles: ["visitor", "member"],
+    pages: ["Home", "Features/Services", "Gallery/Items", "Testimonials", "Contact/Booking",
+      ...(auth.included ? ["Login/Sign up"] : [])],
+    roles: auth.included ? ["visitor", "member"] : ["visitor"],
     agents: [...BUILD_AGENTS],
+    auth,
   };
 }
 
 const FEATURE_RULES: [RegExp, string][] = [
-  [/log ?in|sign ?up|account|register/i, "Sign up / Log in / Log out"],
   [/search/i, "Search"],
   [/filter|genre|categor/i, "Filters by category"],
   [/watch|video|stream|trailer|movie|film/i, "Video player with test videos"],
@@ -83,7 +109,7 @@ const FEATURE_RULES: [RegExp, string][] = [
   [/chat|message/i, "Chat / messages"],
   [/map|location/i, "Map / location section"],
   [/pay|price|pricing|subscription/i, "Pricing section"],
-  [/to-?do|task list|my list|watchlist|favorites?/i, "My list, saved per user"],
+  [/to-?do|task list|my list|watchlist|favorites?/i, "My list, saved on this device"],
   [/menu|restaurant|food/i, "Menu with prices"],
   [/fixture|match|team|sport|football/i, "Matches / fixtures and teams"],
   [/modal|detail/i, "Detail view for each item"],
@@ -96,6 +122,8 @@ export function planFromPrompt(prompt: string, isUpdate = false): BuildPlan {
     /(?:called|named|name it|izina(?: rya| ryitwa)?)\s+["']?([A-Z][\w&' -]{1,40}?)(?:["',.]|$)/i,
   );
   const features: string[] = [];
+  if (authDecision(text).included)
+    features.push("Sign up / Log in / Log out");
   for (const [pattern, label] of FEATURE_RULES) {
     if (pattern.test(text) && !features.includes(label)) features.push(label);
   }

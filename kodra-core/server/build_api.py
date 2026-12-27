@@ -67,8 +67,15 @@ PHOTOS AND VIDEOS (relevant test assets, must actually load):
   buttons open the player/modal and play the matching sample video.
 - No other external files/CDNs/fonts/APIs; inline <style>/<script>.
 
-LOGIN / SIGNUP / LOGOUT (when the app needs accounts, or a
-streaming/shop/social app where users expect it):
+LOGIN / SIGNUP / LOGOUT (ONLY when the AUTH DECISION in the user
+message says auth is included - the user asked for it, or it is a
+management/dashboard/CRM/finance/inventory/hospital app):
+- If AUTH DECISION says NOT included: NO Log in, Sign up, Create
+  account, Log out, password fields or account gating anywhere.
+  Public websites (business, portfolio, blog, restaurant, church/
+  school website, SaaS landing) never get login by default.
+  Shops/streaming/booking are guest-first: cart, wishlist, My
+  List, orders and bookings work as guest, saved on this device.
 - Working Sign up, Log in, Log out UI (modal or view), email +
   password validation, duplicate-account and wrong-password errors.
 - Demo auth stored locally: keep users in a safe storage wrapper
@@ -77,9 +84,8 @@ streaming/shop/social app where users expect it):
   password (e.g. SHA-256 via crypto.subtle with fallback), never
   plain text. Session persists across reload where storage allows.
 - Header shows user name/avatar + Log out when signed in, Log in /
-  Sign up when not. Gate protected actions (Watch, Buy, Post,
-  Favorite) behind login with a friendly prompt. Favorites/watchlist
-  per user when relevant.
+  Sign up when not. Gate only truly account-bound actions behind
+  login with a friendly prompt. Favorites/watchlist per user.
 - Label it subtly as demo account stored on this device.
 
 STATIC CONTENT FIRST (critical):
@@ -203,28 +209,28 @@ IMAGE_LIBRARY = {
 TEMPLATE_CHECKLISTS = {
     "ecommerce": (
         "E-COMMERCE TEMPLATE - all sections required: sticky header "
-        "(logo, search, wishlist count, cart count, login) > hero "
+        "(logo, search, wishlist count, cart count) > hero "
         "with featured product + Shop now > category chips/cards > "
         "deals section with live countdown timer > product grid "
         "(photo, badge, name, stars, price + old price, Add to "
         "Cart, wishlist heart) > product detail modal (qty, specs) "
         "> cart drawer (qty +/-, remove, subtotal, shipping, total) "
         "> checkout form (name, address, payment choice, Place "
-        "order -> success + order number, orders saved per user) > "
-        "auth signup/login/logout > trust row > footer with "
+        "order -> success + order number, orders saved on this device as guest) > "
+        "trust row > footer with "
         "newsletter signup. Search + category filter + sort by "
         "price/rating all working."),
     "streaming": (
         "STREAMING TEMPLATE - all required: sticky header (logo, "
-        "search, My List, login) > hero featured title with Watch "
+        "search, My List) > hero featured title with Watch "
         "Now + More Info > genre chips > Trending row > New "
         "Releases row > catalog grid (poster, title, year, rating, "
         "duration) > detail modal with sample video player > My "
-        "List per user > auth signup/login/logout > footer. Search "
+        "> List saved on this device as guest > footer. Search "
         "+ genre filter working, Watch plays the sample video."),
     "restaurant": (
         "RESTAURANT TEMPLATE - all required: header (logo, nav, "
-        "Reserve button, login) > hero with dish photo > menu "
+        "Reserve button) > hero with dish photo > menu "
         "categories > dish cards (photo, name, description, price, "
         "Add) > cart/order drawer with total > checkout/reservation "
         "form (date, time, guests) with success > about/chef "
@@ -252,21 +258,21 @@ TEMPLATE_CHECKLISTS = {
         "> footer/status row."),
     "saas": (
         "SAAS LANDING TEMPLATE - all required: sticky nav (logo, "
-        "features, pricing, FAQ, Log in, Get started) > gradient "
+        "features, pricing, FAQ, Get started) > gradient "
         "hero (badge, headline, CTAs, dashboard visual, stats row) "
         "> trust/logos row > features grid with icons > how it "
         "works 3 steps > pricing (Free/Pro/Team, monthly/yearly "
         "toggle, popular highlighted) > testimonials > FAQ "
-        "accordion > auth signup/login/logout > final CTA + "
+        "accordion > final CTA + "
         "newsletter > multi-column footer."),
     "booking": (
         "BOOKING TEMPLATE - all required: sticky header (logo, "
-        "nav, Book now, login) > hero photo + booking search "
+        "nav, Book now) > hero photo + booking search "
         "(check-in, check-out, guests) > rooms/listings grid "
         "(photo, amenities, rating, price/night) > detail modal > "
         "booking form with nights x price total + confirmation "
-        "number, bookings saved per user > amenities/features > "
-        "reviews > gallery > FAQ > auth signup/login/logout > "
+        "number, bookings saved on this device as guest > amenities/features > "
+        "reviews > gallery > FAQ > "
         "newsletter > footer. Search/filter by guests/price."),
 
     "business": ("BUSINESS TEMPLATE - all required: sticky nav > hero "
@@ -385,8 +391,8 @@ PIPELINE_STAGES = ["Requirements", "Architecture", "UI/UX",
                    "Testing", "Repair", "Preview"]
 
 MODULES = {
-    "auth": ("login", "sign up", "signup", "account", "register",
-             "management", "dashboard", "crm", "system"),
+    "auth": ("login", "log in", "sign up", "signup", "create account",
+             "user account", "register"),
     "payments": ("pay", "payment", "checkout", "fees", "tithe",
                  "offering", "donate", "giving", "invoice", "billing"),
     "crud_table": ("manage", "management", "table", "records",
@@ -402,11 +408,11 @@ MODULES = {
 }
 MODULE_GUIDANCE = {
     "auth": "AUTH module: signup/login/logout, validation, wrong-password error, session, gated actions, hashed password in safe storage.",
-    "payments": "PAYMENTS module: amount summary, payment method choice, confirm -> success + reference number, records saved per user (demo, no real charge).",
+    "payments": "PAYMENTS module: amount summary, payment method choice, confirm -> success + reference number, records saved locally (demo, no real charge).",
     "crud_table": "CRUD module: data table with search, add/edit/delete via modal form with validation, changes saved and reflected in stat cards.",
     "charts": "CHARTS module: inline SVG bar/line chart from the sample data, stat cards with change badges.",
     "search_filter": "SEARCH module: live search + category/status filter + sort, empty state message.",
-    "booking": "BOOKING module: date/time form, availability/total calculation, confirmation number, bookings saved per user.",
+    "booking": "BOOKING module: date/time form, availability/total calculation, confirmation number, bookings saved locally as guest unless auth is included.",
     "notifications": "NOTIFICATIONS module: toast messages for every action + notifications list/panel.",
     "reports": "REPORTS module: summary cards + printable report view (window.print) from current data.",
 }
@@ -441,6 +447,15 @@ def select_engine_plan(prompt: str):
     kind = max(scores, key=lambda k: scores[k]) if scores and max(scores.values()) else "general"
     modules = [m for m, words in MODULES.items()
                if any(w in low for w in words)]
+    try:
+        from .auth_policy import auth_decision
+    except Exception:
+        from auth_policy import auth_decision
+    auth = auth_decision(prompt, kind)
+    if auth["included"] and "auth" not in modules:
+        modules.append("auth")
+    if not auth["included"]:
+        modules = [m for m in modules if m != "auth"]
     knowledge = [(t, b) for words, t, b in KNOWLEDGE_BASE
                  if any(w in low for w in words)][:4]
     # Phase 02: master template engine (real source templates + manifests)
@@ -457,6 +472,9 @@ def select_engine_plan(prompt: str):
         if m:
             master = {k: v for k, v in m.items() if not k.startswith("_")}
             composed, added, _ = compose_modules(list(dict.fromkeys(modules + m.get("modules", []))))
+            if not auth["included"]:
+                composed = [x for x in composed
+                            if x not in ("auth", "roles")]
     design = None; pages = []
     try:
         from .design_engine import select_style, PAGE_PLANS
@@ -470,7 +488,12 @@ def select_engine_plan(prompt: str):
         design = {"id": st["id"], "label": st["label"],
                   "reason": st["reason"], "dark": st["dark"],
                   "primary": st["primary"], "accent": st["accent"]}
-        pages = PAGE_PLANS.get(kind, PAGE_PLANS["general"])
+        pages = list(PAGE_PLANS.get(kind, PAGE_PLANS["general"]))
+        if not auth["included"]:
+            pages = [p for p in pages
+                     if p.lower() not in ("login", "login/sign up")]
+        elif not any(p.lower().startswith("login") for p in pages):
+            pages = pages + ["Login/Sign up"]
     # Phase 04: hybrid knowledge retrieval + industry pack
     knowledge_ids = []; industry = None
     try:
@@ -484,7 +507,7 @@ def select_engine_plan(prompt: str):
         knowledge_ids = [h["entry"]["id"] for h in retrieve(prompt)]
         pack = industry_pack_for(prompt)
         industry = pack["id"] if pack else None
-    return {"template": kind, "modules": composed, "knowledge": knowledge,
+    return {"template": kind, "auth": auth, "modules": composed, "knowledge": knowledge,
             "knowledge_ids": knowledge_ids, "industry_pack": industry,
             "master_template": master, "modules_added_for_dependencies": added,
             "design": design, "pages": pages}
@@ -505,13 +528,20 @@ def engine_prompt_block(prompt: str) -> str:
     lines = ["\n\nPRODUCTION ENGINE PLAN (follow every agent section):",
              "Selected template: " + plan["template"] + ((" (master: " + plan["master_template"]["id"] + " v" + plan["master_template"]["version"] + ", pages: " + ", ".join(plan["master_template"]["pages"]) + ")") if plan.get("master_template") else ""),
              "Modules: " + (", ".join(plan["modules"]) or "core"),
+             ("AUTH DECISION: included (%s) - build working Sign up / "
+              "Log in / Log out." % plan["auth"]["reason"]
+              if plan.get("auth", {}).get("included") else
+              "AUTH DECISION: NOT included (%s) - do NOT add Log in, "
+              "Sign up, Create account, Log out or password fields; "
+              "everything works as guest."
+              % plan.get("auth", {}).get("reason", "not requested")),
              "Requirements agent: include every feature the user asked, nothing placeholder.",
              "Architecture agent: single-file app, sections in template order, data arrays at top of script.",
              "UI/UX agent: premium design system, mobile-first, loading/empty/error states.",
              "Frontend agent: all buttons/forms/filters working, static sample content first.",
              "Backend agent: data layer object ready for the ZIP Express API; demo storage now.",
-             "Database agent: sample records shaped like tables (id + fields), saved per user where relevant.",
-             "Security agent: escape user text, validate inputs, no external scripts, hashed demo passwords.",
+             "Database agent: sample records shaped like tables (id + fields), saved locally (per user only when auth is included).",
+             "Security agent: escape user text, validate inputs, no external scripts; hashed demo passwords only when auth is included.",
              "Testing agent: mentally click every button; no dead links, no broken JS.",
              "TEMPLATE CHECKLIST:\n" + TEMPLATE_CHECKLISTS[plan["template"]]]
     for m in plan["modules"]:
@@ -869,7 +899,19 @@ def validate_build_html(doc: str, prompt: str = "") -> List[str]:
     rich = len(main_text) >= 600 and len(visible) >= 1000
     minor: List[str] = []
     p = (prompt or "").lower()
-    if re.search(r"log ?in|sign ?up|register|account", p):
+    try:
+        from .auth_policy import auth_decision, auth_ui_present
+    except Exception:
+        from auth_policy import auth_decision, auth_ui_present
+    auth = auth_decision(prompt, detect_build_type(prompt)
+                         if prompt else "general")
+    if not auth["included"] and prompt and auth_ui_present(doc):
+        # Hard problem (feeds SELF-REPAIR): Isaac - not every
+        # website/app should come with login/create account.
+        problems.append(
+            "login/signup present but not requested (%s); remove "
+            "all auth UI and make it work as guest" % auth["reason"])
+    if auth["included"]:
         if not re.search(r"log ?in|sign ?in|kwinjira", low):
             minor.append("login requested but missing")
         if not re.search(r"sign ?up|register|create account", low):
@@ -1074,6 +1116,7 @@ def project_memory(prompt: str, previous: Optional[Dict[str, Any]] = None):
         "master_template": (plan["master_template"] or {}).get("id"),
         "style": (plan.get("design") or {}).get("id"),
         "modules": plan["modules"],
+        "auth": plan.get("auth"),
         "pages": plan.get("pages") or [],
         "industry_pack": plan.get("industry_pack"),
         "knowledge_ids": plan.get("knowledge_ids") or [],

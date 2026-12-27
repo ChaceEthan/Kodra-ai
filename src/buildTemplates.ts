@@ -22,22 +22,22 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
     category: "Websites",
     title: "E-commerce Store",
     description: "Shop with cart, checkout and orders",
-    features: ["Cart + checkout", "Login", "Deals"],
+    features: ["Cart + checkout", "Guest checkout", "Deals"],
     gradient: "from-blue-600 to-cyan-400",
     icon: "cart",
     prompt:
-      "Build a complete professional e-commerce website called TechNova selling electronics: phones, laptops, TVs, headphones, smartwatches and accessories. Premium design, perfect on mobile. Include: sticky header with search, wishlist and cart counts, hero with featured product photo, category filters, deals section with countdown, 12 product cards with matching photo, badge, star rating, price and Add to Cart, product detail modal, cart drawer with quantities and totals, checkout form that creates an order number, Sign up / Log in / Log out, wishlist, testimonials, FAQ, newsletter and multi-column footer. Use English.",
+      "Build a complete professional e-commerce website called TechNova selling electronics: phones, laptops, TVs, headphones, smartwatches and accessories. Premium design, perfect on mobile. Include: sticky header with search, wishlist and cart counts, hero with featured product photo, category filters, deals section with countdown, 12 product cards with matching photo, badge, star rating, price and Add to Cart, product detail modal, cart drawer with quantities and totals, checkout form that creates an order number as guest (no login), wishlist, testimonials, FAQ, newsletter and multi-column footer. Use English.",
   },
   {
     id: "streaming",
     category: "Websites",
     title: "Movie Streaming",
     description: "Netflix-style films with player",
-    features: ["Video player", "My List", "Login"],
+    features: ["Video player", "My List", "No login"],
     gradient: "from-red-600 to-purple-700",
     icon: "film",
     prompt:
-      "Build a complete professional movie streaming website called Zira Movies, dark cinematic premium design like Netflix, perfect on mobile. Include: sticky header with search and My List, hero featured movie with poster and Watch Now, genre filters, Trending and New Releases rows, 12 movie cards with cinema poster photos, year, rating and duration, detail modal playing a sample test video, Sign up / Log in / Log out, My List saved per user, pricing plans, FAQ and footer. Use English.",
+      "Build a complete professional movie streaming website called Zira Movies, dark cinematic premium design like Netflix, perfect on mobile. Include: sticky header with search and My List, hero featured movie with poster and Watch Now, genre filters, Trending and New Releases rows, 12 movie cards with cinema poster photos, year, rating and duration, detail modal playing a sample test video, My List saved on this device (no login), pricing plans, FAQ and footer. Use English.",
   },
   {
     id: "restaurant",
@@ -48,7 +48,7 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
     gradient: "from-amber-500 to-red-500",
     icon: "utensils",
     prompt:
-      "Build a complete professional restaurant website called Le Gourmet, warm premium design, perfect on mobile. Include: sticky header with Reserve button, hero with dish photo, menu categories with 12 dish cards (photo, description, price, Add), order drawer with total and checkout, reservation form with date, time and guests plus success message, about the chef section, customer reviews, opening hours and location, Sign up / Log in / Log out, newsletter and footer. Use English.",
+      "Build a complete professional restaurant website called Le Gourmet, warm premium design, perfect on mobile. Include: sticky header with Reserve button, hero with dish photo, menu categories with 12 dish cards (photo, description, price, Add), order drawer with total and checkout, reservation form with date, time and guests plus success message, about the chef section, customer reviews, opening hours and location, newsletter and footer. Use English.",
   },
   {
     id: "football-blog",
@@ -77,11 +77,11 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
     category: "Websites",
     title: "SaaS Landing",
     description: "Product landing with pricing",
-    features: ["Pricing plans", "FAQ", "Sign up"],
+    features: ["Pricing plans", "FAQ", "No login"],
     gradient: "from-indigo-600 to-blue-400",
     icon: "rocket",
     prompt:
-      "Build a complete professional SaaS landing page for a project management app called FlowDesk, premium design with gradient hero, perfect on mobile. Include: sticky nav with Log in and Get started, hero with product dashboard visual and stats, logos/trust row, features grid, how it works steps, pricing with monthly/yearly toggle (Free, Pro, Team), testimonials, FAQ accordion, Sign up / Log in / Log out demo, call-to-action section, newsletter and multi-column footer. Use English.",
+      "Build a complete professional SaaS landing page for a project management app called FlowDesk, premium design with gradient hero, perfect on mobile. Include: sticky nav with Get started, hero with product dashboard visual and stats, logos/trust row, features grid, how it works steps, pricing with monthly/yearly toggle (Free, Pro, Team), testimonials, FAQ accordion, call-to-action section, newsletter and multi-column footer. Use English.",
   },
   {
     id: "dashboard",
@@ -103,7 +103,7 @@ export const BUILD_TEMPLATES: BuildTemplate[] = [
     gradient: "from-sky-500 to-emerald-400",
     icon: "calendar",
     prompt:
-      "Build a complete professional hotel booking website called Lakeview Hotel, premium calm design, perfect on mobile. Include: sticky header with Book now and login, hero with hotel photo and booking search (check-in, check-out, guests), 8 room cards with photo, size, amenities, rating and price per night, room detail modal, booking form with total calculation and confirmation number, amenities section, guest reviews, gallery, FAQ, Sign up / Log in / Log out, newsletter and footer. Use English.",
+      "Build a complete professional hotel booking website called Lakeview Hotel, premium calm design, perfect on mobile. Include: sticky header with Book now, hero with hotel photo and booking search (check-in, check-out, guests), 8 room cards with photo, size, amenities, rating and price per night, room detail modal, booking form with total calculation and confirmation number, amenities section, guest reviews, gallery, FAQ, newsletter (no login, guest booking) and footer. Use English.",
   },
 
   { id: "business", category: "Websites", title: "Business Website", description: "Company, services, team, contact", features: ["Services", "Team", "Testimonials"], gradient: "from-blue-800 to-sky-500", icon: "briefcase", prompt: "Build a complete professional business website for a consulting company, premium design, perfect on mobile. Include: sticky nav, hero with office photo and stats, services grid, about and team, case studies, testimonials, pricing packages, FAQ, contact form with success, newsletter and multi-column footer. Use English." },
