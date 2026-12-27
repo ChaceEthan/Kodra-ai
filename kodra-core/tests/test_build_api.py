@@ -242,11 +242,36 @@ class BuildApiTests(unittest.TestCase):
 
     def test_system_prompt_v2_complete_sites(self):
         from server.build_api import SYSTEM_PROMPT
-        for needle in ("MOBILE-FIRST", "clamp()", "picsum.photos",
+        for needle in ("MOBILE-FIRST", "clamp()", "CURATED IMAGE LIBRARY", "NEVER random",
+                       "DESIGN SYSTEM", "TEMPLATE CHECKLIST",
                        "gtv-videos-bucket", "onerror", "LOGIN",
                        "localStorage", "360px", "STATIC CONTENT",
                        "empty <main>"):
             self.assertIn(needle, SYSTEM_PROMPT)
+
+
+    def test_relevant_images_and_template_injected(self):
+        msgs = build_messages(
+            "Build an e-commerce electronics shop with cart")
+        user = msgs[0]["content"]
+        self.assertIn("E-COMMERCE TEMPLATE", user)
+        self.assertIn("deals section with live countdown", user)
+        self.assertIn("images.unsplash.com", user)
+        self.assertIn("smartphone (electronics)", user)
+        self.assertNotIn("picsum", user)
+
+    def test_movie_template_and_cinema_images(self):
+        from server.build_api import detect_build_type
+        self.assertEqual(detect_build_type("movie streaming site"),
+                         "streaming")
+        user = build_messages("Build a movie streaming website")[0]["content"]
+        self.assertIn("STREAMING TEMPLATE", user)
+        self.assertIn("cinema screen (movies)", user)
+
+    def test_football_blog_images(self):
+        user = build_messages(
+            "Nubakira blog y'amakuru y'umupira w'amaguru")[0]["content"]
+        self.assertIn("football", user)
 
 
 if __name__ == "__main__":
