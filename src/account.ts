@@ -2,7 +2,7 @@
  * Kodra user account (login session).
  *
  * One account, two separate entitlements:
- * - app_plan: Kodra subscription — using Kodra itself (chat/Run/GitHub Fix)
+ * - app_plan: Kodra subscription — using Kodra itself (chat/Build/GitHub Fix)
  * - api_plan: Kodra API subscription — API key + quota only
  * Buying one never grants the other.
  */

@@ -69,10 +69,9 @@ export default function App() {
     authChecked ? user : null, adminKeyValidated);
   const developerMode = effectiveDeveloperMode(
     developerModePreference, authChecked ? user : null, adminKeyValidated);
-  // Run is admin-only: normal/paid users get Ask / Build. A Run
-  // selection left over from an admin session falls back to Ask
-  // until admin is confirmed again.
-  const effectiveMode = effectiveAgentMode(mode, isAdmin);
+  // Run was removed from the UI for everyone (admin included):
+  // Ask / Build only. A stale Run selection falls back to Ask.
+  const effectiveMode = effectiveAgentMode(mode);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountMode, setAccountMode] = useState<"login" | "signup">("login");
   const [path, setPath] = useState(() => window.location.pathname.replace(/\/+$/, "") || "/");
@@ -540,9 +539,9 @@ export default function App() {
                   Log in
                 </button>
               )}
-              {/* Ask / Build (+ Run for admin only) */}
+              {/* Ask / Build only — Run removed for everyone */}
               <div className="flex shrink-0 rounded-full border border-white/10 bg-white/5 p-1">
-                {visibleAgentModes(isAdmin).map((m) => (
+                {visibleAgentModes().map((m) => (
                   <button
                     key={m}
                     onClick={() => setMode(m)}
@@ -582,7 +581,6 @@ export default function App() {
                 entries={activeConversation.entries}
                 onEntriesChange={updateEntries}
                 mode={effectiveMode}
-                canUseRun={isAdmin}
                 developerMode={developerMode}
                 onOpenTool={openTool}
                 attachFixSignal={attachFixSignal}
