@@ -439,10 +439,13 @@ def run_qa(html: str, blueprint: Optional[Dict[str, Any]] = None,
                       "skipped", "minor",
                       "static site - no backend needed"))
     roles = [r["name"] for r in bp.get("roles") or []]
-    auth_needed = any(r in ("admin", "member", "customer",
-                            "teacher", "student", "manager")
-                      for r in roles) or "auth" in (
-                          bp.get("features") or [])
+    if isinstance(bp.get("auth"), dict):
+        auth_needed = bool(bp["auth"].get("included"))
+    else:
+        auth_needed = any(r in ("admin", "member", "customer",
+                                "teacher", "student", "manager")
+                          for r in roles) or "auth" in (
+                              bp.get("features") or [])
     if auth_needed:
         has_auth = bool(re.search(r"log ?in|sign ?in", low)) and \
             bool(re.search(r"sign ?up|register|create account",
@@ -453,8 +456,17 @@ def run_qa(html: str, blueprint: Optional[Dict[str, Any]] = None,
                   "auth UI present" if has_auth
                   else "no login/sign-up found"))
     else:
-        add(_case("auth-missing", "auth", "auth required",
-                  "skipped", "minor", "no account roles in blueprint"))
+        try:
+            from .auth_policy import auth_ui_present
+        except Exception:
+            from auth_policy import auth_ui_present
+        unwanted = auth_ui_present(doc)
+        add(_case("auth-unwanted", "auth",
+                  "no login/signup unless requested or inherent",
+                  "failed" if unwanted else "passed", "major",
+                  "login/signup present but not requested - remove "
+                  "auth UI, work as guest" if unwanted
+                  else "no auth needed and none present"))
 
     # --- scoring + release gate (transparent) ---
     categories: Dict[str, Dict[str, int]] = {}

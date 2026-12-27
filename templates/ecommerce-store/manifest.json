@@ -20,10 +20,9 @@
   "shop",
   "cart",
   "checkout",
-  "account"
+  "orders"
  ],
  "modules": [
-  "auth",
   "cart",
   "payments",
   "search",

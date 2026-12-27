@@ -85,6 +85,7 @@ export interface ChatEntry {
     title: string;
     features: string[];
     blueprint?: { appType: string; pages: string[]; roles: string[];
+                  auth?: { included: boolean; reason: string };
                   agents: string[] };
     status: "plan" | "building" | "revealing";
     startedAt?: number;
@@ -1451,6 +1452,10 @@ const BuildPlanCard: React.FC<{
             <div className="mt-3 space-y-1.5 text-[12px] leading-relaxed text-slate-400">
               <p><b className="text-slate-200">{plan.blueprint.appType} blueprint</b> · Roles: {plan.blueprint.roles.join(", ")}</p>
               <p>Pages: {plan.blueprint.pages.join(" → ")}</p>
+              {plan.blueprint.auth && (
+                <p>Auth: {plan.blueprint.auth.included
+                  ? "included" : "not included"} — {plan.blueprint.auth.reason}</p>
+              )}
               <p>Agents: {plan.blueprint.agents.join(" → ")}</p>
             </div>
           )}

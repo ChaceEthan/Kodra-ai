@@ -49,8 +49,10 @@ if(l){l.addEventListener('click',function(){});}</script>
 
 
 class QaEngineTests(unittest.TestCase):
-    def _qa(self, prompt, auth=True):
+    def _qa(self, prompt, auth=None):
         bp = blueprint_for(prompt)
+        if auth is None:  # auth UI only when policy includes it
+            auth = bool((bp.get("auth") or {}).get("included"))
         pages = [p["name"] for p in bp["pages"]]
         backend = generate_backend(bp, "App", prompt)
         return bp, run_qa(clean_html(pages, auth), bp, backend)

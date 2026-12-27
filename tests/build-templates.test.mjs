@@ -51,3 +51,13 @@ test("design style picker styles match design engine ids", async () => {
     assert.ok(ids.includes(id), id);
   }
 });
+
+test("gallery: login only where inherent", () => {
+  const byId = Object.fromEntries(BUILD_TEMPLATES.map((t) => [t.id, t]));
+  for (const id of ["ecommerce", "streaming", "restaurant", "saas", "booking"]) {
+    assert.ok(!byId[id].features.some((f) => /^login$|^sign up$/i.test(f)), id);
+    assert.ok(!/sign up \/ log in/i.test(byId[id].prompt), id);
+  }
+  assert.match(byId.dashboard.prompt, /log in/i);
+  assert.match(byId["school-mgmt"].prompt, /log in/i);
+});

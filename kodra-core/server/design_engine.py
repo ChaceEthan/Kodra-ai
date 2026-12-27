@@ -133,14 +133,13 @@ PAGE_PLANS: Dict[str, List[str]] = {
     "dashboard": ["Login", "Dashboard", "Analytics", "Data Table",
         "Activity", "Settings/Profile"],
     "ecommerce": ["Home", "Shop/Catalog", "Product Detail", "Cart",
-        "Checkout", "Orders", "Wishlist", "Login/Sign up", "Contact"],
-    "streaming": ["Home", "Catalog", "Title Detail/Watch", "My List",
-        "Login/Sign up"],
+        "Checkout", "Orders", "Wishlist", "Contact"],
+    "streaming": ["Home", "Catalog", "Title Detail/Watch", "My List"],
     "restaurant": ["Home", "Menu", "Order Cart", "Reservation",
-        "About", "Reviews", "Contact/Hours", "Login/Sign up"],
+        "About", "Reviews", "Contact/Hours"],
     "booking": ["Home", "Rooms/Listings", "Detail", "Booking",
-        "My Bookings", "Reviews", "FAQ", "Login/Sign up"],
-    "saas": ["Home", "Features", "Pricing", "FAQ", "Login/Sign up",
+        "My Bookings", "Reviews", "FAQ"],
+    "saas": ["Home", "Features", "Pricing", "FAQ",
         "Dashboard preview"],
     "business": ["Home", "Services", "About/Team", "Projects",
         "Testimonials", "Pricing", "FAQ", "Contact"],
@@ -164,7 +163,7 @@ COMPONENT_SPEC = (
     "inline SVG charts, tabs, accordion, modal, cart/side drawer, "
     "toast notifications, pagination or load-more for long lists, "
     "breadcrumbs in apps, pricing cards, testimonials, product cards, "
-    "auth view, profile/settings view, loading skeleton state, empty "
+    "auth view ONLY when the AUTH DECISION includes it, profile/settings view, loading skeleton state, empty "
     "state, error state. No decorative dead controls.")
 
 RESPONSIVE_SPEC = (
