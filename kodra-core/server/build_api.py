@@ -7,6 +7,7 @@ Projects save per account through server/storage.py (Postgres in
 production, JSON file locally).
 """
 import html as _html
+import logging
 import re
 import secrets
 import time
@@ -73,9 +74,35 @@ streaming/shop/social app where users expect it):
 
 RULES:
 - Forms: onsubmit preventDefault, never navigate/submit anywhere.
-- Keep document under 30000 characters. No secrets/API keys/tracking.
+- Keep document under 22000 characters (compact CSS/JS, no repetition) so it finishes in one reply. No secrets/API keys/tracking.
 - Accessible labels, aria-labels on icon buttons, focus states.
 """
+
+
+COMPACT_SUFFIX = """
+COMPACT RETRY: the previous attempt did not finish. Build the SAME
+site but much more compact: under 16000 characters total, 8 sample
+items, short CSS (group selectors), short JS, only the features the
+user explicitly asked for (keep login/logout if asked). It MUST end
+with </html> - a complete smaller site beats a truncated big one.
+"""
+
+log = logging.getLogger("kodra.build")
+
+
+class BuildFailed(ValueError):
+    """Build could not finish. kind="busy" (provider/timeout/truncated
+    after retry) vs "invalid" (no usable document). Message is always
+    user-safe; the safe reason is logged server-side only."""
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        super().__init__(
+            "Kodra is busy building right now. Your credits were not "
+            "charged - tap Allow build again in a minute."
+            if kind == "busy" else
+            "Kodra could not finish that build. Your credits were not "
+            "charged - try again, or describe a slightly smaller site.")
 
 
 def build_messages(prompt: str,
@@ -92,8 +119,24 @@ def build_messages(prompt: str,
     return [{"role": "user", "content": user}]
 
 
+def salvage_html(doc: str) -> str:
+    """Close a truncated document so the preview still renders:
+    drop a trailing partial tag, close open script/style/body/html."""
+    doc = re.sub(r"<[^>]*$", "", doc.rstrip())
+    low = doc.lower()
+    for tag in ("script", "style"):
+        if low.count("<" + tag) > low.count("</" + tag + ">"):
+            doc += "</" + tag + ">"
+    if "</body>" not in low:
+        doc += "</body>"
+    if "</html>" not in low:
+        doc += "</html>"
+    return doc
+
+
 def extract_html(text: str) -> Optional[str]:
-    """Pull the HTML document out of a model reply, else None."""
+    """Pull the HTML document out of a model reply, else None.
+    Truncated documents (no </html>) are salvaged by closing tags."""
     if not text:
         return None
     cleaned = text.strip()
@@ -108,13 +151,20 @@ def extract_html(text: str) -> Optional[str]:
     end = doc.lower().rfind("</html>")
     if end >= 0:
         doc = doc[:end + len("</html>")]
-    if "<body" not in doc.lower():
+    if "<body" not in doc.lower() or len(doc) > MAX_HTML_CHARS:
         return None
-    if len(doc) > MAX_HTML_CHARS:
+    # A stub with almost no body content is not a usable site.
+    body = doc.lower().split("<body", 1)[1]
+    if len(re.sub(r"<[^>]+>", "", body).strip()) < 20 and "<script" not in body:
         return None
+    doc = salvage_html(doc)
     if not doc.lower().startswith("<!doctype"):
         doc = "<!DOCTYPE html>\n" + doc
     return doc
+
+
+def _is_complete(text: str) -> bool:
+    return bool(text) and "</html>" in text.lower()
 
 
 def title_from_html(doc: str, fallback: str = "My Kodra project") -> str:
@@ -128,16 +178,45 @@ def title_from_html(doc: str, fallback: str = "My Kodra project") -> str:
 
 def generate_build(provider, prompt: str,
                    current_html: Optional[str] = None) -> Dict[str, str]:
-    """One provider completion -> {title, html}. Raises ValueError
-    with a friendly message when no usable document comes back."""
-    text = provider.complete(SYSTEM_PROMPT,
-                             build_messages(prompt, current_html))
-    doc = extract_html(text)
-    if doc is None:
-        raise ValueError(
-            "Kodra couldn't build that this time. Try describing it "
-            "again, a bit more specifically.")
-    return {"title": title_from_html(doc), "html": doc}
+    """Provider completion -> {title, html}, with one compact retry.
+
+    Big sites truncate (output cap) or time out on free brains, which
+    used to surface as a generic failure. Now: a truncated-but-usable
+    document is kept as salvage, one compact retry runs (the chain
+    falls through to the next brain), and only then do we return the
+    salvage or raise BuildFailed with an honest busy message."""
+    salvage: Optional[str] = None
+    last_reason = "no attempt"
+    for attempt, system in enumerate(
+            (SYSTEM_PROMPT, SYSTEM_PROMPT + COMPACT_SUFFIX)):
+        try:
+            text = provider.complete(
+                system, build_messages(prompt, current_html))
+        except Exception as e:  # ProviderError + surprises; chain tried all
+            last_reason = "%s: %s" % (type(e).__name__, str(e)[:200])
+            log.warning("kodra build attempt=%d failed reason=%s",
+                        attempt + 1, last_reason)
+            continue
+        doc = extract_html(text)
+        if doc is not None and _is_complete(text):
+            if attempt:
+                log.warning("kodra build recovered on compact retry")
+            return {"title": title_from_html(doc), "html": doc}
+        if doc is not None:
+            salvage = doc
+            last_reason = "truncated document salvaged (%d chars)" % len(doc)
+        else:
+            last_reason = "no usable html (%d chars)" % len(text or "")
+        log.warning("kodra build attempt=%d incomplete reason=%s",
+                    attempt + 1, last_reason)
+    if salvage is not None:
+        log.warning("kodra build returning salvaged document")
+        return {"title": title_from_html(salvage), "html": salvage}
+    log.warning("kodra build failed after retry reason=%s", last_reason)
+    busy = any(k in last_reason.lower() for k in (
+        "timeout", "timed out", "429", "503", "quota", "busy",
+        "truncated", "empty", "unavailable", "overloaded", "error"))
+    raise BuildFailed("busy" if busy else "invalid")
 
 
 def new_project(user_id: str, title: str, prompt: str,

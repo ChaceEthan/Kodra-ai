@@ -155,6 +155,13 @@ def clear_provider_cooldowns() -> None:
         _cooldown_until.clear()
 
 
+def _is_build(system_prompt: Optional[str]) -> bool:
+    """Build mode generates a whole HTML document in one reply, so it
+    needs a bigger output budget, a longer timeout, and HTML (not
+    planner-JSON) retry reminders than an agent step."""
+    return "BUILD MODE" in (system_prompt or "")
+
+
 class ModelProvider(ABC):
     """Interface every agent-loop model provider implements."""
 
@@ -253,7 +260,8 @@ class GeminiProvider(ModelProvider):
             contents.append({"role": role, "parts": [{"text": msg.get("content", "")}]})
         generation_config: Dict[str, Any] = {
             "temperature": 0.2,
-            "maxOutputTokens": self._MAX_OUTPUT_TOKENS,
+            "maxOutputTokens": (16384 if _is_build(system_prompt)
+                                else self._MAX_OUTPUT_TOKENS),
         }
         thinking = self._thinking_config(low_thinking)
         if thinking:
@@ -334,7 +342,7 @@ class GeminiProvider(ModelProvider):
         return None
 
     @classmethod
-    def _parse_response(cls, payload: Dict[str, Any]) -> str:
+    def _parse_response(cls, payload: Dict[str, Any], build: bool = False) -> str:
         if not isinstance(payload, dict):
             raise _EmptyGeminiResponse("Gemini returned a malformed response (not an object).")
         detail = cls._response_detail(payload)
@@ -352,6 +360,8 @@ class GeminiProvider(ModelProvider):
             if not text.strip():
                 continue
             if candidate.get("finishReason") == "MAX_TOKENS":
+                if build and "<html" in text.lower():
+                    return text  # truncated site: build_api salvages it
                 # Partial JSON would just fail planner parsing; retry concise.
                 raise _EmptyGeminiResponse(
                     f"Gemini response was truncated before completing{suffix}.")
@@ -398,14 +408,24 @@ class GeminiProvider(ModelProvider):
             payload = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             raise _EmptyGeminiResponse("Gemini returned a non-JSON response.")
-        return self._parse_response(payload)
+        return self._parse_response(payload, build=_is_build(system_prompt))
 
     def complete(self, system_prompt: str, messages: List[Dict[str, str]]) -> str:
         """Retry empty/truncated 200s (thinking ate the budget, transient
         empty candidate) up to 2 times: first with low thinking and a
         concise-step reminder, then with a much smaller context. Blocked
         (safety) responses and HTTP errors surface immediately."""
-        attempts = [
+        if _is_build(system_prompt):
+            attempts = [
+                (messages, True, None),
+                (messages + [{"role": "user", "content":
+                              "Reply with ONLY the complete HTML document, "
+                              "compact (under 16000 characters), ending "
+                              "with </html>. No explanation."}],
+                 True, self._MAX_CONTEXT_CHARS // 2),
+            ]
+        else:
+            attempts = [
             (messages, False, None),
             (messages + [{"role": "user", "content":
                           "Your previous reply was empty. Reply now with exactly "
@@ -481,7 +501,8 @@ class OpenAICompatibleProvider(ModelProvider):
             "model": self.model,
             "messages": chat,
             "temperature": 0.2,
-            "max_tokens": self._MAX_OUTPUT_TOKENS,
+            "max_tokens": (8192 if _is_build(system_prompt)
+                           else self._MAX_OUTPUT_TOKENS),
         }
         headers = {"Content-Type": "application/json",
                    "Authorization": f"Bearer {self.api_key}"}
@@ -490,7 +511,8 @@ class OpenAICompatibleProvider(ModelProvider):
             self.endpoint, data=json.dumps(body).encode("utf-8"),
             headers=headers, method="POST")
 
-    def _parse_response(self, payload: Dict[str, Any]) -> str:
+    def _parse_response(self, payload: Dict[str, Any],
+                        build: bool = False) -> str:
         if not isinstance(payload, dict):
             raise _EmptyChatResponse(
                 f"{self.name} returned a malformed response (not an object).")
@@ -519,6 +541,8 @@ class OpenAICompatibleProvider(ModelProvider):
             if not text.strip():
                 continue
             if choice.get("finish_reason") == "length":
+                if build and "<html" in text.lower():
+                    return text  # truncated site: build_api salvages it
                 raise _EmptyChatResponse(
                     f"{self.name} response was truncated before completing "
                     "(finish_reason=length).")
@@ -567,26 +591,37 @@ class OpenAICompatibleProvider(ModelProvider):
         except (ValueError, UnicodeDecodeError):
             raise _EmptyChatResponse(
                 f"{self.name} returned a non-JSON response.")
-        return self._parse_response(payload)
+        return self._parse_response(payload, build=_is_build(system_prompt))
 
     def complete(self, system_prompt: str,
                  messages: List[Dict[str, str]]) -> str:
         """Retry empty/truncated 200s up to 2 times (concise-step
         reminder, then smaller context), like GeminiProvider. HTTP
         errors (incl. 429 quota) surface immediately for the chain."""
-        attempts = [
-            (messages, None),
-            (messages + [{"role": "user", "content":
-                          "Your previous reply was empty. Reply now with "
-                          "exactly one short JSON step object and "
-                          "nothing else."}],
-             self._MAX_CONTEXT_CHARS // 2),
-            (messages + [{"role": "user", "content":
-                          "Reply with exactly one short JSON step object: "
-                          '{"tool": "<name>", "args": {...}} or '
-                          '{"final": "<answer>"}. No prose.'}],
-             self._MAX_CONTEXT_CHARS // 4),
-        ]
+        if _is_build(system_prompt):
+            attempts = [
+                (messages, None),
+                (messages + [{"role": "user", "content":
+                              "Reply with ONLY the complete HTML "
+                              "document, compact (under 16000 "
+                              "characters), ending with </html>. "
+                              "No explanation."}],
+                 self._MAX_CONTEXT_CHARS // 2),
+            ]
+        else:
+            attempts = [
+                (messages, None),
+                (messages + [{"role": "user", "content":
+                              "Your previous reply was empty. Reply now with "
+                              "exactly one short JSON step object and "
+                              "nothing else."}],
+                 self._MAX_CONTEXT_CHARS // 2),
+                (messages + [{"role": "user", "content":
+                              "Reply with exactly one short JSON step object: "
+                              '{"tool": "<name>", "args": {...}} or '
+                              '{"final": "<answer>"}. No prose.'}],
+                 self._MAX_CONTEXT_CHARS // 4),
+            ]
         last_error: Optional[_EmptyChatResponse] = None
         for attempt_messages, budget in attempts:
             try:
@@ -879,12 +914,19 @@ class FallbackChainProvider(ModelProvider):
                         getattr(provider, "timeout", None), (int, float)):
                     # Cap each Ask attempt so one slow free brain cannot
                     # hold the run lock through 60s x retries x steps.
+                    # Build is ONE big generation, not steps: the 25s
+                    # Ask cap killed large sites mid-write, so Build
+                    # gets a longer per-brain budget instead.
+                    build_mode = _is_build(system_prompt)
                     try:
                         cap = float(os.environ.get(
+                            "KODRA_BUILD_PROVIDER_TIMEOUT", "90")
+                            if build_mode else os.environ.get(
                             "KODRA_ASK_PROVIDER_TIMEOUT", "25"))
                     except ValueError:
-                        cap = 25.0
-                    if provider.timeout > cap:
+                        cap = 90.0 if build_mode else 25.0
+                    if provider.timeout != cap and (
+                            build_mode or provider.timeout > cap):
                         saved_timeout = provider.timeout
                         provider.timeout = cap
                 try:

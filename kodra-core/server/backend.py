@@ -515,8 +515,8 @@ def build_generate(
     """
     from agent.providers import ProviderError, build_provider
     from server.build_api import (
-        MAX_PROJECTS_PER_USER, generate_build, new_project,
-        public_project)
+        BuildFailed, MAX_PROJECTS_PER_USER, generate_build,
+        new_project, public_project)
     from server.friendly_errors import BUSY, log_and_friendly
     from server.usage_meter import MeteringProvider
 
@@ -554,9 +554,13 @@ def build_generate(
         logging.getLogger("kodra.accounts").warning(
             "kodra build provider failed: %s", str(e)[:300])
         raise HTTPException(status_code=503, detail=BUSY)
-    except ValueError as e:
+    except BuildFailed as e:
+        # Honest busy/invalid message (never "more specifically" for a
+        # provider failure); generate_build already logged the reason.
         _settle_app_credits(meter_user, "build", 0.0, refund=True)
-        raise HTTPException(status_code=502, detail=str(e))
+        raise HTTPException(
+            status_code=503 if e.kind == "busy" else 502,
+            detail=str(e))
     credits = _settle_app_credits(meter_user, "build", metered.cost_usd)
 
     saved = False
