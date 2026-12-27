@@ -1,0 +1,37 @@
+{
+ "id": "business-website",
+ "name": "Business Website",
+ "description": "Business Website reference template",
+ "category": "websites",
+ "version": "1.0.0",
+ "stack": [
+  "html",
+  "css",
+  "js"
+ ],
+ "platforms": [
+  "web",
+  "mobile-web"
+ ],
+ "pages": [
+  "home",
+  "services",
+  "about",
+  "contact"
+ ],
+ "modules": [
+  "search",
+  "settings"
+ ],
+ "dependencies": [],
+ "env": [],
+ "database": "none",
+ "integrations": [],
+ "build_command": "none (static)",
+ "test_command": "node --check app.js",
+ "deploy": "static host",
+ "compatibility": {
+  "requires_modules": []
+ },
+ "validation_status": "validated"
+}

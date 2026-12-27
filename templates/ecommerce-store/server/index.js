@@ -1,0 +1,1 @@
+const express=require('express');const app=express();app.use(express.json());let orders=[];app.get('/api/products',(req,res)=>res.json([{id:1,name:'Phone X',price:299}]));app.post('/api/orders',(req,res)=>{const o={id:Date.now(),items:req.body.items||[]};orders.push(o);res.status(201).json(o);});app.listen(process.env.PORT||3000);

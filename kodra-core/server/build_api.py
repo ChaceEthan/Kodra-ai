@@ -443,12 +443,27 @@ def select_engine_plan(prompt: str):
                if any(w in low for w in words)]
     knowledge = [(t, b) for words, t, b in KNOWLEDGE_BASE
                  if any(w in low for w in words)][:4]
-    return {"template": kind, "modules": modules, "knowledge": knowledge}
+    # Phase 02: master template engine (real source templates + manifests)
+    master = None; composed = modules; added = []
+    try:
+        from .template_engine import select_template, compose_modules
+    except Exception:
+        try:
+            from template_engine import select_template, compose_modules
+        except Exception:
+            select_template = compose_modules = None
+    if select_template:
+        m = select_template(prompt)
+        if m:
+            master = {k: v for k, v in m.items() if not k.startswith("_")}
+            composed, added, _ = compose_modules(list(dict.fromkeys(modules + m.get("modules", []))))
+    return {"template": kind, "modules": composed, "knowledge": knowledge,
+            "master_template": master, "modules_added_for_dependencies": added}
 
 def engine_prompt_block(prompt: str) -> str:
     plan = select_engine_plan(prompt)
     lines = ["\n\nPRODUCTION ENGINE PLAN (follow every agent section):",
-             "Selected template: " + plan["template"],
+             "Selected template: " + plan["template"] + ((" (master: " + plan["master_template"]["id"] + " v" + plan["master_template"]["version"] + ", pages: " + ", ".join(plan["master_template"]["pages"]) + ")") if plan.get("master_template") else ""),
              "Modules: " + (", ".join(plan["modules"]) or "core"),
              "Requirements agent: include every feature the user asked, nothing placeholder.",
              "Architecture agent: single-file app, sections in template order, data arrays at top of script.",
@@ -460,7 +475,7 @@ def engine_prompt_block(prompt: str) -> str:
              "Testing agent: mentally click every button; no dead links, no broken JS.",
              "TEMPLATE CHECKLIST:\n" + TEMPLATE_CHECKLISTS[plan["template"]]]
     for m in plan["modules"]:
-        lines.append(MODULE_GUIDANCE[m])
+        if m in MODULE_GUIDANCE: lines.append(MODULE_GUIDANCE[m])
     if plan["knowledge"]:
         lines.append("KNOWLEDGE RETRIEVED (apply these verified patterns):")
         for title, body in plan["knowledge"]:
@@ -468,7 +483,18 @@ def engine_prompt_block(prompt: str) -> str:
     return "\n".join(lines)
 
 def template_catalog():
+    master = []
+    try:
+        from .template_engine import catalog as _catalog
+        master = _catalog()
+    except Exception:
+        try:
+            from template_engine import catalog as _catalog
+            master = _catalog()
+        except Exception:
+            master = []
     return {"templates": sorted(TEMPLATE_CHECKLISTS.keys()),
+            "master_templates": master,
             "modules": sorted(MODULES.keys()),
             "knowledge_patterns": len(KNOWLEDGE_BASE),
             "pipeline": PIPELINE_STAGES}

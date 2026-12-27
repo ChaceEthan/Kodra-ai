@@ -1,0 +1,47 @@
+{
+ "id": "school-management",
+ "name": "School Management System",
+ "description": "School Management System reference template",
+ "category": "applications",
+ "version": "1.0.0",
+ "stack": [
+  "html",
+  "css",
+  "js",
+  "express",
+  "postgres"
+ ],
+ "platforms": [
+  "web",
+  "mobile-web"
+ ],
+ "pages": [
+  "login",
+  "dashboard",
+  "students",
+  "fees",
+  "reports"
+ ],
+ "modules": [
+  "auth",
+  "roles",
+  "dashboard",
+  "crud",
+  "reports",
+  "payments"
+ ],
+ "dependencies": [],
+ "env": [
+  "DATABASE_URL",
+  "JWT_SECRET"
+ ],
+ "database": "postgres",
+ "integrations": [],
+ "build_command": "npm install",
+ "test_command": "node --check app.js",
+ "deploy": "Render/Railway + Supabase",
+ "compatibility": {
+  "requires_modules": []
+ },
+ "validation_status": "validated"
+}
