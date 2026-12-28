@@ -1,6 +1,6 @@
 # Serving the fine-tuned Kodra model (Track B adapter)
 
-Status: **plan only — nothing here is live.** The LoRA adapter trained on
+Status: **v3 PROMOTE candidate (B4 JSON 1.0, tool 1.0, Ask/Build 0.5 on 2026-12-28) — serving integration in code, default OFF, nothing live until a host is chosen and env set.** The LoRA adapter trained on
 2026-12-28 (Qwen2.5-Coder-1.5B-Instruct base, 8,000 examples, 500 steps)
 lives in Google Drive `MyDrive/kodra_qwen_lora_v3/final`. It must pass the
 full eval gates in the notebook (Track B step 4: JSON validity >= 90%,
@@ -47,8 +47,7 @@ long generations; revisit option 3 if traffic grows.
 
 - Add the served model as one more provider in the existing hybrid
   chain, behind an environment flag that **defaults off**, e.g.
-  `KODRA_LOCAL_MODEL_URL` (unset = disabled) plus
-  `KODRA_LOCAL_MODEL_KEY` if the endpoint needs auth. Keys live only in
+  `KODRA_V3_ENABLED=true`, `KODRA_V3_ENDPOINT=https://host/v1/chat/completions`, `KODRA_V3_API_KEY` (optional for self-host), `KODRA_V3_MODEL=kodra-v3`. Keys live only in
   host environment settings, never in the repo or chat.
 - Order: local model first for GitHub Fix tool steps only; on timeout,
   error, or invalid tool JSON, fall through to the existing
@@ -60,7 +59,7 @@ long generations; revisit option 3 if traffic grows.
 
 ## Rollback
 
-Unset `KODRA_LOCAL_MODEL_URL` (or set the flag off) and redeploy/restart:
+Set `KODRA_V3_ENABLED=false` (or unset it) and redeploy/restart:
 Kodra returns to today's hybrid behaviour with no code change. Keep the
 previous adapter folders in Drive (`kodra_qwen_lora`, `kodra_qwen_lora_v2`;
 new runs get a fresh folder like `kodra_qwen_lora_v3`, never overwritten in place) so a bad
@@ -73,3 +72,10 @@ the model LICENSE in TRAINING_SCALEUP.md); keep attribution/NOTICE when
 redistributing merged weights. Warning from the scale-up plan still
 applies: Qwen2.5-Coder-3B is Qwen Research License, **not** Apache-2.0 —
 do not use it commercially.
+
+## Isaac steps (exact)
+1. Colab B5: merge adapter -> Drive `kodra_v3_merged` (optional HF push with getpass token).
+2. Choose host: CPU VPS GGUF llama-server (est. $10-25/mo), GPU vLLM (est. $0.30-1.00/hr), or hosted inference (est. cents/1k req, verify custom model support). Costs are estimates.
+3. Serve OpenAI-compatible `/v1/chat/completions` over HTTPS with an API key.
+4. Render env: KODRA_V3_ENABLED=true, KODRA_V3_ENDPOINT, KODRA_V3_API_KEY, KODRA_V3_MODEL=kodra-v3. Never paste key in chat/repo.
+5. Verify GET /api/agent/status shows kodra_v3 enabled+endpoint_configured (booleans only), then GitHub Fix test; Ask/Build stay external-first. Rollback: KODRA_V3_ENABLED=false.
