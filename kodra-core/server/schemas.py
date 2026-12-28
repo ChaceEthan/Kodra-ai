@@ -43,8 +43,14 @@ class AgentRunReq(BaseModel):
     """Dashboard Agent Chat request. mode='ask' is read-only; mode='run'
     may mutate only when approve_mutations is explicitly true for this
     task. run_terminal is never approved from the web (server/agent_api.py)."""
-    task: str = Field(min_length=1, max_length=4000)
+    # 16000: composer allows 12000 + bounded conversation context.
+    task: str = Field(min_length=1, max_length=16000)
     mode: Literal["ask", "run"] = "ask"
+    # Ask intelligence (PR #109): auto = one pass, deep = analyze +
+    # verify passes. Ignored outside Ask.
+    intelligence_mode: Literal["auto", "deep"] = "auto"
+    # Idempotency: double taps / refresh resends never charge twice.
+    client_request_id: Optional[str] = Field(default=None, max_length=80)
     approve_mutations: bool = False
     max_steps: int = Field(default=12, ge=1, le=20)
     images: List[ImageAttachmentReq] = Field(default_factory=list,

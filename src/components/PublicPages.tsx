@@ -114,8 +114,8 @@ function Shell(props: PublicPageProps & { children: React.ReactNode }) {
 
 const appPlans = [
   { name: "Free", price: "$0", note: "50 credits/mo", features: ["Ask chat (read-only)", "Explore code and ask questions", "No Build projects saved or GitHub Fix"] },
-  { name: "Pro", price: "$19/mo", note: "400 credits/mo", features: ["Ask + Build websites/apps", "GitHub Fix — get a PR in chat", "Ask 1 credit · Build 5 · GitHub Fix 10"] },
-  { name: "Team", price: "$49/mo", note: "1,200 credits/mo", features: ["Ask + Build websites/apps", "GitHub Fix for your team", "Ask 1 credit · Build 5 · GitHub Fix 10"] },
+  { name: "Pro", price: "$19/mo", note: "400 credits/mo", features: ["Ask + Build websites/apps", "GitHub Fix — get a PR in chat", "Ask 1 credit · Deep Think 3 · Build 5 · GitHub Fix 10"] },
+  { name: "Team", price: "$49/mo", note: "1,200 credits/mo", features: ["Ask + Build websites/apps", "GitHub Fix for your team", "Ask 1 credit · Deep Think 3 · Build 5 · GitHub Fix 10"] },
 ];
 
 const apiPlans = [
@@ -450,7 +450,7 @@ const faqs: [string, string][] = [
   ["What is the difference between the Kodra app and the Kodra API?",
    "They are separate subscriptions. The Kodra app gives you Ask, Build and GitHub Fix for the month. The Kodra API gives developers API keys and quota for model kodra-1. Buying one does not include the other."],
   ["How do credits work?",
-   "Ask costs 1 credit, Build costs 5, GitHub Fix costs 10, and simple greetings are free. Free includes 50 credits a month, Pro 400 and Team 1,200. Failed builds are refunded."],
+   "Ask costs 1 credit (Deep Think 3), Build costs 5, GitHub Fix costs 10, and simple greetings are free. Free includes 50 credits a month, Pro 400 and Team 1,200. Failed builds are refunded."],
   ["I did not receive the verification or password-reset email.",
    "Check spam first, then use Resend verification in Settings. If it still does not arrive, email us from your account address and we will help. Never send your password or API keys by email."],
   ["Can I use the code Kodra generates?",

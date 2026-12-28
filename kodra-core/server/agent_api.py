@@ -30,15 +30,54 @@ _run_lock = threading.Lock()
 # Public Ask mode is step-capped server-side (gateway enforces the same).
 ASK_MAX_STEPS = 8
 
+# Ask intelligence modes (PR #109). Deep Think is a genuinely
+# different workflow, not a label: an analyze pass with a larger
+# read-only step budget, then a verify/synthesize pass that checks
+# the draft against the question (and gathered evidence) before the
+# final answer. Auto is a single pass. Both stay read-only.
+ASK_INTELLIGENCE_MODES = ("auto", "deep")
+DEEP_ANALYZE_STEPS = 10
+DEEP_VERIFY_STEPS = 6
+
+
+def normalize_intelligence(value) -> str:
+    return "deep" if str(value or "").strip().lower() == "deep" else "auto"
+
+
+def deep_analyze_task(task: str) -> str:
+    return (
+        "DEEP THINK - ANALYSIS PASS. Work read-only. First plan how "
+        "to answer, then gather evidence with read/search/list tools "
+        "where the question needs it (repository analysis included). "
+        "Check edge cases, alternative explanations and likely "
+        "failure modes. Produce a thorough draft answer with the "
+        "evidence for each claim; a second pass will verify it.\n\n"
+        f"Question:\n{task}")
+
+
+def deep_verify_task(task: str, draft: str) -> str:
+    return (
+        "DEEP THINK - VERIFICATION PASS. Work read-only. Check the "
+        "draft below against the original question: correct any "
+        "wrong or unsupported claim, fill important gaps (use "
+        "read/search tools to re-check facts where needed), remove "
+        "repetition, and answer in a clear structure. Do not mention "
+        "these passes or that a draft existed.\n\n"
+        f"Original question:\n{task}\n\nDraft to verify:\n{draft[:6000]}")
+
 
 def requires_api_key(mode: str) -> bool:
     """Auth split: read-only ask is public; anything else needs the key."""
     return mode != "ask"
 
 
-def effective_max_steps(mode: str, requested: int) -> int:
+def effective_max_steps(mode: str, requested: int,
+                        intelligence: str = "auto") -> int:
     if mode == "ask":
-        return max(1, min(requested, ASK_MAX_STEPS))
+        cap = (DEEP_ANALYZE_STEPS
+               if normalize_intelligence(intelligence) == "deep"
+               else ASK_MAX_STEPS)
+        return max(1, min(requested, cap))
     return requested
 
 
@@ -283,7 +322,7 @@ _EXPLAIN_ANSWER = (
 _PLANS_ANSWER = (
     "Kodra has two separate subscriptions - buying one never includes the other:\n"
     "\n"
-    "- **Kodra app** (Pro $19/month, Team $49/month) gives you access to use Kodra itself: Ask, Build, and GitHub Fix. It includes monthly credits (Pro 400, Team 1,200; Free 50) - an Ask question uses 1 credit, Build uses 5, and a GitHub Fix uses 10. Greetings are free.\n"
+    "- **Kodra app** (Pro $19/month, Team $49/month) gives you access to use Kodra itself: Ask, Build, and GitHub Fix. It includes monthly credits (Pro 400, Team 1,200; Free 50) - an Ask question uses 1 credit (Deep Think 3), Build uses 5, and a GitHub Fix uses 10. Greetings are free.\n"
     "- **Kodra API** (Pro $19/month, Team $49/month) is for developers who want to call Kodra from their own code. Create a key under **API** with just a key name, copy it when it is shown, and call `POST /v1/chat/completions` with model `kodra-1`.\n"
     "\n"
     "Manage both under **Billing** in the tools menu - app billing and API billing are shown separately, and your plan badges open the matching section."
@@ -395,6 +434,50 @@ def make_approval_callback(mode: str, approve_mutations: bool) -> Callable[[str,
     return approve
 
 
+def _result_dict(result, mode, intelligence, passes):
+    if result.status == "completed":
+        message = clean_final_answer(result.message)
+        final_answer = clean_final_answer(
+            result.final_answer or result.message)
+    else:
+        if result.status == "provider_error":
+            import logging
+            logging.getLogger("kodra.accounts").warning(
+                "kodra provider_error type=%s detail=%s",
+                type(result.message).__name__,
+                str(result.message)[:500])
+            message = "Kodra is busy right now. Try again in a minute."
+        else:
+            message = log_and_friendly(
+                f"status={result.status}: {result.message}")
+        final_answer = message
+        if mode == "ask":
+            partial = partial_answer_from_steps(result.steps)
+            if partial is not None:
+                return {
+                    "success": True, "status": "completed",
+                    "message": partial, "final_answer": partial,
+                    "steps": sanitize_steps(result.steps),
+                    "mode": mode, "provider_mode": "kodra",
+                    "last_brain": None,
+                    "intelligence_mode": intelligence,
+                    "reasoning_passes": passes,
+                }
+    return {
+        "success": result.status == "completed",
+        "status": result.status,
+        "message": message,
+        "final_answer": final_answer,
+        "steps": sanitize_steps(result.steps),
+        "mode": mode,
+        # Never tell users which internal model answered.
+        "provider_mode": "kodra",
+        "last_brain": None,
+        "intelligence_mode": intelligence,
+        "reasoning_passes": passes,
+    }
+
+
 def run_agent_task(
     task: str,
     mode: str,
@@ -405,61 +488,72 @@ def run_agent_task(
     trained_checkpoint_loaded: bool = False,
     lock_wait_seconds: Optional[float] = None,
     images: Optional[List[Dict[str, str]]] = None,
+    intelligence: str = "auto",
 ) -> Dict[str, Any]:
     """Run one agent task and return a JSON-ready result dict.
 
-    Raises AgentBusyError if another run holds the lock. Ask waits a
-    short queue window instead of instant 409: a slow provider step
-    (e.g. Gemini 503 -> fallback) can hold the lock past the moment a
-    normal sequential user sends their next question.
+    Ask intelligence (PR #109): Auto = one read-only pass (<=8
+    steps). Deep Think = analyze pass (<=10 steps) + verify pass
+    (<=6 steps) under the same lock, read-only throughout; with an
+    image it is two vision passes (analyze, then verify against
+    the image). Raises AgentBusyError if another run holds the lock.
     """
+    intelligence = normalize_intelligence(intelligence)
+    deep = mode == "ask" and intelligence == "deep"
     if images:
-        # Image attached: answer about the IMAGE only. Never run
-        # codebase tools/inspection (Isaac's screenshot was ignored
-        # and Kodra described its own workspace instead), and never
-        # serve an instant knowledge reply. Vision failure is an
+        # Image attached: answer about the IMAGE only, never the
+        # codebase, never an instant reply. Vision failure is an
         # honest error, not a codebase fallback.
         from agent.providers import ProviderError
         from server.vision import IMAGE_READ_ERROR, answer_image_question
         try:
-            answer = answer_image_question(provider, task, images)
+            answer = answer_image_question(
+                provider,
+                deep_analyze_task(task) if deep else task, images)
+            passes = 1
+            if deep and answer.strip():
+                # Verify pass re-reads the image and checks the draft.
+                try:
+                    verified = answer_image_question(
+                        provider, deep_verify_task(task, answer), images)
+                    if verified.strip():
+                        answer = verified
+                        passes = 2
+                except ProviderError:
+                    pass  # keep the analysis answer; never invent
         except ProviderError:
             return {
-                "success": False,
-                "status": "provider_error",
+                "success": False, "status": "provider_error",
                 "message": IMAGE_READ_ERROR,
                 "final_answer": IMAGE_READ_ERROR,
-                "steps": [],
-                "mode": mode,
-                "provider_mode": "kodra",
-                "last_brain": None,
-                "vision": True,
+                "steps": [], "mode": mode,
+                "provider_mode": "kodra", "last_brain": None,
+                "vision": True, "intelligence_mode": intelligence,
+                "reasoning_passes": 0,
             }
         answer = clean_final_answer(answer) or IMAGE_READ_ERROR
         return {
             "success": bool(answer) and answer != IMAGE_READ_ERROR,
             "status": "completed" if answer != IMAGE_READ_ERROR
                       else "provider_error",
-            "message": answer,
-            "final_answer": answer,
-            "steps": [],
-            "mode": mode,
-            "provider_mode": "kodra",
-            "last_brain": None,
-            "vision": True,
+            "message": answer, "final_answer": answer,
+            "steps": [], "mode": mode,
+            "provider_mode": "kodra", "last_brain": None,
+            "vision": True, "intelligence_mode": intelligence,
+            "reasoning_passes": passes,
         }
-    if mode == "ask":
+    if mode == "ask" and not deep:
+        # Deep Think deliberately bypasses canned knowledge: the
+        # user asked for real multi-step analysis.
         known = knowledge_reply(task)
         if known is not None:
             return {
-                "success": True,
-                "status": "completed",
-                "message": known,
-                "final_answer": known,
-                "steps": [],
-                "mode": mode,
-                "provider_mode": "kodra",
-                "last_brain": None,
+                "success": True, "status": "completed",
+                "message": known, "final_answer": known,
+                "steps": [], "mode": mode,
+                "provider_mode": "kodra", "last_brain": None,
+                "intelligence_mode": intelligence,
+                "reasoning_passes": 0,
             }
     if lock_wait_seconds is None:
         if mode == "ask":
@@ -484,56 +578,38 @@ def run_agent_task(
             external_model_provider=bool(getattr(provider, "is_external", False)),
         )
         runtime = AgentRuntime(context)
-        result = runtime.run_task(
-            task,
-            provider,
-            approval_callback=make_approval_callback(mode, approve_mutations),
-            max_steps=effective_max_steps(mode, max_steps),
-            read_only=(mode == "ask"),
-        )
-        if result.status == "completed":
-            message = clean_final_answer(result.message)
-            final_answer = clean_final_answer(
-                result.final_answer or result.message)
-        else:
-            # Detailed diagnostics stay in server logs; users get a
-            # short friendly message with no provider internals.
-            if result.status == "provider_error":
-                # All brains failed (quota/busy/timeout): say so
-                # honestly instead of blaming the task size.
-                import logging
-                logging.getLogger("kodra.accounts").warning(
-                    "kodra provider_error type=%s detail=%s",
-                    type(result.message).__name__,
-                    str(result.message)[:500])
-                message = "Kodra is busy right now. Try again in a minute."
-            else:
-                message = log_and_friendly(
-                    f"status={result.status}: {result.message}")
-            final_answer = message
-            if mode == "ask":
-                partial = partial_answer_from_steps(result.steps)
-                if partial is not None:
-                    return {
-                        "success": True,
-                        "status": "completed",
-                        "message": partial,
-                        "final_answer": partial,
-                        "steps": sanitize_steps(result.steps),
-                        "mode": mode,
-                        "provider_mode": "kodra",
-                        "last_brain": None,
-                    }
-        return {
-            "success": result.status == "completed",
-            "status": result.status,
-            "message": message,
-            "final_answer": final_answer,
-            "steps": sanitize_steps(result.steps),
-            "mode": mode,
-            # Never tell users which internal model answered.
-            "provider_mode": "kodra",
-            "last_brain": None,
-        }
+
+        def run_pass(pass_task, steps_cap):
+            return runtime.run_task(
+                pass_task, provider,
+                approval_callback=make_approval_callback(
+                    mode, approve_mutations),
+                max_steps=steps_cap,
+                read_only=(mode == "ask"),
+            )
+
+        if not deep:
+            result = run_pass(
+                task, effective_max_steps(mode, max_steps, intelligence))
+            return _result_dict(result, mode, intelligence, 1)
+        # Deep Think: analyze, then verify the draft. If analysis
+        # fails, report that honestly; if verification fails, the
+        # analysis answer is returned rather than an error.
+        analysis = run_pass(deep_analyze_task(task), DEEP_ANALYZE_STEPS)
+        draft = clean_final_answer(
+            analysis.final_answer or analysis.message or "")
+        if analysis.status != "completed" or not draft:
+            return _result_dict(analysis, mode, intelligence, 1)
+        verified = run_pass(
+            deep_verify_task(task, draft), DEEP_VERIFY_STEPS)
+        if verified.status != "completed":
+            out = _result_dict(analysis, mode, intelligence, 1)
+            out["verification"] = "unavailable"
+            return out
+        out = _result_dict(verified, mode, intelligence, 2)
+        # Keep both passes' steps for developer diagnostics.
+        out["steps"] = (sanitize_steps(analysis.steps)
+                        + sanitize_steps(verified.steps))
+        return out
     finally:
         _run_lock.release()

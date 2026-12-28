@@ -404,7 +404,7 @@ export const ApiPage: React.FC<ApiPageProps> = ({
                 {user.credits.credits_remaining.toLocaleString()}
               </span>{" "}
               / {user.credits.credits_total.toLocaleString()} credits left
-              this month · Ask 1 · Build 5 · GitHub Fix 10 · resets on the
+              this month · Ask 1 · Deep Think 3 · Build 5 · GitHub Fix 10 · resets on the
               1st (UTC)
               {user.app_current_period_end
                 ? ` · renews ${new Date(user.app_current_period_end).toLocaleDateString()}`

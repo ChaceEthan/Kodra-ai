@@ -439,9 +439,15 @@ def agent_run(
         AgentBusyError,
         greeting_reply,
         knowledge_reply,
+        normalize_intelligence,
         requires_api_key,
         run_agent_task,
     )
+    intelligence = normalize_intelligence(
+        getattr(req, "intelligence_mode", "auto"))
+    raw_request_id = str(getattr(req, "client_request_id", "") or "")
+    ask_request_id = raw_request_id if re.fullmatch(
+        r"[A-Za-z0-9_-]{8,80}", raw_request_id) else None
 
     # Trivial greetings and known project questions (the Ask example
     # prompts) answer instantly from bundled knowledge, free: no
@@ -463,7 +469,10 @@ def agent_run(
     # Instant replies only when no image/voice is attached: those
     # must be answered from the media, never canned knowledge.
     if req.mode == "ask" and not images and not audio:
-        reply = greeting_reply(req.task) or knowledge_reply(req.task)
+        # Greetings free in both modes; Deep Think bypasses canned
+        # knowledge so it really analyzes (PR #109).
+        reply = greeting_reply(req.task) or (
+            knowledge_reply(req.task) if intelligence == "auto" else None)
         if reply is not None:
             return {
                 "success": True,
@@ -475,6 +484,9 @@ def agent_run(
                 "provider_mode": "kodra",
                 "last_brain": None,
                 "instant": True,
+                "intelligence_mode": intelligence,
+                "reasoning_passes": 0,
+                "credits_charged": 0,
             }
 
     if requires_api_key(req.mode):
@@ -487,16 +499,21 @@ def agent_run(
     # Run=5) under a hard monthly spend cap, reserved BEFORE work
     # starts. Admin KODRA_API_KEY and anonymous Ask (gateway
     # rate-limited) bypass credits.
-    action = "run" if requires_api_key(req.mode) else "ask"
+    # Deep Think runs two reasoning passes: 3 credits (shown in the
+    # composer before sending). Auto Ask stays 1.
+    action = ("run" if requires_api_key(req.mode)
+              else "ask_deep" if intelligence == "deep" else "ask")
     meter_user, denied = _reserve_app_credits(
-        request, authorization, x_api_key, action)
+        request, authorization, x_api_key, action,
+        request_id=ask_request_id)
     if denied is not None:
         return denied
 
     try:
         provider = build_provider()  # KODRA_AGENT_PROVIDER
     except ProviderError as e:
-        _settle_app_credits(meter_user, action, 0.0, refund=True)
+        _settle_app_credits(meter_user, action, 0.0, refund=True,
+                            request_id=ask_request_id)
         from server.friendly_errors import log_and_friendly
         raise HTTPException(status_code=503,
                             detail=log_and_friendly(str(e)))
@@ -512,7 +529,8 @@ def agent_run(
         try:
             transcript = transcribe_audio(metered, audio)
         except Exception:
-            _settle_app_credits(meter_user, action, 0.0, refund=True)
+            _settle_app_credits(meter_user, action, 0.0, refund=True,
+                            request_id=ask_request_id)
             raise HTTPException(status_code=503,
                                 detail=VOICE_READ_ERROR)
         typed = task_text.strip()
@@ -529,18 +547,24 @@ def agent_run(
             workspace,
             trained_checkpoint_loaded=state.trained_checkpoint_loaded,
             images=images or None,
+            intelligence=intelligence,
         )
     except AgentBusyError as e:
-        _settle_app_credits(meter_user, action, 0.0, refund=True)
+        _settle_app_credits(meter_user, action, 0.0, refund=True,
+                            request_id=ask_request_id)
         raise HTTPException(status_code=409, detail=str(e))
     # Vision failure: honest error, credits refunded (no codebase
     # fallback answer was produced).
     if transcript:
         result["transcript"] = transcript
-    vision_failed = bool(images) and not result.get("success")
+    # A failed Ask/Deep Think answer is refunded in full.
+    ask_failed = not result.get("success")
     credits = _settle_app_credits(
-        meter_user, action, 0.0 if vision_failed else metered.cost_usd,
-        refund=vision_failed)
+        meter_user, action, 0.0 if ask_failed else metered.cost_usd,
+        refund=ask_failed, request_id=ask_request_id)
+    result["credits_charged"] = (
+        0 if ask_failed or meter_user is None
+        else {"ask": 1, "ask_deep": 3, "run": 5}.get(action, 0))
     if credits is not None:
         result["credits"] = credits
     return result

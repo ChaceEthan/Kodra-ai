@@ -310,7 +310,7 @@ export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin,
         :<button className={btn} onClick={onOpenAccount}>Log in</button>}</section>}
       {active==="usage"&&<section className={card}><h2 className="font-semibold text-white">Usage</h2>
         {user?.credits?<><p className="mt-3 text-2xl font-bold text-white">{user.credits.credits_remaining.toLocaleString()} <span className="text-sm font-normal text-slate-400">/ {user.credits.credits_total.toLocaleString()} credits left</span></p>
-        <p className={note}>Used this month: {user.credits.credits_used.toLocaleString()}. Ask 1 · Build 5 · GitHub Fix 10. Resets monthly. API usage and logs are in the Developer Console.</p></>
+        <p className={note}>Used this month: {user.credits.credits_used.toLocaleString()}. Ask 1 · Deep Think 3 · Build 5 · GitHub Fix 10. Resets monthly. API usage and logs are in the Developer Console.</p></>
         :<p className={note}>Log in to see your credits.</p>}</section>}
       {active==="developer"&&isAdmin&&<section className={card}><h2 className="font-semibold text-white">Developer</h2>
         <Toggle label={developerModeBusy?"Checking key…":"Developer mode"} value={Boolean(developerMode)} onChange={()=>onToggleDeveloperMode?.()}/>

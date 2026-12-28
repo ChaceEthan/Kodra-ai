@@ -6,7 +6,7 @@ BOTH products, with generous credits but a hard cap so a customer who
 uses everything they bought can never cost more than they paid:
 
 - Kodra app: Free 50 credits/mo, Pro 400, Team 1200.
-  Ask = 1 credit, Run = 5, Build = 5, GitHub Fix = 10. Greetings are free.
+  Ask = 1 credit, Ask Deep Think = 3 (two reasoning passes), Run = 5, Build = 5, GitHub Fix = 10. Greetings are free.
   Hard estimated provider-spend cap: Free $0.50, Pro $7, Team $18
   per UTC month. After Paddle (5% + $0.50) Pro nets $17.55 and Team
   nets $46.05, so worst-case margin stays >= $10.55 / $28.05 before
@@ -36,10 +36,10 @@ OUTPUT_USD_PER_1M = 2.50
 # Buffer for provider retries / thinking tokens not visible here.
 SAFETY_FACTOR = 1.25
 
-ACTION_CREDITS = {"ask": 1, "run": 5, "build": 5, "github_fix": 10}
+ACTION_CREDITS = {"ask": 1, "ask_deep": 3, "run": 5, "build": 5, "github_fix": 10}
 # Worst-case estimated provider cost reserved before an action starts.
 # GitHub Fix: ~20 steps of large context (safety-check scenario $0.80).
-ACTION_RESERVE_USD = {"ask": 0.05, "run": 0.30, "build": 0.30, "github_fix": 0.90}
+ACTION_RESERVE_USD = {"ask": 0.05, "ask_deep": 0.15, "run": 0.30, "build": 0.30, "github_fix": 0.90}
 
 APP_PLAN_LIMITS: Dict[str, Dict[str, Any]] = {
     "free": {"credits_per_month": 50, "spend_cap_usd": 0.50},
@@ -157,9 +157,8 @@ def reserve_transition(action: str, month: Optional[str] = None,
             if prior.get("status") in ("reserved", "completed"):
                 return None, False, PublicApiError(
                     409, "duplicate_build",
-                    "This build was already submitted, so it was not "
-                    "charged again. Check My Apps for the result, or "
-                    "start a new build.")
+                    "This request was already submitted, so it was "
+                    "not charged again.")
         if (usage["credits_used"] + credits
                 > limits["credits_per_month"]
                 or usage["spend_usd"] + reserve
