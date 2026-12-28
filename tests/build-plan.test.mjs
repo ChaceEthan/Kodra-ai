@@ -45,7 +45,8 @@ test("preview self-check flags empty body, passes rich static page", () => {
     <footer>© 2025 Zira Movies. Demo streaming platform stored locally.</footer>
     <script>renderMovies(movies)</script></body></html>`;
   assert.equal(buildLooksIncomplete(empty), true);
-  assert.equal(buildLooksIncomplete(""), true);
+  // PR #101: ungenerated empty app is Not started, not incomplete.
+  assert.equal(buildLooksIncomplete(""), false);
   const rich = `<!DOCTYPE html><html><body><header><h1>Zira</h1></header>
     <main><h2>Trending now</h2>${"<article><h3>Movie</h3><p>A great film with a full description for viewers.</p></article>".repeat(6)}</main>
     <footer>Zira</footer></body></html>`;

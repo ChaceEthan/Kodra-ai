@@ -401,6 +401,9 @@ async function startServer() {
   app.post("/api/build/projects/:projectId/rename", proxyToPy);
   app.post("/api/build/projects/:projectId/archive", proxyToPy);
   app.get("/api/build/projects/:projectId/versions", proxyToPy);
+  app.post("/api/build/gallery/remix", proxyToPy);
+  app.get("/api/build/jobs", proxyToPy);
+  app.get("/api/build/jobs/:jobId", proxyToPy);
   app.post("/api/build/projects/:projectId/versions/:versionId/restore", proxyToPy);
   // Public share link for a published Build site. Raw proxy: the
   // backend serves generated HTML with a sandbox CSP; forward the
@@ -446,6 +449,11 @@ async function startServer() {
   app.get("/api/auth/keys", proxyToPy);
   app.post("/api/auth/keys", proxyToPy);
   app.delete("/api/auth/keys/:keyId", proxyToPy);
+  // API Projects (PR #101): separate from generated apps.
+  app.get("/api/developer/projects", proxyToPy);
+  app.post("/api/developer/projects", proxyToPy);
+  app.put("/api/developer/projects/:projectId", proxyToPy);
+  app.delete("/api/developer/projects/:projectId", proxyToPy);
   app.post("/api/agent/run", (req, res, next) => {
     // Exact Ask example prompts answer in the gateway itself, before
     // rate limit/auth/credits/provider/backend - they can never show

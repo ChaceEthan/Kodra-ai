@@ -512,7 +512,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         // (if it finished server-side) is under My projects.
         onEntriesChange((prev) => prev.map((e, i) => i === index
           ? { task: e.task, mode: e.mode,
-              error: "That build was interrupted. If it finished, it is saved under My projects in the menu - otherwise tap Build and send it again." }
+              error: "That build was interrupted. If it finished, it is saved under My Apps in the menu - otherwise tap Build and send it again." }
           : e));
       }
       const fix = entry.githubFix;
@@ -820,7 +820,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       .catch((err) => onEntriesChange((prev) => prev.map((e, i) => i === index
         ? { task: trimmed, mode: "build" as AgentMode,
             error: err?.name === "AbortError"
-              ? "Build cancelled. If the server had already finished, the project is saved under My projects."
+              ? "Build cancelled. If the server had already finished, the project is saved under My Apps."
               : "Kodra couldn't build that. Please try again." }
         : e)))
       .finally(() => { setLoading(false); buildAbortRef.current = null; });
@@ -858,7 +858,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                  published: !!data.project.published,
                  publicPath: data.project.public_path || null,
                  versionsCount: data.project.versions_count || 0,
-                 qa: data.project.qa || null,
+                 qa: data.project.html ? (data.project.qa || null) : null,
                  backend: data.project.backend || null },
       }]);
     } catch { /* sidebar keeps the list; user can tap again */ }
@@ -1346,7 +1346,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                         <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#1c1c1c]">
                           <div className="relative flex items-center gap-2 border-b border-white/10 px-3 py-2">
                             {onBackToProjects && (
-                              <button onClick={onBackToProjects} aria-label="Back to My Projects"
+                              <button onClick={onBackToProjects} aria-label="Back to My Apps"
                                 className="shrink-0 rounded-full p-1.5 text-slate-400 hover:bg-white/10 hover:text-white">
                                 <ArrowLeft className="h-4 w-4" />
                               </button>)}
@@ -1631,7 +1631,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               </button>
                             )}
                           </div>
-                          {entry.build.qa && (
+                          {entry.build.html?.trim() && entry.build.qa && (
                             <div className="border-t border-white/10 px-3.5 py-2.5 text-xs text-slate-300">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-semibold text-white">

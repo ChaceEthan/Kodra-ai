@@ -916,6 +916,13 @@ def build_project_create(request: Request,
     record = new_empty_project(
         user["id"], str(payload.get("title") or ""),
         str(payload.get("project_type") or "auto"))
+    # A saved prompt/description keeps it an ungenerated draft:
+    # no generation, validation, scoring or credits on create.
+    record["prompt"] = str(payload.get("prompt") or "")[:12000]
+    record["description"] = str(
+        payload.get("description") or "")[:300]
+    if payload.get("template_id"):
+        record["template_id"] = str(payload["template_id"])[:80]
     _get_storage().project_insert(record)
     return {"success": True, "project": public_project(record)}
 
@@ -955,6 +962,13 @@ def build_project(project_id: str, request: Request):
     if not record or record.get("user_id") != user["id"]:
         raise HTTPException(status_code=404, detail="Project not found.")
     project = public_project(record, include_html=True)
+    if not (record.get("html") or "").strip():
+        # PR #101 lifecycle root-cause fix: an ungenerated app is
+        # Not started. Running QA on empty HTML produced the fake
+        # 59/100 + 9 failed tests + Repair warning for new apps.
+        project["backend"] = {"needed": False, "files": {}}
+        project["qa"] = None
+        return {"project": project}
     try:  # Phase 06 backend regenerated from the saved prompt
         from server.build_api import blueprint_for
         from server.backend_engine import generate_backend
@@ -1012,9 +1026,15 @@ def _owned_project(project_id: str, request: Request,
 def build_project_readiness(project_id: str, request: Request):
     from server.build_api import public_project
     record = _owned_project(project_id, request)
-    blockers = _publish_readiness(record)
+    generated = bool((record.get("html") or "").strip())
+    blockers = _publish_readiness(record) if generated else []
     project = public_project(record)
-    return {"ready": not blockers, "blockers": blockers,
+    return {"ready": generated and not blockers,
+            "generated": generated,
+            "lifecycle": project["status"],
+            "can_publish": generated and not blockers,
+            "can_repair": generated and bool(blockers),
+            "blockers": blockers,
             "project": project,
             "proposed_slug": project["proposed_slug"],
             "public_path": project["public_path"]}
@@ -1036,6 +1056,11 @@ def build_project_repair(project_id: str, request: Request,
     from server.orchestrator import snapshot_project
     from server.usage_meter import MeteringProvider
     record = _owned_project(project_id, request)
+    if not (record.get("html") or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail="This app has not been built yet - describe "
+                   "what to build first. Nothing to repair.")
     blockers = _publish_readiness(record)
     if not blockers:
         record["readiness_status"] = "ready"
@@ -1106,6 +1131,10 @@ def build_project_publish(project_id: str, request: Request,
             raise HTTPException(
                 status_code=409,
                 detail="That URL is already taken - choose another.")
+    if not (record.get("html") or "").strip():
+        raise HTTPException(status_code=422, detail={
+            "message": "Build this app first, then publish it.",
+            "blockers": [], "lifecycle": "not_started"})
     blockers = _publish_readiness(record)
     if blockers:
         record["readiness_status"] = "needs_repair"
@@ -2051,6 +2080,163 @@ def auth_revoke_own_key(key_id: str, request: Request):
             key_id, user["id"], user["email"])
     except PublicApiError as e:
         return _public_error(e)
+
+
+# --- API Projects (PR #101): developer integrations, separate
+# from generated apps in My Apps. Existing keys are preserved and
+# only ever shown masked (key_prefix); association is by key id.
+def _public_api_project(record, keys_by_id, store):
+    from server.public_api import public_record
+    keys = []
+    for kid in record.get("key_ids") or []:
+        key = keys_by_id.get(kid)
+        if not key:
+            continue
+        pub = public_record(key)
+        usage = {}
+        try:
+            usage = store.month_usage(key)
+        except Exception:
+            usage = {}
+        keys.append({
+            "id": pub["id"], "name": pub["name"],
+            "key_prefix": pub["key_prefix"], "plan": pub["plan"],
+            "monthly_quota": pub["monthly_quota"],
+            "monthly_token_cap": pub["monthly_token_cap"],
+            "rate_limit_per_minute": pub["rate_limit_per_minute"],
+            "requests_used": usage.get("requests", 0),
+            "total_tokens": usage.get("total_tokens", 0),
+            "revoked_at": pub["revoked_at"],
+            "last_used_at": pub["last_used_at"]})
+    return {"id": record.get("id"), "name": record.get("name"),
+            "description": record.get("description") or "",
+            "key_ids": list(record.get("key_ids") or []),
+            "keys": keys,
+            "created_at": record.get("created_at"),
+            "updated_at": record.get("updated_at")}
+
+
+def _owned_api_project(project_id, request):
+    user = _require_login(request)
+    record = _get_storage().api_project_get(project_id)
+    if not record or record.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404,
+                            detail="API project not found.")
+    return user, record
+
+
+def _own_keys_by_id(user):
+    accounts = _get_accounts()
+    user = accounts.link_existing_keys(user)
+    raw = {k["id"]: k for k in _get_api_key_store().list_keys()}
+    return {k["id"]: raw[k["id"]]
+            for k in accounts.api_keys_for(user) if k["id"] in raw}
+
+
+@app.get("/api/developer/projects")
+def api_projects_list(request: Request):
+    user = _require_login(request)
+    keys = _own_keys_by_id(user)
+    store = _get_api_key_store()
+    return {"projects": [_public_api_project(r, keys, store)
+                         for r in _get_storage()
+                         .api_project_list(user["id"])],
+            "available_keys": [
+                {"id": k["id"], "name": k.get("name"),
+                 "key_prefix": k.get("key_prefix"),
+                 "plan": k.get("plan"),
+                 "revoked_at": k.get("revoked_at")}
+                for k in keys.values()]}
+
+
+@app.post("/api/developer/projects")
+def api_project_create(request: Request,
+                       payload: Dict[str, Any] = Body(default={})):
+    import time as _t, uuid as _u
+    user = _require_login(request)
+    name = str(payload.get("name") or "").strip()[:120]
+    if not name:
+        raise HTTPException(status_code=422,
+                            detail="Name the API project.")
+    own = _own_keys_by_id(user)
+    key_ids = [k for k in (payload.get("key_ids") or [])
+               if k in own]
+    now = _t.time()
+    record = {"id": _u.uuid4().hex, "user_id": user["id"],
+              "name": name,
+              "description": str(payload.get("description")
+                                 or "")[:300],
+              "key_ids": key_ids,
+              "created_at": now, "updated_at": now}
+    _get_storage().api_project_insert(record)
+    return {"success": True, "project": _public_api_project(
+        record, own, _get_api_key_store())}
+
+
+@app.put("/api/developer/projects/{project_id}")
+def api_project_update(project_id: str, request: Request,
+                       payload: Dict[str, Any] = Body(default={})):
+    import time as _t
+    user, record = _owned_api_project(project_id, request)
+    if payload.get("name") is not None:
+        name = str(payload["name"]).strip()[:120]
+        if not name:
+            raise HTTPException(status_code=422,
+                                detail="Name the API project.")
+        record["name"] = name
+    if payload.get("description") is not None:
+        record["description"] = str(payload["description"])[:300]
+    own = _own_keys_by_id(user)
+    if payload.get("key_ids") is not None:
+        record["key_ids"] = [k for k in payload["key_ids"]
+                             if k in own]
+    record["updated_at"] = _t.time()
+    _get_storage().api_project_update(record)
+    return {"success": True, "project": _public_api_project(
+        record, own, _get_api_key_store())}
+
+
+@app.delete("/api/developer/projects/{project_id}")
+def api_project_delete(project_id: str, request: Request):
+    user, _record = _owned_api_project(project_id, request)
+    # Deleting the project never revokes/deletes its API keys.
+    _get_storage().api_project_delete(project_id, user["id"])
+    return {"success": True,
+            "message": "API project deleted. Its API keys were "
+                       "not revoked."}
+
+
+# --- Gallery remix (PR #101): independent draft from a template
+# prompt; the gallery original is never modified, no credits until
+# the user builds in the workspace.
+@app.post("/api/build/gallery/remix")
+def gallery_remix(request: Request,
+                  payload: Dict[str, Any] = Body(default={})):
+    from server.build_api import (MAX_PROJECTS_PER_USER,
+                                  new_empty_project, public_project)
+    user = _require_login(request)
+    prompt = str(payload.get("prompt") or "").strip()[:12000]
+    if not prompt:
+        raise HTTPException(status_code=422,
+                            detail="Remix needs the template prompt.")
+    if len(_get_storage().project_list(user["id"])) \
+            >= MAX_PROJECTS_PER_USER:
+        raise HTTPException(status_code=422,
+                            detail="App limit reached - delete an "
+                                   "old app in My Apps first.")
+    title = str(payload.get("title") or "").strip()[:120] \
+        or "Remix"
+    record = new_empty_project(user["id"], title, "auto")
+    customize = str(payload.get("customization") or "").strip()
+    record["prompt"] = prompt + (
+        "\n\nCustomization: " + customize if customize else "")
+    record["description"] = str(
+        payload.get("description") or "")[:300]
+    record["template_id"] = str(payload.get("template_id")
+                                or "")[:80]
+    _get_storage().project_insert(record)
+    return {"success": True, "project": public_project(record)}
+
 
 # --- Paddle billing (see BILLING.md) ---
 # Checkout/claim are public by design: the claim_id is a random secret

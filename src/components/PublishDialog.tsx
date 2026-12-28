@@ -13,6 +13,9 @@ export interface PublishableProject {
 
 interface Readiness {
   ready: boolean;
+  generated?: boolean;
+  lifecycle?: string;
+  can_repair?: boolean;
   blockers: string[];
   proposed_slug?: string;
   public_path?: string | null;
@@ -144,6 +147,8 @@ export const PublishDialog: React.FC<{
           {busy === "load" ? (
             <p className="flex items-center gap-2 text-slate-400">
               <Loader2 className="h-4 w-4 animate-spin" /> Checking readiness…</p>
+          ) : readiness && readiness.generated === false ? (
+            <p className="text-slate-300">Not started yet - build this app first, then publish it. Nothing to repair.</p>
           ) : readiness?.ready ? (
             <p className="flex items-center gap-2 text-emerald-300">
               <Check className="h-4 w-4" /> Ready to publish - validation passed.</p>

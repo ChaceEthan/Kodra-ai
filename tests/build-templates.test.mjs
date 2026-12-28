@@ -5,11 +5,11 @@ const { BUILD_TEMPLATES } = await import("../src/buildTemplates.ts");
 
 // Isaac 2026-12-27: template gallery like template marketplaces,
 // original Kodra templates (not copies of paid ones).
-test("gallery has 17 templates with complete prompts", () => {
-  assert.equal(BUILD_TEMPLATES.length, 17);
+test("gallery has 22 templates with complete prompts", () => {
+  assert.equal(BUILD_TEMPLATES.length, 22);
   const ids = BUILD_TEMPLATES.map((t) => t.id);
   for (const id of ["ecommerce", "streaming", "restaurant",
-    "football-blog", "portfolio", "saas", "dashboard", "booking"]) {
+    "football-blog", "portfolio", "saas", "dashboard", "booking", "marketplace", "agency", "real-estate", "learning", "game"]) {
     assert.ok(ids.includes(id), id);
   }
   for (const t of BUILD_TEMPLATES) {

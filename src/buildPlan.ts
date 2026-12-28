@@ -217,7 +217,9 @@ export function revealedLines(totalLines: number, elapsedMs: number): number {
  * text outside header/footer/nav/script/style must be substantial,
  * mirroring the server quality gate. */
 export function buildLooksIncomplete(html: string): boolean {
-  if (!html) return true;
+  // PR #101 lifecycle: ungenerated (empty) is Not started, never
+  // an incomplete/failed build - no Repair warning for it.
+  if (!html || !html.trim()) return false;
   let body = html;
   const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i);
   if (bodyMatch) body = bodyMatch[1];
