@@ -681,8 +681,23 @@ def build_generate(
             or len(current_html) > 200_000):
         current_html = None
 
+    # PR #108: Auto Build plans internally and starts at once;
+    # Plan First generates nothing (and charges nothing) until the
+    # user approves the structured plan. Enforced server-side so a
+    # repeated/stray request cannot skip approval. The client
+    # request id makes double taps / refresh resends idempotent.
+    from server.usage_meter import build_mode_error
+    build_mode = payload.get("build_mode") or "auto"
+    mode_error = build_mode_error(build_mode,
+                                  payload.get("plan_approved"))
+    if mode_error:
+        raise HTTPException(status_code=422, detail=mode_error)
+    raw_request_id = str(payload.get("client_request_id") or "")
+    build_request_id = raw_request_id if re.fullmatch(
+        r"[A-Za-z0-9_-]{8,80}", raw_request_id) else None
     meter_user, denied = _reserve_app_credits(
-        request, authorization, x_api_key, "build")
+        request, authorization, x_api_key, "build",
+        request_id=build_request_id)
     if denied is not None:
         return denied
     memory = (project or {}).get("memory") if project else None
@@ -696,7 +711,8 @@ def build_generate(
             metered_pre = MeteringProvider(build_provider())
             transcript = transcribe_audio(metered_pre, build_audio)
         except Exception:
-            _settle_app_credits(meter_user, "build", 0.0, refund=True)
+            _settle_app_credits(meter_user, "build", 0.0, refund=True,
+                            request_id=build_request_id)
             raise HTTPException(status_code=503,
                                 detail=VOICE_READ_ERROR)
         prompt = (transcript if prompt in ("", "Voice message")
@@ -768,7 +784,8 @@ def build_generate(
                 _finish_job("failed", error="image unreadable")
                 _record_outcome(False)
                 _settle_app_credits(meter_user, "build", 0.0,
-                                    refund=True)
+                                    refund=True,
+                                    request_id=build_request_id)
                 raise HTTPException(status_code=503,
                                     detail=IMAGE_READ_ERROR)
             if description:
@@ -790,7 +807,8 @@ def build_generate(
                 else classify_provider_failure(e))
         _finish_job("failed", error=kind)
         _record_outcome(False)
-        _settle_app_credits(meter_user, "build", 0.0, refund=True)
+        _settle_app_credits(meter_user, "build", 0.0, refund=True,
+                            request_id=build_request_id)
         import logging
         logging.getLogger("kodra.accounts").warning(
             "kodra build failed kind=%s: %s", kind, str(e)[:300])
@@ -807,7 +825,8 @@ def build_generate(
             detail=BUILD_FAILURE_MESSAGES.get(
                 kind, BUILD_FAILURE_MESSAGES["invalid"]))
     _record_outcome(True)
-    credits = _settle_app_credits(meter_user, "build", metered.cost_usd)
+    credits = _settle_app_credits(meter_user, "build", metered.cost_usd,
+                                  request_id=build_request_id)
 
     saved = False
     saved_project = None
@@ -866,6 +885,7 @@ def build_generate(
         pass
     return {
         "success": True,
+        "build_mode": build_mode,
         "title": result["title"],
         "html": result["html"],
         "backend": backend_pkg,
@@ -1750,7 +1770,8 @@ def _is_admin(authorization, x_api_key) -> bool:
         authorization, x_api_key, RUNTIME.api_key))
 
 
-def _reserve_app_credits(request, authorization, x_api_key, action):
+def _reserve_app_credits(request, authorization, x_api_key, action,
+                         request_id=None):
     """(user, None) when credits were reserved for a logged-in user;
     (None, None) for admin/anonymous bypass; (None, response) when
     credits or the hard spend cap are exhausted."""
@@ -1761,17 +1782,20 @@ def _reserve_app_credits(request, authorization, x_api_key, action):
         return None, None
     from server.public_api import PublicApiError
     try:
-        _get_accounts().reserve_app_action(user, action)
+        _get_accounts().reserve_app_action(user, action,
+                                           request_id=request_id)
     except PublicApiError as e:
         return None, _public_error(e)
     return user, None
 
 
-def _settle_app_credits(user, action, cost_usd, refund=False):
+def _settle_app_credits(user, action, cost_usd, refund=False,
+                        request_id=None):
     if not user:
         return None
     return _get_accounts().settle_app_action(
-        user["id"], action, cost_usd, refund_credits=refund)
+        user["id"], action, cost_usd, refund_credits=refund,
+        request_id=request_id)
 
 
 def _public_error(e) -> JSONResponse:

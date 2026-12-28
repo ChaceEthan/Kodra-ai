@@ -176,15 +176,16 @@ export function planFromPrompt(prompt: string, isUpdate = false): BuildPlan {
   };
 }
 
-// Real stages only (PR #89): plan is derived locally before Allow,
-// then ONE generation request runs server-side (blueprint, agents,
-// quality gate, repair) - we never mark server stages complete
-// before the response actually arrives.
+// Real stages only (PR #89): plan is derived locally before approval,
+// then ONE generation request runs server-side (requirements,
+// architecture/template selection, generation, validation, bounded
+// auto-repair) - we never mark server stages complete before the
+// response actually arrives.
 export const BUILD_STEPS = [
-  "Understanding requirements",
-  "Planning architecture",
-  "Creating files (generating)",
-  "Testing + repair",
+  "Analyzing requirements",
+  "Planning architecture, pages and template",
+  "Generating application files",
+  "Validating and auto-repairing",
   "Preparing live preview",
 ] as const;
 
@@ -246,12 +247,91 @@ export function codeRevealUnits(html: string): string[] {
   return chunks.length ? chunks : [""];
 }
 
-/** Auto Build (default, no Allow click; credit cost shown in the
- * composer before sending) vs Plan First (review plan, then Allow).
- * Ask is the separate existing mode. Preference persists. */
+/** Auto Build (default: Kodra analyzes, plans internally, generates,
+ * validates and auto-repairs with no approval click) vs Plan First
+ * (structured plan, then Approve & Build). The compact dropdown in
+ * the composer is the one selector; preference persists. */
 export type BuildModePref = "auto" | "plan";
 export const BUILD_MODE_KEY = "kodra.buildMode.v1";
 export const BUILD_CREDIT_COST = 5;
+export const BUILD_MODE_OPTIONS: {
+  value: BuildModePref; label: string; description: string;
+}[] = [
+  { value: "auto", label: "Auto Build",
+    description: "Automatically plan and build the application." },
+  { value: "plan", label: "Plan First",
+    description: "Generate a detailed plan for user approval before building." },
+];
 export function resolveBuildModePref(value: string | null): BuildModePref {
   return value === "plan" ? "plan" : "auto";
+}
+
+/** Code generation may start immediately in Auto Build; in Plan
+ * First only after the user approves the plan. The server enforces
+ * the same rule, so a stray/repeated request cannot skip approval. */
+export function shouldGenerate(mode: BuildModePref, planApproved: boolean): boolean {
+  return mode === "auto" || planApproved;
+}
+
+/** One id per build attempt, sent as client_request_id. Repeated
+ * submissions of the same attempt (double tap, refresh resend) are
+ * deduplicated server-side and never charged twice; a retry after
+ * a refunded failure may reuse it and is charged once. */
+export function newBuildRequestId(): string {
+  const c = (globalThis as any).crypto;
+  if (c?.randomUUID) return `build-${c.randomUUID()}`;
+  return `build-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export interface StructuredBuildPlan {
+  title: string;
+  overview: string;
+  pages: string[];
+  features: string[];
+  uiDirection: string;
+  stack: string;
+  backend: string;
+  database: string;
+  auth: string;
+  steps: string[];
+}
+
+/** Structured Plan First plan, derived locally from the same
+ * blueprint the server builds authoritatively before generating.
+ * No provider call and no credits until Approve & Build. */
+export function structuredPlan(prompt: string, isUpdate = false): StructuredBuildPlan {
+  const plan = planFromPrompt(prompt, isUpdate);
+  const bp = plan.blueprint;
+  const needsBackend = bp.agents.includes("Backend");
+  const style = prompt.match(/design style:\s*([^.]+)/i)?.[1]?.trim();
+  return {
+    title: plan.title,
+    overview: isUpdate
+      ? `Update the existing ${bp.appType.toLowerCase()} project, preserving everything that already works.`
+      : `A ${bp.appType.toLowerCase()} built from your description, with a working live preview, publish link and Download ZIP.`,
+    pages: bp.pages,
+    features: plan.features,
+    uiDirection: style
+      ? `${style} design, responsive from 320px phones to desktop, no overlapping text.`
+      : "Modern, clean design matched to the app type, responsive from 320px phones to desktop, no overlapping text.",
+    stack: needsBackend
+      ? "HTML/CSS/JavaScript preview; Express API + Postgres schema/migrations in the Download ZIP for your host."
+      : "HTML/CSS/JavaScript, single-file preview with split files in the Download ZIP; Kodra static publishing.",
+    backend: needsBackend
+      ? "API routes, validation and role permissions scaffolded in the ZIP (Kodra preview itself is static - no hosted full-stack claim)."
+      : "No backend needed for this app type; forms and lists work in the preview.",
+    database: needsBackend
+      ? "Postgres tables with relationships, indexes and row-level security in the ZIP schema."
+      : "No database needed; demo data lives in the app and device storage where a list must persist.",
+    auth: bp.auth.included
+      ? `Included - ${bp.auth.reason}. Roles: ${bp.roles.join(", ") || "user"}.`
+      : `Not included - ${bp.auth.reason}.`,
+    steps: [
+      "Analyze requirements and select template/components",
+      "Plan pages, architecture, backend and database",
+      "Generate the application files",
+      "Validate and automatically repair detected errors",
+      "Present the working preview for edits, publish or ZIP download",
+    ],
+  };
 }
