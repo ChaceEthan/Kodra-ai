@@ -595,7 +595,12 @@ export const AppWorkspacePage: React.FC<{
         {generated && project.qa && (
           <div className="rounded-2xl bg-white/5 p-3.5 text-[13px] text-slate-300">
             <span className="font-semibold text-white">Quality report: {project.qa.score}/100</span>
-            <span className="ml-2">{project.qa.passed} passed · {project.qa.failed} failed · {project.qa.skipped} skipped</span>
+            <span className="ml-2">{project.qa.passed} passed · {project.qa.failed} failed · {project.qa.skipped} skipped (not passed)</span>
+            {project.qa.evidence && <p className="mt-1 text-[12px] text-slate-400">
+              Requirements verified {project.qa.evidence.verified}
+              {project.qa.evidence.missing?.length ? ` · missing: ${project.qa.evidence.missing.slice(0, 3).join(", ")}` : ""}
+              {" · "}{project.qa.evidence.readiness === "ready_to_publish" ? "Ready to publish" : "Needs repair before publishing"}
+              {" · Browser tests skipped (no browser worker yet)"}</p>}
             {!!project.qa.blockers?.length && <ul className="mt-1.5 list-disc pl-4 text-amber-200">
               {project.qa.blockers.slice(0, 5).map((b: string, i: number) => <li key={i}>{b}</li>)}</ul>}
           </div>)}

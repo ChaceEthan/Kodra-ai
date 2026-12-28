@@ -1200,6 +1200,24 @@ def generate_build(provider, prompt: str,
                 "kodra build attempt=%d incomplete kind=%s reason=%s",
                 attempt + 1, last_kind, last_reason)
             continue
+        # PR #103: deterministic auto-repair BEFORE delivery -
+        # broken anchors / duplicate ids / unsafe innerHTML /
+        # alt+labels / dead nav buttons are fixed mechanically
+        # (free, verified) instead of reaching the user as a
+        # manual Repair task or a publish blocker.
+        try:
+            from .auto_repair import auto_repair
+        except Exception:
+            try:
+                from auto_repair import auto_repair
+            except Exception:
+                auto_repair = None
+        repair_fixes = []
+        if auto_repair:
+            doc, repair_fixes = auto_repair(doc, blueprint)
+            if repair_fixes:
+                log.warning("kodra build auto-repair fixes=%s",
+                            "; ".join(repair_fixes[:8]))
         problems = validate_build_html(doc, prompt)
         report = None
         if blueprint:
@@ -1241,6 +1259,7 @@ def generate_build(provider, prompt: str,
                 log.warning("kodra build recovered on compact retry")
             return {"title": title_from_html(doc), "html": doc,
                     "attempts": attempt + 1, "qa": qa_report,
+                    "auto_repair_fixes": repair_fixes,
                     "blueprint": blueprint, "completeness": report}
         if not problems and len(_main_visible_text(doc)) >= 600:
             # Truncated after rich static content and valid JS:
@@ -1251,6 +1270,7 @@ def generate_build(provider, prompt: str,
                 "(%d chars)", len(doc))
             return {"title": title_from_html(doc), "html": doc,
                     "attempts": attempt + 1, "qa": qa_report,
+                    "auto_repair_fixes": repair_fixes,
                     "blueprint": blueprint, "completeness": report}
         if problems:
             # Broken/empty document: never save/publish it as
@@ -1510,7 +1530,11 @@ def public_project(record: Dict[str, Any],
     return out
 
 
-SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+# PR #103 root cause: custom slugs like "kimu"/"my-site" passed
+# publish validation (3-64 chars) but failed this 8+ regex at
+# /p/<slug>, so the published site returned "Site not found".
+SLUG_RE = re.compile(
+    r"^(?:[a-z0-9][a-z0-9-]{1,62}[a-z0-9]|[A-Za-z0-9_-]{8,64})$")
 
 # Published sites are user-generated code served from Kodra's own
 # origin, so they run in an opaque-origin sandbox: scripts work,
@@ -1530,6 +1554,28 @@ def new_public_slug() -> str:
     return secrets.token_urlsafe(12)
 
 
+def publish_health(record: Dict[str, Any]) -> List[str]:
+    """Pre-publish health check on the actual artifact: complete
+    index document, resolvable slug, no localhost/placeholder
+    assets. [] means healthy."""
+    problems = []
+    doc = record.get("html") or ""
+    if not doc.strip():
+        return ["nothing built yet"]
+    if "</html>" not in doc.lower():
+        problems.append("index document is truncated (no </html>)")
+    slug = record.get("public_slug") or ""
+    if slug and not SLUG_RE.match(slug):
+        problems.append("published URL slug would not resolve")
+    for src in re.findall(r"(?:src|href)=['\"]([^'\"]+)", doc):
+        if src.startswith(("http://localhost", "http://127.0.0.1",
+                           "https://example.com",
+                           "https://placeholder")):
+            problems.append("placeholder/local asset: " + src[:60])
+            break
+    return problems
+
+
 def publish_project(record: Dict[str, Any],
                     slug: Optional[str] = None) -> Dict[str, Any]:
     if slug:
@@ -1538,6 +1584,13 @@ def publish_project(record: Dict[str, Any],
         record["public_slug"] = new_public_slug()
     record["published"] = True
     record["readiness_status"] = "ready"
+    # Deployment snapshot: /p/<slug> serves THIS version until a
+    # successful republish, so edits or a failed update never
+    # break the live site (PR #103).
+    record["published_html"] = record.get("html") or ""
+    record["published_at"] = time.time()
+    record["published_version"] = int(
+        record.get("published_version") or 0) + 1
     record["updated_at"] = time.time()
     return record
 
