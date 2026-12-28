@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api";
-import { ArrowUp, Briefcase, CalendarCheck, Camera, Check, Code2, Copy, Download, Eye, FileArchive, FileText, Film, Globe, GitPullRequest, Image as ImageIcon, LayoutDashboard, Link2, Loader2, Maximize2, Mic, Pause, Monitor, Plus, Rocket, ShieldAlert, ShoppingCart, Smartphone, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, Briefcase, CalendarCheck, Camera, Check, Code2, Copy, Download, Eye, FileArchive, FileText, Film, Globe, GitPullRequest, Image as ImageIcon, LayoutDashboard, Link2, Loader2, Maximize2, Mic, MoreVertical, Pause, Monitor, Plus, RefreshCw, Rocket, ShieldAlert, ShoppingCart, Smartphone, Tablet, Pencil, Play, RotateCcw, Trophy, UtensilsCrossed, Heart, BookOpen, ThumbsUp, ThumbsDown, X } from "lucide-react";
 import { KodraLogo } from "./KodraLogo";
+import { PublishDialog } from "./PublishDialog";
 import { TypingText } from "./TypingText";
 import { effectiveAgentMode } from "../adminAccess";
 import { projectSlug, projectZip, splitProject, type BackendPackage } from "../projectZip";
@@ -120,6 +121,7 @@ interface AgentChatProps {
   /** Called once the attach signal is consumed, so remounts don't re-attach. */
   onAttachFixConsumed?: () => void;
   openTemplatesSignal?: number;
+  onBackToProjects?: () => void;
 }
 
 const EXAMPLES = [
@@ -155,6 +157,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   onAttachFixConsumed,
   openProjectSignal = null,
   openTemplatesSignal = 0,
+  onBackToProjects,
 }) => {
   // Run was removed from the UI for everyone; a stale Run selection
   // falls back to Ask and can never send a Run task from here.
@@ -212,6 +215,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [playingVoice, setPlayingVoice] = useState<number | null>(null);
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const [publishBusy, setPublishBusy] = useState<number | null>(null);
+  const [publishDialog, setPublishDialog] = useState<number | null>(null);
+  const [workspaceMenu, setWorkspaceMenu] = useState<number | null>(null);
+  const [visualOpen, setVisualOpen] = useState<ReadonlySet<number>>(new Set());
+  const [previewNonce, setPreviewNonce] = useState<Record<number, number>>({});
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [codeView, setCodeView] = useState<ReadonlySet<number>>(new Set());
   const [codeTab, setCodeTab] = useState<Record<number, string>>({});
@@ -840,11 +847,13 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     try {
       const res = await apiFetch(`/api/build/projects/${id}`);
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.project?.html) return;
+      if (!res.ok || !data?.project) return;
       onEntriesChange((prev) => [...prev, {
         task: `Open project: ${data.project.title}`,
         mode: "build" as AgentMode,
-        build: { title: data.project.title, html: data.project.html,
+        build: { title: data.project.title, html: data.project.html || "",
+                 message: data.project.html ? undefined
+                   : "Empty project - describe what you want to build below.",
                  projectId: data.project.id, saved: true,
                  published: !!data.project.published,
                  publicPath: data.project.public_path || null,
@@ -1335,40 +1344,58 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                         />
                       ) : entry.build ? (
                         <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#1c1c1c]">
-                          <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3.5 py-2.5">
+                          <div className="relative flex items-center gap-2 border-b border-white/10 px-3 py-2">
+                            {onBackToProjects && (
+                              <button onClick={onBackToProjects} aria-label="Back to My Projects"
+                                className="shrink-0 rounded-full p-1.5 text-slate-400 hover:bg-white/10 hover:text-white">
+                                <ArrowLeft className="h-4 w-4" />
+                              </button>)}
                             <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">{entry.build.title}</span>
-                            <button onClick={() => setCodeView((prev) => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; })}
-                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
-                              {codeView.has(i) ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
-                              {codeView.has(i) ? "Preview" : "Code"}
+                            <span className="hidden shrink-0 text-[11px] text-slate-500 sm:block">
+                              {entry.build.saved ? "Saved" : "Not saved"}{entry.build.published ? " · Published" : ""}
+                            </span>
+                            {entry.build.projectId && (
+                              <button onClick={() => setPublishDialog(i)}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-cyan-500 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-cyan-400">
+                                <Globe className="h-3 w-3" /> {entry.build.published ? "Deployment" : "Publish"}
+                              </button>)}
+                            <button aria-label="Project menu"
+                              onClick={() => setWorkspaceMenu(workspaceMenu === i ? null : i)}
+                              className="shrink-0 rounded-full p-1.5 text-slate-400 hover:bg-white/10 hover:text-white">
+                              <MoreVertical className="h-4 w-4" />
                             </button>
-                            {!codeView.has(i) && (<>
-                            <button onClick={() => previewRefs.current.get(i)?.requestFullscreen?.().catch(() => {})}
-                              title="Fullscreen preview"
-                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
-                              <Maximize2 className="h-3 w-3" /> Fullscreen
-                            </button>
-                            </>)}
-                            <button onClick={() => downloadHtml(entry.build!)}
-                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
-                              <Download className="h-3 w-3" /> Download HTML
-                            </button>
-                            <button onClick={() => downloadZip(entry.build!)}
-                              title="All code in one ZIP for VS Code"
-                              className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white">
-                              <FileArchive className="h-3 w-3" /> Download ZIP
-                            </button>
-                            {entry.build.projectId && !entry.build.published && (
-                              <button onClick={() => setPublished(i, entry.build!, true)}
-                                disabled={publishBusy === i}
-                                className="inline-flex items-center gap-1 rounded-full bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-400 disabled:opacity-60">
-                                <Globe className="h-3 w-3" />
-                                {publishBusy === i ? "Publishing..." : "Publish"}
-                              </button>
-                            )}
+                            {workspaceMenu === i && (
+                              <div className="absolute right-2 top-full z-30 mt-1 w-56 overflow-hidden rounded-xl border border-white/10 bg-[#242424] py-1.5 shadow-xl">
+                                {([["terminal", "Build log"], ["tests", "Tests"]] as const).map(([tab, label]) => (
+                                  <button key={tab}
+                                    onClick={() => { setWorkspaceMenu(null);
+                                      setWorkspaceTab((prev) => ({ ...prev, [i]: tab }));
+                                      setCodeView((prev) => { const n = new Set(prev); n.delete(i); return n; }); }}
+                                    className="flex w-full px-3.5 py-2 text-left text-[13px] text-slate-200 hover:bg-white/10">{label}</button>
+                                ))}
+                                {!!entry.build.versionsCount && entry.build.projectId && (
+                                  <button onClick={() => { setWorkspaceMenu(null); void restorePrevious(i, entry.build!); }}
+                                    className="flex w-full px-3.5 py-2 text-left text-[13px] text-slate-200 hover:bg-white/10">
+                                    Version history - restore previous</button>)}
+                                <button onClick={() => { setWorkspaceMenu(null);
+                                    setVisualOpen((prev) => { const n = new Set(prev);
+                                      if (n.has(i)) n.delete(i); else n.add(i); return n; }); }}
+                                  className="flex w-full px-3.5 py-2 text-left text-[13px] text-slate-200 hover:bg-white/10">
+                                  Visual editor</button>
+                                <button onClick={() => { setWorkspaceMenu(null); downloadZip(entry.build!); }}
+                                  className="flex w-full px-3.5 py-2 text-left text-[13px] text-slate-200 hover:bg-white/10">
+                                  Export ZIP (VS Code)</button>
+                                <button onClick={() => { setWorkspaceMenu(null); downloadHtml(entry.build!); }}
+                                  className="flex w-full px-3.5 py-2 text-left text-[13px] text-slate-200 hover:bg-white/10">
+                                  Export HTML</button>
+                                {entry.build.published && entry.build.projectId && (
+                                  <button onClick={() => { setWorkspaceMenu(null); void setPublished(i, entry.build!, false); }}
+                                    className="flex w-full px-3.5 py-2 text-left text-[13px] text-slate-200 hover:bg-white/10">
+                                    Unpublish</button>)}
+                              </div>)}
                           </div>
                           <div className="flex gap-1 overflow-x-auto border-b border-white/10 px-3 pt-2" role="tablist" aria-label="Project workspace">
-                            {(["chat", "preview", "code", "files", "terminal", "tests"] as const).map((tab) => {
+                            {(["chat", "preview", "code", "files"] as const).map((tab) => {
                               const active = (workspaceTab[i] || (codeView.has(i) ? "code" : "preview")) === tab;
                               return (
                                 <button key={tab} role="tab" aria-selected={active}
@@ -1385,49 +1412,43 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                             })}
                             <span className="ml-auto hidden shrink-0 py-1.5 text-[10px] text-slate-500 sm:block">Ask for changes in chat below</span>
                           </div>
-                          {entry.build.published && entry.build.publicPath && (
-                            <div className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-cyan-500/5 px-3.5 py-2.5">
-                              <Globe className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
-                              <a href={entry.build.publicPath} target="_blank" rel="noreferrer"
-                                className="min-w-0 flex-1 truncate text-xs text-cyan-200 underline">
-                                {`${window.location.origin}${entry.build.publicPath}`}
-                              </a>
-                              <button onClick={() => copyShareLink(i, entry.build!.publicPath!)}
-                                className="inline-flex items-center gap-1 rounded-full border border-cyan-500/40 px-2.5 py-1 text-[11px] text-cyan-200 hover:text-white">
-                                {copiedIndex === i ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                                {copiedIndex === i ? "Copied" : "Copy link"}
-                              </button>
-                              <button onClick={() => setPublished(i, entry.build!, false)}
-                                disabled={publishBusy === i}
-                                className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-400 hover:text-white disabled:opacity-60">
-                                Unpublish
-                              </button>
-                            </div>
-                          )}
                           {!codeView.has(i) && workspaceTab[i] !== "terminal" && workspaceTab[i] !== "tests" && workspaceTab[i] !== "files" && (
-                            <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 px-3.5 py-2">
-                              <Smartphone className="h-3.5 w-3.5 text-slate-400" />
-                              {[320, 375, 390, 768, 1024].map((w) => (
-                                <button key={w}
+                            <div className="flex items-center gap-1 border-b border-white/10 px-3 py-1.5">
+                              {([["Mobile", Smartphone, 390], ["Tablet", Tablet, 768], ["Desktop", Monitor, null]] as const).map(([label, Icon, w]) => (
+                                <button key={label} title={label} aria-label={`${label} preview`}
                                   onClick={() => setDeviceWidth((prev) => ({ ...prev, [i]: w }))}
-                                  className={`rounded-full border px-2 py-0.5 text-[11px] ${deviceWidth[i] === w ? "border-cyan-500/60 text-cyan-200" : "border-white/10 text-slate-400 hover:text-white"}`}>
-                                  {w}px
-                                </button>
-                              ))}
-                              <button onClick={() => setDeviceWidth((prev) => ({ ...prev, [i]: null }))}
-                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${!deviceWidth[i] ? "border-cyan-500/60 text-cyan-200" : "border-white/10 text-slate-400 hover:text-white"}`}>
-                                <Monitor className="h-3 w-3" /> Desktop
-                              </button>
-                              <button onClick={() => setLandscape((prev) => ({ ...prev, [i]: !prev[i] }))}
-                                className={`rounded-full border px-2 py-0.5 text-[11px] ${landscape[i] ? "border-cyan-500/60 text-cyan-200" : "border-white/10 text-slate-400 hover:text-white"}`}>
-                                Landscape
-                              </button>
-                              <span className="text-[10px] text-slate-500">Viewport simulation</span>
+                                  className={`rounded-full p-2 ${deviceWidth[i] === w || (w === null && !deviceWidth[i])
+                                    ? "bg-white/10 text-cyan-200" : "text-slate-400 hover:text-white"}`}>
+                                  <Icon className="h-4 w-4" />
+                                </button>))}
+                              <select aria-label="Exact viewport width"
+                                value={deviceWidth[i] ? String(deviceWidth[i]) : ""}
+                                onChange={(e) => setDeviceWidth((prev) => ({ ...prev,
+                                  [i]: e.target.value ? Number(e.target.value) : null }))}
+                                className="rounded-full border border-white/10 bg-[#111] px-2 py-1 text-[11px] text-slate-300">
+                                <option value="">Width</option>
+                                {[320, 375, 390, 768, 1024, 1440].map((w) =>
+                                  <option key={w} value={w}>{w}px</option>)}
+                              </select>
+                              <button title="Landscape" aria-label="Landscape preview"
+                                onClick={() => setLandscape((prev) => ({ ...prev, [i]: !prev[i] }))}
+                                className={`rounded-full px-2 py-1 text-[11px] ${landscape[i] ? "bg-white/10 text-cyan-200" : "text-slate-400 hover:text-white"}`}>
+                                Landscape</button>
+                              <span className="ml-auto flex items-center gap-1">
+                                <button title="Refresh preview" aria-label="Refresh preview"
+                                  onClick={() => setPreviewNonce((prev) => ({ ...prev, [i]: (prev[i] || 0) + 1 }))}
+                                  className="rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white">
+                                  <RefreshCw className="h-4 w-4" /></button>
+                                <button title="Fullscreen preview" aria-label="Fullscreen preview"
+                                  onClick={() => previewRefs.current.get(i)?.requestFullscreen?.().catch(() => {})}
+                                  className="rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white">
+                                  <Maximize2 className="h-4 w-4" /></button>
+                              </span>
                             </div>
                           )}
-                          {entry.build.projectId && !codeView.has(i) && workspaceTab[i] !== "terminal" && workspaceTab[i] !== "tests" && workspaceTab[i] !== "files" && (
+                          {entry.build.projectId && visualOpen.has(i) && !codeView.has(i) && workspaceTab[i] !== "terminal" && workspaceTab[i] !== "tests" && workspaceTab[i] !== "files" && (
                             <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 px-3.5 py-2">
-                              <span className="text-[11px] text-slate-400">Visual edit:</span>
+                              <span className="text-[11px] text-slate-400">Visual editor:</span>
                               <input value={visualTitle[i] ?? entry.build.title}
                                 onChange={(e) => setVisualTitle((prev) => ({ ...prev, [i]: e.target.value }))}
                                 aria-label="Site title"
@@ -1445,6 +1466,19 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               </button>
                             </div>
                           )}
+                          {publishDialog === i && entry.build.projectId && (
+                            <PublishDialog
+                              project={{ id: entry.build.projectId, title: entry.build.title,
+                                published: entry.build.published,
+                                public_path: entry.build.publicPath }}
+                              onClose={() => setPublishDialog(null)}
+                              onChanged={(project) => onEntriesChange((prev) => prev.map((e, j) =>
+                                j === i && e.build ? { ...e, build: { ...e.build,
+                                  title: project.title || e.build.title,
+                                  html: project.html || e.build.html,
+                                  published: !!project.published,
+                                  publicPath: project.public_path || null } } : e))}
+                            />)}
                           {editMsg[i] && (
                             <p className="border-b border-white/10 px-3.5 py-2 text-xs text-amber-200">{editMsg[i]}</p>
                           )}
@@ -1454,10 +1488,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                               <span className="min-w-0 flex-1 text-xs text-amber-200">
                                 This build looks incomplete - the page body is empty.
                               </span>
-                              <button onClick={() => rebuildBuild(i)}
-                                className="rounded-full bg-amber-500 px-3 py-1 text-[11px] font-semibold text-black hover:bg-amber-400">
-                                Rebuild
-                              </button>
+                              {entry.build.projectId ? (
+                                <button onClick={() => setPublishDialog(i)}
+                                  className="rounded-full bg-amber-500 px-3 py-1 text-[11px] font-semibold text-black hover:bg-amber-400">
+                                  Repair &amp; Validate
+                                </button>) : (
+                                <button onClick={() => rebuildBuild(i)}
+                                  className="rounded-full bg-amber-500 px-3 py-1 text-[11px] font-semibold text-black hover:bg-amber-400">
+                                  Rebuild
+                                </button>)}
                             </div>
                           )}
                           {workspaceTab[i] === "terminal" ? (
@@ -1565,8 +1604,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                           })() : (
                             <div ref={(el) => { if (el) previewRefs.current.set(i, el); }}
                               className="flex justify-center bg-[#111]">
-                              <iframe title={entry.build.title} sandbox="allow-scripts"
-                                srcDoc={entry.build.html}
+                              <iframe key={previewNonce[i] || 0} title={entry.build.title} sandbox="allow-scripts"
+                                srcDoc={entry.build.html || "<body style=\"font-family:sans-serif;padding:2rem;color:#555\">Empty project - describe what you want to build in chat below.</body>"}
                                 style={deviceWidth[i] ? {
                                   width: landscape[i]
                                     ? Math.min(760, Math.round(deviceWidth[i]! * 1.7))

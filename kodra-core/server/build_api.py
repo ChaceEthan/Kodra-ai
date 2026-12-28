@@ -1235,21 +1235,93 @@ def memory_prompt_block(memory: Optional[Dict[str, Any]]) -> str:
                 (memory.get("requirements") or "")[:800]))
 
 
+PROJECT_TYPES = ("auto", "website", "application", "import")
+
+
+def project_type_label(record: Dict[str, Any]) -> str:
+    kind = str(record.get("project_type") or "").lower()
+    if kind in ("website", "application"):
+        return kind
+    template = str((record.get("memory") or {}).get("template") or "")
+    if any(k in template for k in ("mgmt", "dashboard", "crm",
+                                   "finance", "inventory", "hospital",
+                                   "school", "church_mgmt", "saas")):
+        return "application"
+    prompt = (record.get("prompt") or "").lower()
+    if any(k in prompt for k in ("management system", "dashboard",
+                                 "crm", "admin panel", " app")):
+        return "application"
+    return "website"
+
+
+def project_status(record: Dict[str, Any]) -> str:
+    """Lifecycle derived from real record state (PR #100): never a
+    fake progress state. Published wins, empty is Draft, a stored
+    readiness verdict or the quality gate decides Ready vs
+    Needs repair."""
+    if record.get("deleted_at"):
+        return "deleted"
+    if record.get("archived"):
+        return "archived"
+    if record.get("published") and record.get("public_slug"):
+        return "published"
+    if not (record.get("html") or "").strip():
+        return "draft"
+    cached = record.get("readiness_status")
+    if cached in ("ready", "needs_repair"):
+        return cached
+    problems = validate_build_html(record.get("html") or "",
+                                   record.get("prompt") or "")
+    return "needs_repair" if problems else "ready"
+
+
+def slugify_title(title: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-",
+                  (title or "").lower()).strip("-")[:48].strip("-")
+    return slug or "kodra-project"
+
+
+CUSTOM_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
+RESERVED_SLUGS = {"api", "app", "admin", "pricing", "terms",
+                  "privacy", "support", "login", "signup", "p",
+                  "kodra", "www"}
+
+
+def valid_custom_slug(slug: str) -> bool:
+    return bool(CUSTOM_SLUG_RE.match(slug or "")) \
+        and slug not in RESERVED_SLUGS and "--" not in slug
+
+
 def new_project(user_id: str, title: str, prompt: str,
-                doc: str) -> Dict[str, Any]:
+                doc: str, project_type: str = "auto",
+                title_custom: bool = False) -> Dict[str, Any]:
     now = time.time()
     return {
         "id": uuid.uuid4().hex,
         "user_id": user_id,
         "title": title,
+        "title_custom": bool(title_custom),
+        "project_type": (project_type if project_type in
+                         PROJECT_TYPES else "auto"),
         "prompt": prompt,
         "html": doc,
-        "memory": project_memory(prompt),
+        "memory": project_memory(prompt) if prompt else {},
         "created_at": now,
         "updated_at": now,
         "published": False,
         "public_slug": None,
+        "deleted_at": None,
+        "readiness_status": None,
     }
+
+
+def new_empty_project(user_id: str, title: str,
+                      project_type: str = "auto") -> Dict[str, Any]:
+    """Empty draft created from New Project: real persistent record,
+    no build credits charged until the user actually builds."""
+    title = (title or "").strip()[:120] or "Untitled project"
+    return new_project(user_id, title, "", "",
+                       project_type=project_type, title_custom=True)
 
 
 def public_project(record: Dict[str, Any],
@@ -1270,6 +1342,14 @@ def public_project(record: Dict[str, Any],
                    ("template", "style", "modules", "industry_pack")},
         "versions_count": len(record.get("versions") or []),
         "archived": bool(record.get("archived")),
+        "project_type": project_type_label(record),
+        "status": project_status(record),
+        "has_html": bool((record.get("html") or "").strip()),
+        # Owner-only view: the slug is shown so the publish dialog
+        # can prefill it; the public path stays published-only.
+        "slug": record.get("public_slug"),
+        "proposed_slug": (record.get("public_slug")
+                          or slugify_title(record.get("title") or "")),
     }
     try:
         from .orchestrator import public_versions
@@ -1305,10 +1385,14 @@ def new_public_slug() -> str:
     return secrets.token_urlsafe(12)
 
 
-def publish_project(record: Dict[str, Any]) -> Dict[str, Any]:
-    if not record.get("public_slug"):
+def publish_project(record: Dict[str, Any],
+                    slug: Optional[str] = None) -> Dict[str, Any]:
+    if slug:
+        record["public_slug"] = slug
+    elif not record.get("public_slug"):
         record["public_slug"] = new_public_slug()
     record["published"] = True
+    record["readiness_status"] = "ready"
     record["updated_at"] = time.time()
     return record
 

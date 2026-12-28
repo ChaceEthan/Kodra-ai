@@ -135,6 +135,7 @@ def duplicate_record(record: Dict[str, Any]) -> Dict[str, Any]:
     out["published"] = False
     out["public_slug"] = None
     out["archived"] = False
+    out["deleted_at"] = None
     out["created_at"] = now
     out["updated_at"] = now
     return out

@@ -600,6 +600,7 @@ export default function App() {
                 attachFixSignal={attachFixSignal}
                 openTemplatesSignal={openTemplatesSignal}
                 openProjectSignal={openProjectSignal}
+                onBackToProjects={() => setView("projects")}
                 onAttachFixConsumed={() => setAttachFixSignal(0)}
               />
             )
@@ -615,7 +616,7 @@ export default function App() {
                 {developerMode && view === "training" && <TrainingDashboard />}
                 {developerMode && view === "generation" && <GenerationPlayground />}
                 {view === "projects" && (
-                  <ProjectsPage user={user} onOpenProject={openProject}
+                  <ProjectsPage user={user} onOpenProject={openProject} onImportGitHub={openFixRepo}
                     onOpenAccount={() => openAccount("login")} />
                 )}
                 {view === "settings" && (
