@@ -771,6 +771,8 @@ export default function App() {
                     onOpenTool={openTool}
                     onPreferencesChange={(p: KodraPreferences) => { setMode(p.default_mode);
                       setUser((u) => u ? { ...u, preferences: { ...(u.preferences||{}), ...p } } : u); }}
+                    onAvatarChange={(hasAvatar: boolean, updatedAt: string | null) =>
+                      setUser((u) => u ? { ...u, has_avatar: hasAvatar, avatar_updated_at: updatedAt } : u)}
                     onOpenAccount={() => openAccount("login")}
                     onOpenBilling={openBilling}
                     onLogout={handleLogout}

@@ -34,6 +34,8 @@ export interface KodraUser {
   api_keys?: any[];
   preferences?: any;
   created_at?: string;
+  has_avatar?: boolean;
+  avatar_updated_at?: string | null;
 }
 
 export function storedSessionToken(): string | null {
