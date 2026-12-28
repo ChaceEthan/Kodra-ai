@@ -1063,7 +1063,14 @@ class FallbackChainProvider(ModelProvider):
                              else f"{label} step failed ({error})")
             else:
                 parts.append(f"{label} fallback also failed: {error}")
-        raise ProviderError("; ".join(parts)) from None
+        error = ProviderError("; ".join(parts))
+        # Server-side only: every brain that was actually tried
+        # (OpenRouter free included when configured) and why it
+        # failed, so Build can log/classify per brain instead of
+        # collapsing the chain into one "busy" (PR #102). Never
+        # sent to users - friendly messages replace it.
+        error.failures = list(failures)  # type: ignore[attr-defined]
+        raise error from None
 
 
 class HybridProvider(FallbackChainProvider):

@@ -280,7 +280,11 @@ async function startServer() {
       console.error(`[Kodra AI Agent] Proxy error for ${req.originalUrl}: ${timedOut ? "timeout" : err?.message}`);
       res.status(503).json({
         success: false,
-        error: timedOut ? "That took too long. Try a smaller, more specific task." : "Kodra is busy right now. Try again in a minute.",
+        error: timedOut
+          ? (req.originalUrl.startsWith("/api/build/")
+            ? "That build took too long and stopped before finishing. Check My Apps first - if it is not there, tap Retry build and Kodra will try a smaller, faster version."
+            : "That took too long. Try a smaller, more specific task.")
+          : "Kodra is busy right now. Try again in a minute.",
         indicators: {
           backend_connected: false,
           model_initialized: false,
@@ -356,7 +360,7 @@ async function startServer() {
     const decision = askRateLimiter.check(req.ip || req.socket.remoteAddress || "unknown");
     if (!decision.allowed) {
       res.setHeader("Retry-After", String(Math.ceil(decision.retryAfterMs / 1000)));
-      res.status(429).json({ success: false, error: "Kodra is busy right now. Try again in a minute." });
+      res.status(429).json({ success: false, error: "Kodra's building capacity is full right now, so your app was not built. Your credits were not charged. Tap Retry build in a minute - your prompt is saved." });
       return;
     }
     next();

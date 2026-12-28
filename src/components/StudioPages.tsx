@@ -3,9 +3,10 @@ import {
   ArrowLeft, Camera, Check, Copy, Download, FileArchive, FolderOpen,
   Globe, Image as ImageIcon, LayoutGrid, Loader2, Maximize, Mic,
   Monitor, MoreVertical, Paperclip, Pencil, Plus, RefreshCw, Search,
-  Send, Smartphone, Sparkles, Square, Tablet, Trash2, Upload, X,
+  RotateCcw, Send, Smartphone, Sparkles, Square, Tablet, Trash2, Upload, X,
 } from "lucide-react";
 import { apiFetch } from "../api";
+import { friendlyError, serverErrorMessage } from "../friendlyError";
 import type { KodraUser } from "../account";
 import { BUILD_TEMPLATES, type BuildTemplate } from "../buildTemplates";
 import { KodraLogo } from "./KodraLogo";
@@ -14,10 +15,10 @@ import { projectZip, splitProject } from "../projectZip";
 import { listZipEntries, processImageFile, type ImagePayload } from "../attachments";
 import { blobToVoiceNote, openMicrophoneStream, pickRecordingMimeType, type VoiceNotePayload } from "../voice";
 
-const detailText = (data: any): string =>
-  typeof data?.detail === "string" ? data.detail
-  : typeof data?.detail?.message === "string" ? data.detail.message
-  : "That did not work - try again.";
+// Gateway errors arrive as {error: "..."}, backend as {detail} -
+// read both (PR #102: workspace used to drop gateway messages).
+const detailText = (data: any, status = 0): string =>
+  friendlyError(serverErrorMessage(data, status));
 
 export const LIFECYCLE_LABEL: Record<string, string> = {
   not_started: "Not started", draft: "Not started", planning: "Planning",
@@ -451,7 +452,8 @@ export const ApiProjectsPage: React.FC<{
 interface WorkspaceProject { id: string; title: string; prompt?: string; html?: string;
   status?: string; generated?: boolean; has_html?: boolean; published?: boolean;
   public_path?: string | null; proposed_slug?: string; slug?: string | null;
-  qa?: any; backend?: any; versions_count?: number; updated_at?: number; }
+  qa?: any; backend?: any; versions_count?: number; updated_at?: number;
+  last_build_prompt?: string; last_build_error_kind?: string | null; }
 
 export const AppWorkspacePage: React.FC<{
   projectId: string;
@@ -466,6 +468,9 @@ export const AppWorkspacePage: React.FC<{
   const [events, setEvents] = useState<string[]>([]);
   const [messages, setMessages] = useState<{ role: string; text: string }[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  // PR #102: last failed build prompt - Retry build resends the
+  // same prompt to the same project (Auto Build has no Allow).
+  const [failedPrompt, setFailedPrompt] = useState<string | null>(null);
   const [device, setDevice] = useState<"mobile" | "tablet" | "desktop">("desktop");
   const [refresh, setRefresh] = useState(0);
   const [publishOpen, setPublishOpen] = useState(false);
@@ -480,8 +485,15 @@ export const AppWorkspacePage: React.FC<{
     try {
       const res = await apiFetch(`/api/build/projects/${projectId}`);
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.project) setProject(data.project);
-      else setNote(detailText(data));
+      if (res.ok && data?.project) {
+        setProject(data.project);
+        // Restore a failed build after refresh: prompt + Retry,
+        // project itself stayed Not started / unchanged.
+        if (data.project.last_build_prompt) {
+          setFailedPrompt((prev) => prev ?? data.project.last_build_prompt);
+          if (!data.project.has_html) setTab("chat");
+        }
+      } else setNote(detailText(data, res.status));
     } catch { setNote("Could not load this app."); }
     finally { setLoading(false); }
   }, [projectId]);
@@ -489,7 +501,7 @@ export const AppWorkspacePage: React.FC<{
 
   const build = useCallback(async (text: string) => {
     if (!text.trim() || building) return;
-    setBuilding(true); setNote(null); setEvents([]);
+    setBuilding(true); setNote(null); setEvents([]); setFailedPrompt(null);
     setMessages((m) => [...m, { role: "You", text }]);
     // Real job events via polling the persistent job record
     // (generation is one server request; no fake timer progress).
@@ -511,13 +523,23 @@ export const AppWorkspacePage: React.FC<{
           images: attach.images || undefined, audio: attach.audio || undefined }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) { setNote(detailText(data)); return; }
+      if (!res.ok) {
+        setFailedPrompt(text);
+        setNote(detailText(data, res.status));
+        setTab("chat");
+        return;
+      }
       setMessages((m) => [...m, { role: "Kodra", text: data.message || "Built." }]);
       const jobEvents = data.orchestration?.job?.events || [];
       setEvents([...jobEvents.map((e: any) => `${e.type}: ${e.detail}`),
         "files: index.html, styles.css, app.js, README.md"]);
       await load(); setTab("preview");
-    } catch { setNote("Kodra is busy right now - try again in a minute."); }
+    } catch {
+      setFailedPrompt(text);
+      setNote("Kodra could not reach the builder, so your app was not built. "
+        + "Your credits were not charged. Tap Retry build - your prompt is saved.");
+      setTab("chat");
+    }
     finally { window.clearInterval(poll); setBuilding(false); }
   }, [building, load, projectId]);
 
@@ -577,7 +599,23 @@ export const AppWorkspacePage: React.FC<{
             {!!project.qa.blockers?.length && <ul className="mt-1.5 list-disc pl-4 text-amber-200">
               {project.qa.blockers.slice(0, 5).map((b: string, i: number) => <li key={i}>{b}</li>)}</ul>}
           </div>)}
-        {note && <p className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5 text-sm text-amber-200">{note}</p>}
+        {note && (
+          <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5">
+            <p className="text-sm text-amber-200">{note}</p>
+            {failedPrompt && !building && (
+              <button onClick={() => void build(failedPrompt)}
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-400">
+                <RotateCcw className="h-3.5 w-3.5" /> Retry build
+              </button>)}
+          </div>)}
+        {!note && failedPrompt && !building && (
+          <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5">
+            <p className="text-sm text-amber-200">Your last build did not finish and your credits were not charged. Your prompt is saved.</p>
+            <button onClick={() => void build(failedPrompt)}
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-400">
+              <RotateCcw className="h-3.5 w-3.5" /> Retry build
+            </button>
+          </div>)}
       </div>
       <div className="border-t border-white/10 p-3">
         <div className="flex items-end gap-2 rounded-2xl border border-white/10 bg-white/[0.04] p-2 focus-within:border-cyan-500/50">

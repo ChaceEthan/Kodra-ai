@@ -90,6 +90,10 @@ export interface ChatEntry {
   /** Present when the task was sent with a GitHub repo attached. */
   githubFix?: GitHubFixState;
   build?: BuildProjectState;
+  /** Project this build targeted (null = new app), so Retry build
+   * resends the same prompt to the same project (PR #102). */
+  buildProjectId?: string | null;
+  buildIterating?: boolean;
   /** Plan-approval / generating state for a Build request. The user
    * prompt entry appears immediately; credits charge only on Allow. */
   buildPlan?: {
@@ -701,6 +705,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const auto = buildModePref === "auto";
     append({
       task: display || trimmed, mode: "build",
+      buildProjectId: currentBuild?.projectId || null,
+      buildIterating: !!currentBuild,
       images: displayImages.length ? displayImages : undefined,
       voice: voiceBubble,
       buildPlan: { title: plan.title, features: plan.features, blueprint: plan.blueprint,
@@ -715,7 +721,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     }, 60);
     // Auto Build: no Allow click - credit cost was shown in the
     // composer before sending. Plan First waits for Allow.
-    if (auto) runBuild(index, trimmed, false, images, audio);
+    if (auto) runBuild(index, trimmed, false, images, audio,
+      { projectId: currentBuild?.projectId || null, html: currentBuild?.html || null });
   };
 
   const editBuildPlan = (index: number) => {
@@ -734,7 +741,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const newIndex = entries.length;
     const auto = buildModePref === "auto";
     append({
-      task: prompt, mode: "build",
+      task: prompt, mode: "build", buildProjectId: null, buildIterating: false,
       buildPlan: { title: plan.title, features: plan.features,
                    blueprint: plan.blueprint,
                    status: auto ? "building" : "plan", fresh: true },
@@ -746,28 +753,49 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     }, 60);
   };
 
+  const buildTargetFor = (index: number) => {
+    const entry = entries[index];
+    const prevBuild = entries.slice(0, index).reverse()
+      .find((e) => e.build)?.build;
+    return {
+      projectId: entry?.buildProjectId ?? null,
+      html: entry?.buildIterating ? prevBuild?.html || null : null,
+    };
+  };
+
   const allowBuild = (index: number) => {
     const entry = entries[index];
     if (!entry?.buildPlan || entry.buildPlan.status !== "plan") return;
-    runBuild(index, entry.task, !!entry.buildPlan.fresh, buildImagesRef.current.get(index) || [], buildAudioRef.current.get(index));
+    runBuild(index, entry.task, !!entry.buildPlan.fresh,
+      buildImagesRef.current.get(index) || [],
+      buildAudioRef.current.get(index), buildTargetFor(index));
   };
 
-  // Busy/failed build: one-tap Retry resends the SAME prompt
-  // directly (no retyping, no plan card again - already allowed).
+  // Failed build (PR #102): Retry resends the SAME prompt to the
+  // SAME project with the same attachments. Auto Build runs at
+  // once ("Retry build"); Plan First shows the plan card again so
+  // credits are only charged after Allow build.
   const retryBuild = (index: number) => {
     const entry = entries[index];
     if (!entry || entry.mode !== "build" || !entry.error) return;
-    const plan = planFromPrompt(entry.task, false);
+    const plan = planFromPrompt(entry.task, !!entry.buildIterating);
+    const auto = buildModePref === "auto";
     onEntriesChange((prev) => prev.map((e, i) => i === index
       ? { task: e.task, mode: "build" as AgentMode,
+          images: e.images, voice: e.voice,
+          buildProjectId: e.buildProjectId, buildIterating: e.buildIterating,
           buildPlan: { title: plan.title, features: plan.features,
                        blueprint: plan.blueprint,
-                       status: "plan" as const, fresh: true } }
+                       status: auto ? "building" as const : "plan" as const,
+                       fresh: !e.buildIterating } }
       : e));
-    runBuild(index, entry.task, true);
+    if (auto) runBuild(index, entry.task, !entry.buildIterating,
+      buildImagesRef.current.get(index) || [],
+      buildAudioRef.current.get(index), buildTargetFor(index));
   };
 
-  const runBuild = (index: number, trimmed: string, fresh: boolean, images: ImagePayload[] = [], audio?: VoiceNotePayload) => {
+  const runBuild = (index: number, trimmed: string, fresh: boolean, images: ImagePayload[] = [], audio?: VoiceNotePayload,
+    target?: { projectId: string | null; html: string | null }) => {
     stickToBottomRef.current = false;
     entryRefs.current.get(index)?.scrollIntoView({ block: "start", behavior: "smooth" });
     onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
@@ -784,8 +812,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         prompt: trimmed,
         images: images.length ? images : undefined,
         audio: audio || undefined,
-        project_id: fresh ? null : currentBuild?.projectId || null,
-        current_html: fresh ? null : currentBuild?.html || null,
+        project_id: fresh ? null
+          : target ? target.projectId : currentBuild?.projectId || null,
+        current_html: fresh ? null
+          : target ? target.html : currentBuild?.html || null,
       }),
     })
       .then(async (res) => {
@@ -795,6 +825,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           onEntriesChange((prev) => prev.map((e, i) => i === index
             ? { task: trimmed, mode: "build" as AgentMode,
                 images: e.images, voice: e.voice,
+                buildProjectId: e.buildProjectId,
+                buildIterating: e.buildIterating,
                 error: hasInternals(detail) ? friendlyError(detail) : detail }
             : e));
           return;
@@ -802,7 +834,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         const build: BuildProjectState = {
           title: data.title || "My Kodra project",
           html: data.html,
-          projectId: data.project?.id || (fresh ? null : currentBuild?.projectId) || null,
+          projectId: data.project?.id
+            || (fresh ? null : target?.projectId ?? currentBuild?.projectId) || null,
           saved: !!data.saved,
           message: data.message,
           published: !!data.project?.published,
@@ -819,9 +852,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       })
       .catch((err) => onEntriesChange((prev) => prev.map((e, i) => i === index
         ? { task: trimmed, mode: "build" as AgentMode,
+            images: e.images, voice: e.voice,
+            buildProjectId: e.buildProjectId,
+            buildIterating: e.buildIterating,
             error: err?.name === "AbortError"
               ? "Build cancelled. If the server had already finished, the project is saved under My Apps."
-              : "Kodra couldn't build that. Please try again." }
+              : "Kodra could not reach the builder, so your app was not built. Your credits were not charged. Tap Retry build - your prompt is saved." }
         : e)))
       .finally(() => { setLoading(false); buildAbortRef.current = null; });
   };
@@ -1714,7 +1750,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                           {entry.mode === "build" && (
                             <button onClick={() => retryBuild(i)}
                               className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-400">
-                              <RotateCcw className="h-3.5 w-3.5" /> Retry build
+                              <RotateCcw className="h-3.5 w-3.5" /> {buildModePref === "auto" ? "Retry build" : "Allow build"}
                             </button>
                           )}
                         </div>

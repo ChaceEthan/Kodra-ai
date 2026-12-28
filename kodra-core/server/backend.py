@@ -644,7 +644,6 @@ def build_generate(
     from server.orchestrator import (
         advance_job, blueprint_summary, new_job, public_job,
         snapshot_project)
-    from server.friendly_errors import BUSY, log_and_friendly
     from server.usage_meter import MeteringProvider
 
     prompt = str(payload.get("prompt") or "").strip()
@@ -778,23 +777,35 @@ def build_generate(
                           "not copy branding:\n" + description[:3000]
                           + "]")
         result = generate_build(metered, prompt, current_html, memory)
-    except ProviderError as e:
-        _finish_job("failed", error="provider busy")
+    except (ProviderError, BuildFailed) as e:
+        # Distinct honest kind (capacity/timeout/incomplete), never
+        # one collapsed "busy - tap Allow" (PR #102). Credits are
+        # refunded and the project record is otherwise untouched:
+        # an ungenerated app stays Not started, a generated app
+        # keeps its working HTML. Only the failed prompt is saved
+        # so Retry build survives a refresh.
+        from server.build_api import (BUILD_FAILURE_MESSAGES,
+                                      classify_provider_failure)
+        kind = (e.kind if isinstance(e, BuildFailed)
+                else classify_provider_failure(e))
+        _finish_job("failed", error=kind)
         _record_outcome(False)
         _settle_app_credits(meter_user, "build", 0.0, refund=True)
         import logging
         logging.getLogger("kodra.accounts").warning(
-            "kodra build provider failed: %s", str(e)[:300])
-        raise HTTPException(status_code=503, detail=BUSY)
-    except BuildFailed as e:
-        _finish_job("failed", attempts=2, error=e.kind)
-        _record_outcome(False)
-        # Honest busy/invalid message (never "more specifically" for a
-        # provider failure); generate_build already logged the reason.
-        _settle_app_credits(meter_user, "build", 0.0, refund=True)
+            "kodra build failed kind=%s: %s", kind, str(e)[:300])
+        if project:
+            try:
+                project["last_build_prompt"] = prompt[:12000]
+                project["last_build_error_kind"] = kind
+                storage.project_update(project)
+            except Exception:
+                pass
         raise HTTPException(
-            status_code=503 if e.kind == "busy" else 502,
-            detail=str(e))
+            status_code=503 if kind in ("capacity", "timeout")
+            else 502,
+            detail=BUILD_FAILURE_MESSAGES.get(
+                kind, BUILD_FAILURE_MESSAGES["invalid"]))
     _record_outcome(True)
     credits = _settle_app_credits(meter_user, "build", metered.cost_usd)
 
@@ -812,6 +823,8 @@ def build_generate(
                               else result["title"])
                 project.update(title=keep_title, prompt=prompt,
                                readiness_status=None,
+                               last_build_prompt="",
+                               last_build_error_kind=None,
                                html=result["html"],
                                memory=project_memory(
                                    prompt, project.get("memory")),
@@ -1047,12 +1060,12 @@ def build_project_repair(project_id: str, request: Request,
     """Repair & Validate: inspect the existing project, fix the
     verified blockers in place (version snapshot first, working
     features preserved), revalidate. Bounded: generate_build's
-    own two attempts. Costs the normal 5 build credits, refunded
+    own attempts. Costs the normal 5 build credits, refunded
     on failure; already-ready projects are not charged."""
     from agent.providers import ProviderError, build_provider
-    from server.build_api import (BuildFailed, generate_build,
-                                  public_project)
-    from server.friendly_errors import BUSY
+    from server.build_api import (BUILD_FAILURE_MESSAGES, BuildFailed,
+                                  classify_provider_failure,
+                                  generate_build, public_project)
     from server.orchestrator import snapshot_project
     from server.usage_meter import MeteringProvider
     record = _owned_project(project_id, request)
@@ -1088,9 +1101,15 @@ def build_project_repair(project_id: str, request: Request,
         result = generate_build(metered, repair_prompt,
                                 record.get("html"),
                                 record.get("memory"))
-    except (ProviderError, BuildFailed):
+    except (ProviderError, BuildFailed) as e:
         _settle_app_credits(meter_user, "build", 0.0, refund=True)
-        raise HTTPException(status_code=503, detail=BUSY)
+        kind = (e.kind if isinstance(e, BuildFailed)
+                else classify_provider_failure(e))
+        raise HTTPException(
+            status_code=503 if kind in ("capacity", "timeout")
+            else 502,
+            detail=BUILD_FAILURE_MESSAGES.get(
+                kind, BUILD_FAILURE_MESSAGES["invalid"]))
     credits = _settle_app_credits(meter_user, "build",
                                   metered.cost_usd)
     snapshot_project(record)
