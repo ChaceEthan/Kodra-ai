@@ -584,7 +584,42 @@ def run_qa(html: str, blueprint: Optional[Dict[str, Any]] = None,
         solutions = error_solutions_for(
             [c["detail"] + " " + c["requirement"]
              for c in failures])
+    # PR #103 evidence report: structured requirements with ids
+    # and states, verified against the actual HTML/cases above.
+    # Skipped is never passed; blockers override any score.
+    requirements = []
+    for i, case in enumerate(cases, 1):
+        state = {"passed": "verified", "failed": "failed",
+                 "skipped": "skipped",
+                 "blocked": "blocked"}[case["status"]]
+        requirements.append({
+            "id": "REQ-%03d" % i, "name": case["requirement"],
+            "category": case["category"], "state": state,
+            "severity": case["severity"],
+            "evidence": case["detail"]})
+    evidence = {
+        "requirements": requirements,
+        "verified": sum(1 for r in requirements
+                        if r["state"] == "verified"),
+        "missing": [r["name"] for r in requirements
+                    if r["state"] == "failed"],
+        "passed": sum(1 for c in cases if c["status"] == "passed"),
+        "failed": len(failures),
+        "skipped": sum(1 for c in cases
+                       if c["status"] == "skipped"),
+        "blocked": sum(1 for c in cases
+                       if c["status"] == "blocked"),
+        "security_blockers": [c["detail"] for c in failures
+                              if c["category"] == "security"],
+        "readiness": ("ready_to_publish" if ready
+                      else "needs_repair"),
+        "browser_tests": "skipped - no Playwright/browser worker "
+                         "in this infrastructure; static checks "
+                         "only, never simulated as passed",
+    }
     return {
+        "evidence": evidence,
+        "requirements": requirements,
         "score": score,
         "score_formula": "100 * weighted passed / weighted "
                          "(passed+failed); weights critical=3, "

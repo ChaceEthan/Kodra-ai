@@ -228,7 +228,12 @@ export const SPA_PUBLIC_ROUTES = [
 
 export function isSpaRoute(pathname: string): boolean {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  return (SPA_PUBLIC_ROUTES as readonly string[]).includes(normalized);
+  if ((SPA_PUBLIC_ROUTES as readonly string[]).includes(normalized)) return true;
+  // PR #103 root cause: the app workspace lives at /app/apps/:id
+  // (PR #101) but was missing here, so refreshing the workspace /
+  // preview returned raw {"success":false,"error":"Not found"}
+  // JSON instead of the app.
+  return /^\/app\/apps\/[A-Za-z0-9-]+$/.test(normalized);
 }
 
 /** Phase 10 gateway security headers. CSP is frame-ancestors only, so

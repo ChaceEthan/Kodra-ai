@@ -940,6 +940,28 @@ def build_project_create(request: Request,
     return {"success": True, "project": public_project(record)}
 
 
+def _deterministic_repair(record):
+    """PR #103: mechanical defects (broken anchors, duplicate
+    ids, unsafe innerHTML, alt/labels, dead nav buttons) are
+    repaired free, with a version checkpoint, before any AI
+    repair or publish block. Returns the fixes applied."""
+    from server.auto_repair import auto_repair
+    from server.build_api import blueprint_for
+    from server.orchestrator import snapshot_project
+    html = record.get("html") or ""
+    if not html.strip():
+        return []
+    fixed, fixes = auto_repair(
+        html, blueprint_for(record.get("prompt") or ""))
+    if fixes and fixed != html:
+        snapshot_project(record)
+        record["html"] = fixed
+        import time as _time
+        record["updated_at"] = _time.time()
+        _get_storage().project_update(record)
+    return fixes
+
+
 def _publish_readiness(record):
     """Specific, actionable publish blockers (PR #100). SkillNova
     root cause: the pre-PR90 build has an empty catalogue section
@@ -1042,7 +1064,14 @@ def build_project_readiness(project_id: str, request: Request):
     generated = bool((record.get("html") or "").strip())
     blockers = _publish_readiness(record) if generated else []
     project = public_project(record)
+    evidence = None
+    if generated:
+        try:
+            evidence = _project_qa(record)[0].get("evidence")
+        except Exception:
+            evidence = None
     return {"ready": generated and not blockers,
+            "evidence": evidence,
             "generated": generated,
             "lifecycle": project["status"],
             "can_publish": generated and not blockers,
@@ -1074,11 +1103,15 @@ def build_project_repair(project_id: str, request: Request,
             status_code=422,
             detail="This app has not been built yet - describe "
                    "what to build first. Nothing to repair.")
+    # Deterministic repair first: same-build mechanical defects
+    # are fixed free - no credits for Kodra's own generation bugs.
+    fixes = _deterministic_repair(record)
     blockers = _publish_readiness(record)
     if not blockers:
         record["readiness_status"] = "ready"
         _get_storage().project_update(record)
-        return {"success": True, "repaired": False, "ready": True,
+        return {"success": True, "repaired": bool(fixes),
+                "ready": True, "fixes": fixes,
                 "blockers": [], "credits_charged": 0,
                 "project": public_project(record, include_html=True)}
     if not (record.get("html") or "").strip():
@@ -1135,8 +1168,8 @@ def build_project_publish(project_id: str, request: Request,
     unique). Specific blockers on failure - never a generic
     'rebuild it' - and the previous deployment stays live if an
     update is rejected."""
-    from server.build_api import (public_project, publish_project,
-                                  valid_custom_slug)
+    from server.build_api import (publish_health, public_project,
+                                  publish_project, valid_custom_slug)
     record = _owned_project(project_id, request)
     slug = str(payload.get("slug") or "").strip().lower()
     if slug:
@@ -1154,17 +1187,37 @@ def build_project_publish(project_id: str, request: Request,
         raise HTTPException(status_code=422, detail={
             "message": "Build this app first, then publish it.",
             "blockers": [], "lifecycle": "not_started"})
-    blockers = _publish_readiness(record)
+    fixes = _deterministic_repair(record)
+    blockers = _publish_readiness(record) + publish_health(record)
     if blockers:
         record["readiness_status"] = "needs_repair"
         _get_storage().project_update(record)
+        # Previous deployment (published_html snapshot) stays live.
         raise HTTPException(status_code=422, detail={
             "message": "Not ready to publish yet.",
-            "blockers": blockers})
+            "blockers": blockers, "fixes_applied": fixes})
+    previous = {k: record.get(k) for k in (
+        "published", "public_slug", "published_html",
+        "published_at", "published_version")}
     record = publish_project(record, slug or None)
     if not _get_storage().project_update(record):
         raise HTTPException(status_code=404, detail="Project not found.")
-    return {"success": True, "project": public_project(record)}
+    # Health-verify the deployment actually resolves before
+    # reporting success; roll back to the previous live version
+    # if verification fails.
+    live = _get_storage().project_get_by_slug(record["public_slug"])
+    if not live or not live.get("published") or (
+            live.get("published_html") or live.get("html")) != \
+            record["published_html"]:
+        record.update(previous)
+        _get_storage().project_update(record)
+        raise HTTPException(status_code=502, detail={
+            "message": "Publishing could not be verified, so the "
+                       "previous deployment was kept live.",
+            "blockers": []})
+    return {"success": True, "fixes_applied": fixes,
+            "verified": True,
+            "project": public_project(record)}
 
 
 @app.post("/api/build/projects/{project_id}/unpublish")
@@ -1446,13 +1499,32 @@ def published_site(slug: str):
     cannot touch the Kodra session even on the same domain.
     """
     from server.build_api import PUBLIC_SITE_CSP, SLUG_RE
-    if not SLUG_RE.match(slug or ""):
-        raise HTTPException(status_code=404, detail="Site not found.")
-    record = _get_storage().project_get_by_slug(slug)
+    record = (_get_storage().project_get_by_slug(slug)
+              if SLUG_RE.match(slug or "") else None)
     if not record or not record.get("published"):
-        raise HTTPException(status_code=404, detail="Site not found.")
+        # A published-site URL is opened in a browser/iframe: it
+        # must render a page, never raw {"success":false,...}
+        # JSON (PR #103 preview Not found).
+        return HTMLResponse(
+            status_code=404,
+            content=("<!doctype html><html lang=\"en\"><head>"
+                     "<meta charset=\"utf-8\"><meta name=\"viewport\" "
+                     "content=\"width=device-width,initial-scale=1\">"
+                     "<title>Site not found - Kodra</title></head>"
+                     "<body style=\"font-family:sans-serif;"
+                     "padding:3rem 1.5rem;text-align:center\">"
+                     "<h1>This site is not published</h1><p>It may "
+                     "have been unpublished or the link is wrong. "
+                     "Open Kodra, go to My Apps, and publish it "
+                     "again to get a working link.</p>"
+                     "</body></html>"),
+            headers={"X-Content-Type-Options": "nosniff",
+                     "Cache-Control": "no-cache"})
     return HTMLResponse(
-        content=record.get("html") or "",
+        # Live deployment snapshot; falls back to html for sites
+        # published before snapshots existed.
+        content=record.get("published_html") or record.get("html")
+        or "",
         headers={
             "Content-Security-Policy": PUBLIC_SITE_CSP,
             "X-Content-Type-Options": "nosniff",
