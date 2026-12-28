@@ -9,7 +9,7 @@ test("My projects is a page; sidebar shows Recent chats only",()=>{
   assert.ok(!s.includes("scrollIntoView"),"My projects must open a page, not scroll");
   const page=read("src/components/ProjectsPage.tsx");
   assert.ok(page.includes('"/api/build/projects"'));
-  for(const x of ["Open","Publish","Unpublish","Copy link","Rename","Duplicate","Archive","Delete","Import HTML"])
+  for(const x of ["Open","Publish","Rename","Duplicate","Archive","Delete","Import","New Project","Search projects"])
     assert.ok(page.includes(x),x);
   const app=read("src/App.tsx");
   assert.ok(app.includes('setView("projects")'));

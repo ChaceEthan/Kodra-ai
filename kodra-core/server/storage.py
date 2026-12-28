@@ -314,7 +314,8 @@ class JsonStorage:
     def project_list(self, user_id):
         with self._projects_lock:
             records = _load_json_records(self.projects_path, "projects")
-        mine = [dict(r) for r in records if r.get("user_id") == user_id]
+        mine = [dict(r) for r in records if r.get("user_id") == user_id
+                and not r.get("deleted_at")]
         return sorted(mine, key=lambda r: r.get("updated_at") or 0,
                       reverse=True)
 
@@ -332,6 +333,16 @@ class JsonStorage:
         for r in records:
             if r.get("public_slug") == slug and r.get("published"):
                 return dict(r)
+        return None
+
+    def project_slug_owner(self, slug):
+        """Project id owning a slug (published or not), for custom
+        slug uniqueness. Soft-deleted projects free their slug."""
+        with self._projects_lock:
+            records = _load_json_records(self.projects_path, "projects")
+        for r in records:
+            if r.get("public_slug") == slug and not r.get("deleted_at"):
+                return r.get("id")
         return None
 
     def project_update(self, record):
@@ -976,7 +987,8 @@ class PostgresStorage:
                 "WHERE user_id = %s ORDER BY updated_at DESC",
                 (user_id,))
             return [_as_record(row[0]) for row in cursor.fetchall()]
-        return [r for r in self._run(work) if r]
+        return [r for r in self._run(work)
+                if r and not r.get("deleted_at")]
 
     def project_get(self, project_id):
         def work(cursor):
@@ -995,6 +1007,16 @@ class PostgresStorage:
                 "AND record->>'published' = 'true'", (slug,))
             row = cursor.fetchone()
             return _as_record(row[0]) if row else None
+        return self._run(work)
+
+    def project_slug_owner(self, slug):
+        def work(cursor):
+            cursor.execute(
+                "SELECT id FROM kodra_build_projects "
+                "WHERE record->>'public_slug' = %s "
+                "AND record->>'deleted_at' IS NULL", (slug,))
+            row = cursor.fetchone()
+            return row[0] if row else None
         return self._run(work)
 
     def project_update(self, record):

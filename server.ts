@@ -385,10 +385,23 @@ async function startServer() {
   });
   app.post("/api/build/feedback", proxyToPy);
   app.get("/api/build/projects", proxyToPy);
+  app.post("/api/build/projects", proxyToPy);
+  app.post("/api/build/projects/import", proxyToPy);
   app.get("/api/build/projects/:projectId", proxyToPy);
+  app.put("/api/build/projects/:projectId", proxyToPy);
   app.delete("/api/build/projects/:projectId", proxyToPy);
+  app.get("/api/build/projects/:projectId/publish-readiness", proxyToPy);
   app.post("/api/build/projects/:projectId/publish", proxyToPy);
   app.post("/api/build/projects/:projectId/unpublish", proxyToPy);
+  // Repair runs a bounded generation: same long timeout as Build.
+  app.post("/api/build/projects/:projectId/repair", (req, res) =>
+    proxyRequest(req, res, undefined, AGENT_PROXY_TIMEOUT_MS));
+  app.post("/api/build/projects/:projectId/restore-deleted", proxyToPy);
+  app.post("/api/build/projects/:projectId/duplicate", proxyToPy);
+  app.post("/api/build/projects/:projectId/rename", proxyToPy);
+  app.post("/api/build/projects/:projectId/archive", proxyToPy);
+  app.get("/api/build/projects/:projectId/versions", proxyToPy);
+  app.post("/api/build/projects/:projectId/versions/:versionId/restore", proxyToPy);
   // Public share link for a published Build site. Raw proxy: the
   // backend serves generated HTML with a sandbox CSP; forward the
   // body and the security headers untouched (never JSON-wrapped).

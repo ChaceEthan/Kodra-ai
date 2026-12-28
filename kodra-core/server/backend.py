@@ -805,7 +805,13 @@ def build_generate(
             import time as _time
             if project:
                 snapshot_project(project)
-                project.update(title=result["title"], prompt=prompt,
+                # A name the user chose (New Project / rename) is
+                # never overwritten by generation.
+                keep_title = (project.get("title")
+                              if project.get("title_custom")
+                              else result["title"])
+                project.update(title=keep_title, prompt=prompt,
+                               readiness_status=None,
                                html=result["html"],
                                memory=project_memory(
                                    prompt, project.get("memory")),
@@ -814,7 +820,10 @@ def build_generate(
                 saved_project = project if saved else None
             elif len(storage.project_list(user["id"])) < MAX_PROJECTS_PER_USER:
                 record = new_project(user["id"], result["title"],
-                                     prompt, result["html"])
+                                     prompt, result["html"],
+                                     project_type=str(
+                                         payload.get("project_type")
+                                         or "auto"))
                 storage.project_insert(record)
                 saved = True
                 saved_project = record
@@ -890,6 +899,54 @@ def build_projects(request: Request):
                          _get_storage().project_list(user["id"])]}
 
 
+@app.post("/api/build/projects")
+def build_project_create(request: Request,
+                         payload: Dict[str, Any] = Body(default={})):
+    """New Project: a real persistent empty draft. No build credits
+    are charged for creating it - only for building."""
+    from server.build_api import (MAX_PROJECTS_PER_USER,
+                                  new_empty_project, public_project)
+    user = _require_login(request)
+    if len(_get_storage().project_list(user["id"])) \
+            >= MAX_PROJECTS_PER_USER:
+        raise HTTPException(
+            status_code=422,
+            detail="Project limit reached - delete an old project "
+                   "in My projects first.")
+    record = new_empty_project(
+        user["id"], str(payload.get("title") or ""),
+        str(payload.get("project_type") or "auto"))
+    _get_storage().project_insert(record)
+    return {"success": True, "project": public_project(record)}
+
+
+def _publish_readiness(record):
+    """Specific, actionable publish blockers (PR #100). SkillNova
+    root cause: the pre-PR90 build has an empty catalogue section
+    and unsafe innerHTML, so the quality gate correctly blocks it;
+    Repair & Validate fixes the existing project instead of
+    forcing a full rebuild."""
+    from server.build_api import validate_build_html
+    blockers = []
+    if record.get("archived"):
+        blockers.append("This project is archived. Unarchive it, "
+                        "then publish.")
+    if not (record.get("html") or "").strip():
+        blockers.append("Nothing built yet - describe what to "
+                        "build in the workspace first.")
+        return blockers
+    blockers.extend(validate_build_html(record.get("html") or "",
+                                        record.get("prompt") or ""))
+    try:
+        qa, _report, _backend = _project_qa(record)
+        for b in qa.get("blockers") or []:
+            if b not in blockers:
+                blockers.append(b)
+    except Exception:
+        pass
+    return blockers
+
+
 @app.get("/api/build/projects/{project_id}")
 def build_project(project_id: str, request: Request):
     from server.build_api import public_project
@@ -916,62 +973,147 @@ def build_project(project_id: str, request: Request):
 
 @app.delete("/api/build/projects/{project_id}")
 def build_project_delete(project_id: str, request: Request):
-    user = _require_login(request)
-    if not _get_storage().project_delete(project_id, user["id"]):
+    """Soft delete (trash): source + published site go offline,
+    owner can Undo via restore-deleted. Owner-only."""
+    import time as _time
+    record = _owned_project(project_id, request)
+    record["deleted_at"] = _time.time()
+    record["published"] = False
+    record["updated_at"] = _time.time()
+    if not _get_storage().project_update(record):
         raise HTTPException(status_code=404, detail="Project not found.")
-    return {"success": True}
+    return {"success": True, "recoverable": True,
+            "message": "Project moved to trash. Its published "
+                       "site is offline; Undo restores it."}
 
 
-def _owned_project(project_id: str, request: Request):
+@app.post("/api/build/projects/{project_id}/restore-deleted")
+def build_project_restore_deleted(project_id: str, request: Request):
+    from server.build_api import public_project
+    record = _owned_project(project_id, request, allow_deleted=True)
+    record["deleted_at"] = None
+    import time as _time
+    record["updated_at"] = _time.time()
+    _get_storage().project_update(record)
+    return {"success": True, "project": public_project(record)}
+
+
+def _owned_project(project_id: str, request: Request,
+                   allow_deleted: bool = False):
     user = _require_login(request)
     record = _get_storage().project_get(project_id)
-    if not record or record.get("user_id") != user["id"]:
+    if not record or record.get("user_id") != user["id"] or (
+            record.get("deleted_at") and not allow_deleted):
         raise HTTPException(status_code=404, detail="Project not found.")
     return record
 
 
-@app.post("/api/build/projects/{project_id}/publish")
-def build_project_publish(project_id: str, request: Request):
-    """Owner-only: make the project reachable at /p/<slug>."""
-    from server.build_api import (
-        public_project, publish_project, validate_build_html)
+@app.get("/api/build/projects/{project_id}/publish-readiness")
+def build_project_readiness(project_id: str, request: Request):
+    from server.build_api import public_project
     record = _owned_project(project_id, request)
-    if record.get("archived"):
+    blockers = _publish_readiness(record)
+    project = public_project(record)
+    return {"ready": not blockers, "blockers": blockers,
+            "project": project,
+            "proposed_slug": project["proposed_slug"],
+            "public_path": project["public_path"]}
+
+
+@app.post("/api/build/projects/{project_id}/repair")
+def build_project_repair(project_id: str, request: Request,
+                         authorization: str = Header(default=None),
+                         x_api_key: str = Header(default=None)):
+    """Repair & Validate: inspect the existing project, fix the
+    verified blockers in place (version snapshot first, working
+    features preserved), revalidate. Bounded: generate_build's
+    own two attempts. Costs the normal 5 build credits, refunded
+    on failure; already-ready projects are not charged."""
+    from agent.providers import ProviderError, build_provider
+    from server.build_api import (BuildFailed, generate_build,
+                                  public_project)
+    from server.friendly_errors import BUSY
+    from server.orchestrator import snapshot_project
+    from server.usage_meter import MeteringProvider
+    record = _owned_project(project_id, request)
+    blockers = _publish_readiness(record)
+    if not blockers:
+        record["readiness_status"] = "ready"
+        _get_storage().project_update(record)
+        return {"success": True, "repaired": False, "ready": True,
+                "blockers": [], "credits_charged": 0,
+                "project": public_project(record, include_html=True)}
+    if not (record.get("html") or "").strip():
         raise HTTPException(
             status_code=422,
-            detail="This project is archived. Unarchive it in "
-                   "My projects, then publish.")
-    # Quality gate: a broken/empty build (e.g. saved before the
-    # gate existed) must not go public - ask for a rebuild instead.
-    if validate_build_html(record.get("html") or "",
-                           record.get("prompt") or ""):
-        raise HTTPException(
-            status_code=422,
-            detail="This build looks incomplete, so it was not "
-                   "published. Rebuild it in Build mode, then "
-                   "publish the new version.")
-    # Phase 08 readiness gate: QA critical/major blockers (dead
-    # buttons, broken nav, secrets, missing critical pages...)
-    # block publishing until fixed - never publish a known-broken
-    # site. QA failure itself (exception) does not block.
+            detail="Nothing to repair yet - build the project first.")
+    meter_user, denied = _reserve_app_credits(
+        request, authorization, x_api_key, "build")
+    if denied is not None:
+        return denied
+    repair_prompt = (
+        (record.get("prompt") or record.get("title") or "project")
+        + "\n\nREPAIR & VALIDATE: fix exactly these verified "
+          "problems in the existing project, preserve every "
+          "working feature, render catalogue items as static "
+          "HTML, use textContent/escapeHtml (never interpolated "
+          "innerHTML): " + "; ".join(blockers[:8]))
     try:
-        from server.build_api import blueprint_for
-        from server.backend_engine import generate_backend
-        from server.qa_engine import run_qa
-        bp = blueprint_for(record.get("prompt") or "")
-        qa = run_qa(record.get("html") or "", bp,
-                    generate_backend(bp, record.get("title") or "",
-                                     record.get("prompt") or ""))
-        if qa.get("blockers"):
+        metered = MeteringProvider(build_provider())
+        result = generate_build(metered, repair_prompt,
+                                record.get("html"),
+                                record.get("memory"))
+    except (ProviderError, BuildFailed):
+        _settle_app_credits(meter_user, "build", 0.0, refund=True)
+        raise HTTPException(status_code=503, detail=BUSY)
+    credits = _settle_app_credits(meter_user, "build",
+                                  metered.cost_usd)
+    snapshot_project(record)
+    record["html"] = result["html"]
+    if not record.get("title_custom"):
+        record["title"] = result["title"]
+    import time as _time
+    record["updated_at"] = _time.time()
+    remaining = _publish_readiness(record)
+    record["readiness_status"] = ("ready" if not remaining
+                                  else "needs_repair")
+    _get_storage().project_update(record)
+    return {"success": True, "repaired": True,
+            "ready": not remaining, "blockers": remaining,
+            "credits_charged": 5, "credits": credits,
+            "project": public_project(record, include_html=True)}
+
+
+@app.post("/api/build/projects/{project_id}/publish")
+def build_project_publish(project_id: str, request: Request,
+                          payload: Dict[str, Any] = Body(default={})):
+    """Owner-only publish to /p/<slug> (custom slug optional,
+    unique). Specific blockers on failure - never a generic
+    'rebuild it' - and the previous deployment stays live if an
+    update is rejected."""
+    from server.build_api import (public_project, publish_project,
+                                  valid_custom_slug)
+    record = _owned_project(project_id, request)
+    slug = str(payload.get("slug") or "").strip().lower()
+    if slug:
+        if not valid_custom_slug(slug):
             raise HTTPException(
                 status_code=422,
-                detail="Not ready to publish yet - fix these "
-                       "first: " + "; ".join(qa["blockers"][:3]))
-    except HTTPException:
-        raise
-    except Exception:
-        pass
-    record = publish_project(record)
+                detail="URL slug must be 3-64 lowercase letters, "
+                       "numbers or single hyphens.")
+        owner = _get_storage().project_slug_owner(slug)
+        if owner and owner != record.get("id"):
+            raise HTTPException(
+                status_code=409,
+                detail="That URL is already taken - choose another.")
+    blockers = _publish_readiness(record)
+    if blockers:
+        record["readiness_status"] = "needs_repair"
+        _get_storage().project_update(record)
+        raise HTTPException(status_code=422, detail={
+            "message": "Not ready to publish yet.",
+            "blockers": blockers})
+    record = publish_project(record, slug or None)
     if not _get_storage().project_update(record):
         raise HTTPException(status_code=404, detail="Project not found.")
     return {"success": True, "project": public_project(record)}
@@ -1142,6 +1284,40 @@ def build_project_import(request: Request,
     user = _require_login(request)
     filename = str(payload.get("filename") or "")
     doc = payload.get("html")
+    zip_entries = payload.get("zip_entries")
+    if isinstance(zip_entries, list) and zip_entries:
+        # ZIP import: contents are listed/validated in the browser
+        # (central directory, traversal rejected there and here);
+        # Kodra does not extract or execute archives. The project
+        # records the file list so Build can recreate/continue it.
+        entries = [str(e)[:200] for e in zip_entries[:200]]
+        if any(e.startswith("/") or ".." in e.split("/")
+               for e in entries):
+            raise HTTPException(
+                status_code=422,
+                detail="That ZIP contains unsafe paths.")
+        if len(_get_storage().project_list(user["id"])) \
+                >= MAX_PROJECTS_PER_USER:
+            raise HTTPException(
+                status_code=422,
+                detail="Project limit reached - delete an old "
+                       "project in My projects first.")
+        title = (filename.rsplit(".", 1)[0].replace("-", " ")
+                 .replace("_", " ").strip().title()
+                 or "Imported project")
+        record = new_project(
+            user["id"], title,
+            "Imported ZIP project %s with files: %s. Recreate it "
+            "as a working Kodra project." % (
+                filename[:120], ", ".join(entries[:40])),
+            "", project_type="import", title_custom=True)
+        _get_storage().project_insert(record)
+        return {"success": True,
+                "project": public_project(record, include_html=True),
+                "zip_entries": entries,
+                "message": "ZIP listed (%d files), not extracted. "
+                           "Describe it in Build to recreate it."
+                           % len(entries)}
     if not isinstance(doc, str):
         raise HTTPException(status_code=422,
                             detail="Choose an .html file to import.")
@@ -1194,6 +1370,7 @@ def build_project_rename(project_id: str, request: Request,
     if rename_record(record, str(payload.get("title") or "")) is None:
         raise HTTPException(status_code=422,
                             detail="Give the project a name.")
+    record["title_custom"] = True  # renaming never changes slug/URL
     if not _get_storage().project_update(record):
         raise HTTPException(status_code=404, detail="Project not found.")
     return {"success": True, "project": public_project(record)}
