@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 const read=(p)=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 test("sidebar clean: no params/diagnostics/dev toggle, has platform nav",()=>{
   const s=read("src/components/Sidebar.tsx");
-  for(const x of ["Playground","History","New App","My Apps","Gallery","API Projects","API Keys","Usage & Logs","Documentation","Billing","Settings","My account","Search chats"]) assert.ok(s.includes(x),x);
+  for(const x of ["Playground","History","New App","My Apps","Gallery","API Projects","API Keys","Usage & Logs","Documentation","Billing","Settings","My account","Search Chats","New Chat"]) assert.ok(s.includes(x),x);
   assert.ok(!s.includes("params</span>")); assert.ok(!s.includes("Backend {")); assert.ok(!s.includes("Developer mode\n"));
 });
 test("settings centre sections + developer platform",()=>{

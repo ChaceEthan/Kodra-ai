@@ -456,6 +456,11 @@ async function startServer() {
   app.post("/api/auth/keys/:keyId/rotate", proxyToPy);
   app.put("/api/auth/keys/:keyId/project", proxyToPy);
   // Developer Console (PR #104): one canonical API surface.
+  app.get("/api/conversations", proxyToPy);
+  app.post("/api/conversations/import", proxyToPy);
+  app.get("/api/conversations/:conversationId", proxyToPy);
+  app.put("/api/conversations/:conversationId", proxyToPy);
+  app.delete("/api/conversations/:conversationId", proxyToPy);
   app.get("/api/developer/overview", proxyToPy);
   app.get("/api/developer/usage", proxyToPy);
   app.get("/api/developer/models", proxyToPy);

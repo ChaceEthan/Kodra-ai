@@ -2283,6 +2283,108 @@ def _own_keys_by_id(user):
             for k in accounts.api_keys_for(user) if k["id"] in raw}
 
 
+# -- Ask conversation history (PR #105) -------------------------------
+# Chats used to live only in browser localStorage, so History showed
+# nothing across devices/logout. These routes are the canonical
+# server store; every one is owner-only (another user's id is a 404,
+# never a leak). Creating/syncing a conversation charges no credits
+# and creates no app or API project.
+
+def _owned_conversation(conversation_id, request):
+    user = _require_login(request)
+    from server.chat_history import valid_conversation_id
+    if not valid_conversation_id(conversation_id):
+        raise HTTPException(status_code=404,
+                            detail="Conversation not found.")
+    record = _get_storage().conversation_get(conversation_id)
+    if not record or record.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404,
+                            detail="Conversation not found.")
+    return user, record
+
+
+@app.get("/api/conversations")
+def conversations_list(request: Request, query: str = "",
+                       archived: str = "", limit: int = 50,
+                       offset: int = 0):
+    user = _require_login(request)
+    from server.chat_history import list_page
+    archived_filter = (True if archived == "true"
+                       else False if archived == "false" else None)
+    return list_page(_get_storage().conversation_list(user["id"]),
+                     query=query, archived=archived_filter,
+                     limit=limit, offset=offset)
+
+
+@app.post("/api/conversations/import")
+def conversations_import(request: Request,
+                         payload: Dict[str, Any] = Body(default={})):
+    """Recover device-local chats after login. Idempotent by the
+    client conversation id: re-importing never duplicates, and a
+    newer server copy is never overwritten by an older local one."""
+    user = _require_login(request)
+    from server.chat_history import build_record, valid_conversation_id
+    imported = skipped = 0
+    for item in (payload.get("conversations") or [])[:100]:
+        if not isinstance(item, dict) \
+                or not valid_conversation_id(item.get("id")):
+            skipped += 1
+            continue
+        existing = _get_storage().conversation_get(item["id"])
+        if existing and existing.get("user_id") != user["id"]:
+            skipped += 1
+            continue
+        record = build_record(user["id"], item["id"], item, existing)
+        if record is None:
+            skipped += 1
+            continue
+        if existing and (existing.get("updated_at") or 0) > \
+                (record.get("updated_at") or 0):
+            skipped += 1
+            continue
+        if _get_storage().conversation_upsert(record):
+            imported += 1
+        else:
+            skipped += 1
+    return {"success": True, "imported": imported, "skipped": skipped}
+
+
+@app.get("/api/conversations/{conversation_id}")
+def conversation_get(conversation_id: str, request: Request):
+    _user, record = _owned_conversation(conversation_id, request)
+    return {"conversation": record}
+
+
+@app.put("/api/conversations/{conversation_id}")
+def conversation_upsert(conversation_id: str, request: Request,
+                        payload: Dict[str, Any] = Body(default={})):
+    user = _require_login(request)
+    from server.chat_history import build_record, summary, \
+        valid_conversation_id
+    if not valid_conversation_id(conversation_id):
+        raise HTTPException(status_code=404,
+                            detail="Conversation not found.")
+    existing = _get_storage().conversation_get(conversation_id)
+    if existing and existing.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404,
+                            detail="Conversation not found.")
+    record = build_record(user["id"], conversation_id, payload, existing)
+    if record is None:
+        # Empty draft (New Chat clicked, nothing sent): no row.
+        return {"success": True, "stored": False}
+    if not _get_storage().conversation_upsert(record):
+        raise HTTPException(status_code=404,
+                            detail="Conversation not found.")
+    return {"success": True, "stored": True,
+            "conversation": summary(record)}
+
+
+@app.delete("/api/conversations/{conversation_id}")
+def conversation_delete(conversation_id: str, request: Request):
+    user, _record = _owned_conversation(conversation_id, request)
+    _get_storage().conversation_delete(conversation_id, user["id"])
+    return {"success": True}
+
 @app.get("/api/developer/projects")
 def api_projects_list(request: Request):
     user = _require_login(request)

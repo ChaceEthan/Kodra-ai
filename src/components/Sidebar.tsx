@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, BarChart3, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FolderOpen, HelpCircle, History, KeyRound, LayoutGrid, LogIn, LogOut, Pencil, Play, Plus, Search, Settings, Trash2, User, Wallet, X } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FolderOpen, HelpCircle, History, KeyRound, LayoutGrid, LogIn, LogOut, MessageSquarePlus, Play, Plus, Search, Settings, User, Wallet, X } from "lucide-react";
 import { planLabel, type KodraUser } from "../account";
 import type { BillingSection } from "../tools";
 import { KodraLogo } from "./KodraLogo";
@@ -41,6 +41,8 @@ interface SidebarProps {
   /** Studio navigation (PR #101): new-app, my-apps, gallery,
    *  api-projects, api-keys, api-usage, docs, billing, playground. */
   onOpenStudio?: (view: string) => void;
+  /** Open the canonical History page (optionally searching). */
+  onOpenHistory?: () => void;
   onLogout: () => void;
   onClose?: () => void; // mobile drawer
 }
@@ -73,23 +75,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenSettingsSection,
   onOpenProjects,
   onOpenStudio,
+  onOpenHistory,
   onLogout,
   onClose,
 }) => {
-  const [query, setQuery] = useState("");
-  const [showArchived, setShowArchived] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(true);
-  const visible = conversations.filter(
-    (c) => c.entries.length > 0 && Boolean(c.archived) === showArchived &&
-      c.title.toLowerCase().includes(query.trim().toLowerCase()),
-  );
 
-  const rename = (c: Conversation) => {
-    const title = window.prompt("Rename chat", c.title);
-    if (title && title.trim()) onRenameConversation(c.id, title.trim());
-  };
 
   return (
     <div className={`flex h-full flex-col bg-[#171717] text-slate-200 ${collapsed ? "w-[68px]" : "w-72"}`}>
@@ -111,17 +104,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* Studio navigation (PR #101) */}
-      <nav aria-label="Kodra Studio" className="min-h-0 space-y-3 overflow-y-auto px-3 pt-2">
+      {/* New Chat + Search Chats, immediately below the logo (PR #105).
+          New Chat opens a clean Ask draft: no database row, no
+          credits, no app/API project until the first message. */}
+      <div className="space-y-0.5 px-3 pt-1">
+        <button onClick={onNewChat} title="New Chat"
+          className={`flex w-full items-center gap-2.5 rounded-xl bg-cyan-600/15 px-3 py-2.5 text-sm font-semibold text-white hover:bg-cyan-600/25 ${collapsed ? "justify-center" : ""}`}>
+          <MessageSquarePlus className="h-[18px] w-[18px] shrink-0 text-cyan-400" />
+          {!collapsed && "New Chat"}
+        </button>
+        <button onClick={() => (onOpenHistory ? onOpenHistory()
+              : onOpenStudio?.("history"))} title="Search Chats"
+          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 hover:bg-white/5 ${collapsed ? "justify-center" : ""}`}>
+          <Search className="h-[18px] w-[18px] shrink-0 text-slate-400" />
+          {!collapsed && "Search Chats"}
+        </button>
+      </div>
+
+      {/* One canonical navigation (PR #105): EXPLORE / BUILD /
+          DEVELOPERS (once, console collapsible) / MANAGE. */}
+      <nav aria-label="Kodra" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pt-3">
         {([
           ["EXPLORE", [["Playground", Play, () => onOpenStudio ? onOpenStudio("playground") : onNewChat()],
-                       ["History", History, () => onOpenStudio ? onOpenStudio("history") : onNewChat()]]],
+                       ["History", History, () => onOpenHistory ? onOpenHistory()
+                          : onOpenStudio?.("history")]]],
           ["BUILD", [["New App", Plus, () => onOpenStudio ? onOpenStudio("new-app") : onNewChat()],
                      ["My Apps", FolderOpen, () => (onOpenProjects ? onOpenProjects() : onNewChat())],
                      ["Gallery", LayoutGrid, () => onOpenStudio ? onOpenStudio("gallery") : onOpenTemplates?.()]]],
-          ["DEVELOPERS", [["Documentation", BookOpen, () => onOpenStudio ? onOpenStudio("docs") : onOpenBilling("api")]]],
-          ["MANAGE", [["Billing", Wallet, () => onOpenBilling("app")],
-                      ["Settings", Settings, onOpenSettings]]],
         ] as [string, [string, any, () => void][]][]).map(([section, items]) => (
           <div key={section}>
             {!collapsed && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{section}</p>}
@@ -154,71 +163,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className="flex w-full items-center rounded-xl px-3 py-1.5 text-left text-[13px] text-slate-400 hover:bg-white/5 hover:text-white">
                   {label}</button>))}
             </div>)}
+          <button onClick={() => onOpenStudio ? onOpenStudio("docs") : onOpenBilling("api")}
+            title="Documentation"
+            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 hover:bg-white/5 ${collapsed ? "justify-center" : ""}`}>
+            <BookOpen className="h-[18px] w-[18px] shrink-0 text-slate-400" />
+            {!collapsed && "Documentation"}
+          </button>
         </div>
-        {!collapsed && (
-          <label className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-400 focus-within:bg-white/5">
-            <Search className="h-[18px] w-[18px] shrink-0" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search chats" aria-label="Search chats"
-              className="w-full bg-transparent text-slate-200 placeholder:text-slate-500 focus:outline-none" />
-          </label>)}
+        <div>
+          {!collapsed && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Manage</p>}
+          <div className="space-y-0.5">
+            <button onClick={() => onOpenBilling("app")} title="Billing"
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 hover:bg-white/5 ${collapsed ? "justify-center" : ""}`}>
+              <Wallet className="h-[18px] w-[18px] shrink-0 text-slate-400" />
+              {!collapsed && "Billing"}
+            </button>
+            <button onClick={onOpenSettings} title="Settings"
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 hover:bg-white/5 ${collapsed ? "justify-center" : ""}`}>
+              <Settings className="h-[18px] w-[18px] shrink-0 text-slate-400" />
+              {!collapsed && "Settings"}
+            </button>
+          </div>
+        </div>
       </nav>
-      {/* Chat history */}
-      {!collapsed && (
-      <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-3">
-        <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-          History
-        </p>
-        {visible.length === 0 && (
-          <p className="px-3 py-2 text-[13px] text-slate-500">
-            {conversations.length === 0 ? "No chats yet. Start one above." : "No matches."}
-          </p>
-        )}
-        <ul className="space-y-0.5">
-          {visible.map((c) => {
-            const active = activeView === "chat" && c.id === activeConversationId;
-            return (
-              <li key={c.id} className="group relative">
-                <button
-                  onClick={() => onSelectConversation(c.id)}
-                  className={`w-full truncate rounded-xl px-3 py-2.5 pr-16 text-left text-sm transition-colors ${
-                    active ? "bg-white/10 text-white" : "text-slate-300 hover:bg-white/5"
-                  }`}
-                  title={c.title}
-                >
-                  {c.title}
-                </button>
-                <span className="absolute right-1.5 top-1/2 flex -translate-y-1/2 gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 max-lg:opacity-60">
-                  <button
-                    onClick={() => rename(c)}
-                    aria-label={`Rename ${c.title}`}
-                    className="rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button onClick={() => onArchiveConversation?.(c.id, !c.archived)}
-                    aria-label={`${c.archived ? "Unarchive" : "Archive"} ${c.title}`}
-                    className="rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white">
-                    {c.archived ? <ArchiveRestore className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
-                  </button>
-                  <button
-                    onClick={() => { if (window.confirm(`Delete chat "${c.title}"?`)) onDeleteConversation(c.id); }}
-                    aria-label={`Delete ${c.title}`}
-                    className="rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-red-300"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-
-        <button onClick={() => setShowArchived(!showArchived)} className="px-3 py-1 text-[12px] text-slate-500 hover:text-slate-200">
-          {showArchived ? "← History" : "Archived chats"}
-        </button>
-      </div>)}
-      {collapsed && <div className="flex-1" />}
 
       {/* Help, Settings, account menu. Diagnostics, billing details
           and Developer mode live in Settings, not the sidebar. */}
