@@ -4,6 +4,7 @@ import { planLabel, type KodraUser } from "../account";
 import type { BillingSection } from "../tools";
 import { KodraLogo } from "./KodraLogo";
 import type { Conversation } from "../conversations";
+import { profileInitials } from "../preferences";
 
 interface SidebarProps {
   conversations: Conversation[];
@@ -44,6 +45,8 @@ interface SidebarProps {
   /** Open the canonical History page (optionally searching). */
   onOpenHistory?: () => void;
   onLogout: () => void;
+  /** Saved profile name (Settings > Profile); syncs name + initials. */
+  profileName?: string;
   onClose?: () => void; // mobile drawer
 }
 
@@ -77,6 +80,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenStudio,
   onOpenHistory,
   onLogout,
+  profileName,
   onClose,
 }) => {
   const [accountOpen, setAccountOpen] = useState(false);
@@ -216,9 +220,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen}
               className="flex w-full items-center gap-2.5 rounded-2xl bg-white/5 px-3 py-2.5 text-left hover:bg-white/10">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cyan-600/30 text-xs font-bold text-cyan-200">
-                {user.email.slice(0, 2).toUpperCase()}</span>
+                {profileInitials(profileName || user.preferences?.display_name || "", user.email)}</span>
               {!collapsed && <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-white">My account</span>
+                <span className="block truncate text-sm font-medium text-white">{profileName || user.preferences?.display_name || "My account"}</span>
                 <span className="block truncate text-[11px] text-slate-500">Kodra {planLabel(user.app_plan)}</span>
               </span>}
               {!collapsed && <ChevronUp className={`h-4 w-4 text-slate-400 transition-transform ${accountOpen ? "" : "rotate-180"}`} />}

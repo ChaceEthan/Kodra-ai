@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { forgotPassword, planLabel, resendVerification, type KodraUser } from "../account";
 import type { BillingSection } from "../tools";
 import { apiFetch } from "../api";
-import { DEFAULT_PREFERENCES, loadLocalPreferences, savePreferences, type KodraPreferences } from "../preferences";
+import { DEFAULT_PREFERENCES, loadLocalPreferences, savePreferences, saveProfileName, validateProfileName, type KodraPreferences } from "../preferences";
 
 interface Props {
   user: KodraUser | null;
@@ -25,6 +25,21 @@ const ghost="inline-flex items-center justify-center gap-2 rounded-xl border bor
 const input="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50";
 const note="mt-2 text-[13px] leading-relaxed text-slate-500";
 
+// Module-level (stable identity): defining these inside SettingsPage
+// created a NEW component type on every render, so React remounted the
+// whole subtree -- including the focused <input> -- on every keystroke,
+// closing the Android keyboard after one character (PR #106 root cause).
+const Row=({label,children}:{label:string,children:React.ReactNode})=>(
+  <label className="mt-4 block"><span className="mb-1.5 block text-sm text-slate-300">{label}</span>{children}</label>);
+const Select=({value,onChange,options}:{value:string,onChange:(v:any)=>void,options:[string,string][]})=>(
+  <select className={input} value={value} onChange={e=>onChange(e.target.value)}>
+    {options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>);
+const Toggle=({label,value,onChange}:{label:string,value:boolean,onChange:(v:boolean)=>void})=>(
+  <button type="button" aria-pressed={value} onClick={()=>onChange(!value)}
+    className="mt-3 flex w-full items-center justify-between rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-sm text-slate-200">
+    {label}<span className={`relative h-5 w-9 rounded-full ${value?"bg-cyan-500":"bg-white/15"}`}>
+    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${value?"left-[18px]":"left-0.5"}`}/></span></button>);
+
 export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin, developerMode, developerModeBusy, onToggleDeveloperMode, onOpenTool, onOpenAccount, onOpenBilling, onLogout, onPreferencesChange}) => {
   const [active,setActive]=useState<string>(SECTIONS.includes(section as any)?section:"general");
   useEffect(()=>{ if(SECTIONS.includes(section as any)) setActive(section); },[section]);
@@ -32,22 +47,38 @@ export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin,
   const [saved,setSaved]=useState("");
   const [verify,setVerify]=useState("idle"); const [reset,setReset]=useState("idle");
   const [admin,setAdmin]=useState<any>(null);
+  // Profile name: local draft only while typing -- no API request, no
+  // prefs/global update per keystroke, so focus/cursor/keyboard stay put.
+  const [profileDraft,setProfileDraft]=useState(()=>prefs.display_name||"");
+  const [profileSavedName,setProfileSavedName]=useState(()=>prefs.display_name||"");
+  const [profileStatus,setProfileStatus]=useState<"idle"|"saving"|"saved"|"error">("idle");
+  const [profileError,setProfileError]=useState("");
+  const profileUserRef=React.useRef(user?.id||null);
+  useEffect(()=>{ // account switch / fresh login: reseed from saved value
+    if((user?.id||null)!==profileUserRef.current){
+      profileUserRef.current=user?.id||null;
+      const name=user?.preferences?.display_name||"";
+      setProfileDraft(name); setProfileSavedName(name); setProfileStatus("idle");
+    }},[user]);
+  const profileValidation=validateProfileName(profileDraft);
+  const profileDirty=profileDraft.trim()!==profileSavedName.trim();
+  const saveProfile=async()=>{
+    if(!profileDirty||profileValidation||profileStatus==="saving") return;
+    setProfileStatus("saving"); setProfileError("");
+    try{
+      const p=await saveProfileName(prefs, profileDraft.trim());
+      setPrefs(p); setProfileSavedName(p.display_name); setProfileDraft(p.display_name);
+      setProfileStatus("saved"); onPreferencesChange?.(p);
+    }catch(e:any){ setProfileStatus("error");
+      setProfileError(e?.message||"Could not save your profile name. Your changes are still here -- try again."); }
+  };
+  const cancelProfile=()=>{ setProfileDraft(profileSavedName); setProfileStatus("idle"); setProfileError(""); };
   const update=(patch:Partial<KodraPreferences>)=>{
     const next={...prefs,...patch}; setPrefs(next); setSaved("Saving…");
     savePreferences(next, Boolean(user)).then((p)=>{setPrefs(p);setSaved(user?"Saved to your account.":"Saved on this device.");onPreferencesChange?.(p);})
       .catch(()=>setSaved("Saved on this device; account save failed."));
   };
   useEffect(()=>{ if(active==="developer"&&isAdmin){ apiFetch("/api/admin/overview").then(r=>r.json()).then(setAdmin).catch(()=>{}); } },[active,isAdmin]);
-  const Row=({label,children}:{label:string,children:React.ReactNode})=>(
-    <label className="mt-4 block"><span className="mb-1.5 block text-sm text-slate-300">{label}</span>{children}</label>);
-  const Select=({value,onChange,options}:{value:string,onChange:(v:any)=>void,options:[string,string][]})=>(
-    <select className={input} value={value} onChange={e=>onChange(e.target.value)}>
-      {options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>);
-  const Toggle=({label,value,onChange}:{label:string,value:boolean,onChange:(v:boolean)=>void})=>(
-    <button type="button" aria-pressed={value} onClick={()=>onChange(!value)}
-      className="mt-3 flex w-full items-center justify-between rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-sm text-slate-200">
-      {label}<span className={`relative h-5 w-9 rounded-full ${value?"bg-cyan-500":"bg-white/15"}`}>
-      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${value?"left-[18px]":"left-0.5"}`}/></span></button>);
 
   return <div className="mx-auto w-full max-w-5xl">
     <h1 className="text-xl font-semibold text-white">Settings</h1>
@@ -71,8 +102,18 @@ export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin,
         {user.email_verified===false&&<button className={`${btn} mt-3`} disabled={verify!=="idle"}
           onClick={async()=>{setVerify("sending");try{await resendVerification();setVerify("sent");}catch{setVerify("error");}}}>
           {verify==="sent"?"Verification email sent":"Resend verification email"}</button>}
-        <Row label="Display name"><input className={input} value={prefs.display_name} placeholder="Your name"
-          onChange={e=>setPrefs({...prefs,display_name:e.target.value})} onBlur={()=>update({display_name:prefs.display_name})}/></Row>
+        <Row label="Profile name"><input className={input} value={profileDraft} placeholder="Enter your profile name"
+          autoComplete="name" maxLength={80} aria-invalid={Boolean(profileDirty&&profileValidation)}
+          onChange={e=>{setProfileDraft(e.target.value); if(profileStatus!=="saving") setProfileStatus("idle");}}/></Row>
+        <p className={note}>This name will appear on your Kodra account.</p>
+        {profileDirty&&profileValidation&&<p className="mt-1 text-[13px] text-amber-300" role="alert">{profileValidation}</p>}
+        {profileStatus==="saved"&&<p className="mt-1 text-[13px] text-emerald-300" role="status">Profile name saved.</p>}
+        {profileStatus==="error"&&<p className="mt-1 text-[13px] text-red-300" role="alert">{profileError}</p>}
+        <div className="mt-3 flex gap-2">
+          <button type="button" className={ghost} disabled={!profileDirty||profileStatus==="saving"} onClick={cancelProfile}>Cancel</button>
+          <button type="button" className={btn} disabled={!profileDirty||Boolean(profileValidation)||profileStatus==="saving"} onClick={saveProfile}>
+            {profileStatus==="saving"?"Saving…":"Save changes"}</button>
+        </div>
         <p className={note}>Profile photo upload is not available yet.</p></>
         :<><p className={note}>Log in to manage your profile.</p><button className={`${btn} mt-3`} onClick={onOpenAccount}>Log in / Create account</button></>}</section>}
       {active==="appearance"&&<section className={card}><h2 className="font-semibold text-white">Appearance</h2>
