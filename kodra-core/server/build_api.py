@@ -769,22 +769,92 @@ explicitly asked for (keep login/logout if asked). It MUST end
 with </html> - a complete smaller site beats a truncated big one.
 """
 
+LEAN_SUFFIX = """
+FINAL LEAN RETRY: two attempts did not finish. Build the SAME site
+at its smallest complete size: 8000-10000 characters total, 6 sample
+items, one short <style> block, minimal JS, no optional sections
+(testimonials/FAQ/newsletter) unless the user explicitly asked for
+them, but keep every explicitly requested feature working. Reply
+with ONLY the HTML document and it MUST end with </html>.
+"""
+
 log = logging.getLogger("kodra.build")
+
+# Distinct, honest failure kinds (PR #102). Isaac's screenshot showed
+# one collapsed "busy - tap Allow build" message in Auto Build, where
+# there is no Allow button, for what could have been capacity, a
+# timeout, or the quality gate. Each kind gets its own user-safe
+# message (no provider names, no Allow wording - the UI shows a
+# Retry build button in Auto and Allow in Plan First) and the real
+# reason is logged server-side per attempt.
+BUILD_FAILURE_MESSAGES = {
+    "capacity": (
+        "Kodra's building capacity is full right now, so your app "
+        "was not built. Your credits were not charged. Tap Retry "
+        "build in a minute - your prompt is saved."),
+    "timeout": (
+        "That build took too long and stopped before finishing, so "
+        "your app was not built. Your credits were not charged. "
+        "Tap Retry build and Kodra will try a smaller, faster "
+        "version - your prompt is saved."),
+    "incomplete": (
+        "Kodra generated an incomplete app, so it was not saved as "
+        "a finished build. Your credits were not charged. Tap "
+        "Retry build and Kodra will repair the missing parts - "
+        "your prompt is saved."),
+    "invalid": (
+        "Kodra could not finish that build. Your credits were not "
+        "charged. Tap Retry build, or describe a slightly smaller "
+        "site - your prompt is saved."),
+}
+
+_CAPACITY_MARKERS = ("429", "503", "502", "504", "quota",
+                     "rate limit", "rate_limit", "overloaded",
+                     "unavailable", "high demand", "capacity",
+                     "resource_exhausted", "resource exhausted",
+                     "too many requests", "cooling down", "busy")
+_TIMEOUT_MARKERS = ("timeout", "timed out", "deadline exceeded",
+                    "taking longer")
+
+
+def classify_build_failure(text: str) -> str:
+    """Map one internal failure reason to a user-safe kind."""
+    low = (text or "").lower()
+    if any(k in low for k in _TIMEOUT_MARKERS):
+        return "timeout"
+    if any(k in low for k in _CAPACITY_MARKERS):
+        return "capacity"
+    return "incomplete"
+
+
+def classify_provider_failure(exc: BaseException) -> str:
+    """Classify a provider-chain failure. The chain attaches every
+    brain's failure (server-side only); when brains failed for
+    different reasons, capacity wins over timeout because waiting
+    and retrying is the actionable next step either way, and the
+    mixed reasons are logged in full."""
+    failures = getattr(exc, "failures", None) or []
+    kinds = [classify_build_failure(str(err))
+             for _name, err in failures if err]
+    if not kinds:
+        return classify_build_failure(str(exc))
+    if "capacity" in kinds:
+        return "capacity"
+    if "timeout" in kinds:
+        return "timeout"
+    return "incomplete"
 
 
 class BuildFailed(ValueError):
-    """Build could not finish. kind="busy" (provider/timeout/truncated
-    after retry) vs "invalid" (no usable document). Message is always
-    user-safe; the safe reason is logged server-side only."""
+    """Build could not finish. kind is one of capacity / timeout /
+    incomplete / invalid (legacy "busy" maps to capacity). Message
+    is always user-safe; reasons are logged server-side only."""
 
     def __init__(self, kind: str):
-        self.kind = kind
-        super().__init__(
-            "Kodra is busy building right now. Your credits were not "
-            "charged - tap Allow build again in a minute."
-            if kind == "busy" else
-            "Kodra could not finish that build. Your credits were not "
-            "charged - try again, or describe a slightly smaller site.")
+        self.kind = "capacity" if kind == "busy" else kind
+        if self.kind not in BUILD_FAILURE_MESSAGES:
+            self.kind = "invalid"
+        super().__init__(BUILD_FAILURE_MESSAGES[self.kind])
 
 
 def build_messages(prompt: str,
@@ -1057,13 +1127,18 @@ def title_from_html(doc: str, fallback: str = "My Kodra project") -> str:
 def generate_build(provider, prompt: str,
                    current_html: Optional[str] = None,
                    memory: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
-    """Provider completion -> {title, html}, with one compact retry.
+    """Provider completion -> {title, html}, bounded retries.
 
-    Big sites truncate (output cap) or time out on free brains, which
-    used to surface as a generic failure. Now: a truncated-but-usable
-    document is kept as salvage, one compact retry runs (the chain
-    falls through to the next brain), and only then do we return the
-    salvage or raise BuildFailed with an honest busy message."""
+    Big sites truncate (output cap), hit free-capacity limits, or
+    time out, which used to surface as one generic "busy" failure.
+    Now: attempt 1 normal, attempt 2 compact + SELF-REPAIR (the
+    chain falls through every configured brain, OpenRouter free
+    included), and - only when the first two failed fast enough
+    that the gateway deadline still leaves room - attempt 3 lean.
+    A truncated-but-usable document is kept as salvage. Final
+    failure raises BuildFailed with the distinct kind of the last
+    attempt (capacity / timeout / incomplete); every attempt's
+    reason is logged server-side."""
     log.warning("kodra build pipeline stages=%s template=%s modules=%s",
                 ">".join(PIPELINE_STAGES),
                 select_engine_plan(prompt)["template"],
@@ -1071,24 +1146,59 @@ def generate_build(provider, prompt: str,
     blueprint = blueprint_for(prompt)
     salvage: Optional[str] = None
     last_reason = "no attempt"
+    last_kind = "invalid"
     quality_note = ""
-    saw_busy_failure = False
-    for attempt in range(2):
+    attempts_done = 0
+    started = time.monotonic()
+    try:
+        extra_deadline = float(os.environ.get(
+            "KODRA_BUILD_EXTRA_ATTEMPT_DEADLINE_SECONDS", "110"))
+    except ValueError:
+        extra_deadline = 110.0
+    for attempt in range(3):
+        if attempt == 2 and time.monotonic() - started > extra_deadline:
+            log.warning(
+                "kodra build lean attempt skipped elapsed=%.1fs "
+                "deadline=%.0fs last_kind=%s",
+                time.monotonic() - started, extra_deadline, last_kind)
+            break
+        attempts_done = attempt + 1
         system = SYSTEM_PROMPT if attempt == 0 else (
-            SYSTEM_PROMPT + COMPACT_SUFFIX + quality_note)
+            SYSTEM_PROMPT
+            + (COMPACT_SUFFIX if attempt == 1 else LEAN_SUFFIX)
+            + quality_note)
         try:
             text = provider.complete(
                 system, build_messages(prompt, current_html, memory))
         except Exception as e:  # ProviderError + surprises; chain tried all
-            last_reason = "%s: %s" % (type(e).__name__, str(e)[:200])
-            log.warning("kodra build attempt=%d failed reason=%s",
-                        attempt + 1, last_reason)
+            last_kind = classify_provider_failure(e)
+            failures = getattr(e, "failures", None) or []
+            detail = "; ".join("%s: %s" % (name, str(err)[:160])
+                                for name, err in failures) \
+                or str(e)[:300]
+            last_reason = "%s: %s" % (type(e).__name__, detail)
+            quality_note = (
+                "\nSELF-REPAIR: the previous attempt produced no "
+                "document. Reply with ONLY the complete HTML "
+                "document, compact, ending with </html>.")
+            log.warning(
+                "kodra build attempt=%d failed kind=%s reason=%s",
+                attempt + 1, last_kind, last_reason)
             continue
         doc = extract_html(text)
         if doc is None:
+            # Empty / prose-only reply: generation incomplete, not
+            # capacity. Next attempt is told exactly that.
+            last_kind = "incomplete"
             last_reason = "no usable html (%d chars)" % len(text or "")
-            log.warning("kodra build attempt=%d incomplete reason=%s",
-                        attempt + 1, last_reason)
+            quality_note = (
+                "\nSELF-REPAIR: the previous reply contained no "
+                "usable HTML document. Reply with ONLY the complete "
+                "HTML document, compact, static content in the "
+                "body, ending with </html>. No explanation.")
+            log.warning(
+                "kodra build attempt=%d incomplete kind=%s reason=%s",
+                attempt + 1, last_kind, last_reason)
             continue
         problems = validate_build_html(doc, prompt)
         report = None
@@ -1144,8 +1254,10 @@ def generate_build(provider, prompt: str,
                     "blueprint": blueprint, "completeness": report}
         if problems:
             # Broken/empty document: never save/publish it as
-            # success. Retry compact with the problems named.
-            saw_busy_failure = True
+            # success. Retry compact with the problems named. This
+            # is generation incomplete - never report it as
+            # capacity/busy (PR #102).
+            last_kind = "incomplete"
             last_reason = "quality gate: " + "; ".join(problems)
             solutions = []
             try:
@@ -1173,9 +1285,11 @@ def generate_build(provider, prompt: str,
             # Truncated but passes the gate: keep as salvage while
             # the compact retry tries for a complete document.
             salvage = doc
+            last_kind = "incomplete"
             last_reason = "truncated document salvaged (%d chars)" % len(doc)
-        log.warning("kodra build attempt=%d incomplete reason=%s",
-                    attempt + 1, last_reason)
+        log.warning(
+            "kodra build attempt=%d incomplete kind=%s reason=%s",
+            attempt + 1, last_kind, last_reason)
     if salvage is not None:
         log.warning("kodra build returning salvaged document")
         report = None
@@ -1186,14 +1300,13 @@ def generate_build(provider, prompt: str,
                 from orchestrator import completeness
             report = completeness(salvage, blueprint)
         return {"title": title_from_html(salvage), "html": salvage,
-                "attempts": 2, "blueprint": blueprint,
+                "attempts": attempts_done, "blueprint": blueprint,
                 "completeness": report}
-    log.warning("kodra build failed after retry reason=%s", last_reason)
-    busy = saw_busy_failure or any(k in last_reason.lower() for k in (
-        "timeout", "timed out", "429", "503", "quota", "busy",
-        "truncated", "empty", "unavailable", "overloaded", "error",
-        "quality gate"))
-    raise BuildFailed("busy" if busy else "invalid")
+    log.warning(
+        "kodra build failed attempts=%d kind=%s elapsed=%.1fs "
+        "reason=%s", attempts_done, last_kind,
+        time.monotonic() - started, last_reason)
+    raise BuildFailed(last_kind)
 
 
 def project_memory(prompt: str, previous: Optional[Dict[str, Any]] = None):
@@ -1388,6 +1501,12 @@ def public_project(record: Dict[str, Any],
         out["versions"] = public_versions(record)
     if include_html:
         out["html"] = record.get("html") or ""
+        # Owner workspace only: the last failed build's prompt, so
+        # Retry build survives a refresh (PR #102). The project
+        # itself stays Not started / unchanged on failure.
+        out["last_build_prompt"] = record.get("last_build_prompt") or ""
+        out["last_build_error_kind"] = (
+            record.get("last_build_error_kind") or None)
     return out
 
 

@@ -272,6 +272,11 @@ class TestFallbackChain(unittest.TestCase):
         self.assertIn("Gemini step failed", message)
         self.assertIn("Groq fallback also failed", message)
         self.assertIn("OpenRouter fallback also failed", message)
+        # PR #102: per-brain failures attached server-side so Build
+        # can classify capacity vs timeout instead of one "busy".
+        self.assertEqual(
+            [name for name, _ in ctx.exception.failures],
+            ["gemini", "groq", "openrouter"])
 
     def test_ask_gemini_503_moves_to_openrouter(self):
         # Live 2026-12-26: Gemini 503 high demand in Ask must reach
@@ -290,6 +295,33 @@ class TestFallbackChain(unittest.TestCase):
         self.assertEqual(provider.last_brain, "openrouter")
         gemini_calls = [c for c in calls if "generativelanguage" in c]
         self.assertEqual(len(gemini_calls), 1)
+
+    def test_build_gemini_capacity_falls_through_to_openrouter(self):
+        # PR #102: Build must actually try OpenRouter free when the
+        # first brain is at capacity, not stop at "busy".
+        calls = []
+
+        def make(name, fail=False):
+            def factory():
+                class P:
+                    last_brain = name
+                    timeout = 60
+                    def complete(self, system_prompt, messages):
+                        calls.append(name)
+                        if fail:
+                            raise ProviderError("HTTP 503 overloaded")
+                        return "<html>site</html>"
+                return P()
+            return factory
+
+        chain = FallbackChainProvider(
+            [("kodra", make("kodra")),
+             ("gemini", make("gemini", fail=True)),
+             ("openrouter", make("openrouter"))],
+            mode_name="hybrid")
+        out = chain.complete("BUILD MODE. build a site", TASK)
+        self.assertEqual(calls, ["gemini", "openrouter"])
+        self.assertEqual(out, "<html>site</html>")
 
     def test_factory_surprise_still_falls_through(self):
         def boom():

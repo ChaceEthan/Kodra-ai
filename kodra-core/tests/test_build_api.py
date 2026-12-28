@@ -200,23 +200,68 @@ class BuildApiTests(unittest.TestCase):
         self.assertIn("empty main",
                       provider.calls[1]["system_prompt"])
 
-    def test_generate_broken_twice_fails_no_charge_message(self):
-        provider = ScriptedProvider([EMPTY_BODY_DOC, EMPTY_BODY_DOC])
+    def test_generate_broken_fails_incomplete_no_charge(self):
+        # PR #102: quality-gate rejection is generation incomplete,
+        # never capacity/"busy", and never says tap Allow build.
+        provider = ScriptedProvider(
+            [EMPTY_BODY_DOC, EMPTY_BODY_DOC, EMPTY_BODY_DOC])
         with self.assertRaises(BuildFailed) as ctx:
             generate_build(provider, "Build Zira Movies with login")
-        self.assertEqual(ctx.exception.kind, "busy")
+        self.assertEqual(ctx.exception.kind, "incomplete")
+        self.assertIn("incomplete app", str(ctx.exception))
+        self.assertIn("Retry build", str(ctx.exception))
+        self.assertNotIn("Allow build", str(ctx.exception))
         self.assertIn("not charged", str(ctx.exception))
+        self.assertEqual(len(provider.calls), 3)
+        self.assertIn("FINAL LEAN RETRY",
+                      provider.calls[2]["system_prompt"])
 
-    def test_generate_busy_message_never_more_specifically(self):
+    def test_generate_capacity_message_distinct(self):
         class Down:
             def complete(self, system, messages):
                 raise RuntimeError("HTTP 503 overloaded")
         with self.assertRaises(BuildFailed) as ctx:
             generate_build(Down(), "Build a big movie site")
-        self.assertEqual(ctx.exception.kind, "busy")
-        self.assertIn("busy building", str(ctx.exception))
+        self.assertEqual(ctx.exception.kind, "capacity")
+        self.assertIn("capacity is full", str(ctx.exception))
+        self.assertIn("Retry build", str(ctx.exception))
+        self.assertNotIn("Allow build", str(ctx.exception))
         self.assertNotIn("specifically", str(ctx.exception))
         self.assertIn("not charged", str(ctx.exception))
+
+    def test_generate_timeout_message_distinct(self):
+        class Slow:
+            def complete(self, system, messages):
+                raise RuntimeError("provider timeout after 90s")
+        with self.assertRaises(BuildFailed) as ctx:
+            generate_build(Slow(), "Build a big movie site")
+        self.assertEqual(ctx.exception.kind, "timeout")
+        self.assertIn("took too long", str(ctx.exception))
+        self.assertIn("smaller, faster", str(ctx.exception))
+        self.assertNotIn("Allow build", str(ctx.exception))
+
+    def test_generate_empty_reply_is_incomplete_and_recovers(self):
+        provider = ScriptedProvider(["", "no html", DOC])
+        out = generate_build(provider, "Build a football news blog")
+        self.assertEqual(out["title"], "Umupira News")
+        self.assertEqual(out["attempts"], 3)
+        self.assertIn("no usable HTML",
+                      provider.calls[1]["system_prompt"])
+
+    def test_classify_provider_chain_failures(self):
+        from server.build_api import classify_provider_failure
+
+        class Chain(Exception):
+            pass
+        mixed = Chain("joined")
+        mixed.failures = [("gemini", "timeout after 90s"),
+                          ("openrouter", "HTTP 429 quota")]
+        self.assertEqual(classify_provider_failure(mixed), "capacity")
+        only_timeout = Chain("joined")
+        only_timeout.failures = [("gemini", "timed out"),
+                                 ("openrouter", "timeout")]
+        self.assertEqual(
+            classify_provider_failure(only_timeout), "timeout")
 
     def test_compact_first_sizes(self):
         from server.build_api import COMPACT_SUFFIX, SYSTEM_PROMPT

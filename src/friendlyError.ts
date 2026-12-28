@@ -46,6 +46,14 @@ export function answerTextForDisplay(
 export function friendlyError(raw: unknown): string {
   const text = String(raw ?? "");
   const low = text.toLowerCase();
+  // PR #102: the server's distinct build-failure messages (capacity
+  // vs timeout vs incomplete, credits not charged, prompt saved)
+  // are already user-safe. Pass them through verbatim instead of
+  // re-collapsing them into generic "busy" here.
+  if (!hasInternals(text)
+      && /(capacity is full|took too long and stopped|generated an incomplete|could not finish that build|could not reach the builder)/.test(low)
+      && /(credits were not charged|check my apps)/.test(low))
+    return text;
   if (/out of credits|credits? (exhausted|remaining|left)|insufficient credits|spend cap/.test(low))
     return "You're out of credits for this month. Upgrade your plan or wait for the monthly reset.";
   if (/session (expired|invalid)|log ?in again|not logged in/.test(low))

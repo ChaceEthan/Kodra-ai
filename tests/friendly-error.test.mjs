@@ -51,3 +51,15 @@ test("instant matching tolerates case, spacing, punctuation, mode casing", () =>
   assert.equal(instantAskReply("Explain the agent loop architecture", "run"), null);
   assert.equal(instantAskReply("fix my bug", "ask"), null);
 });
+
+// PR #102: distinct build failures must not re-collapse to busy.
+test("distinct build failure messages pass through verbatim", () => {
+  for (const msg of [
+    "Kodra's building capacity is full right now, so your app was not built. Your credits were not charged. Tap Retry build in a minute - your prompt is saved.",
+    "That build took too long and stopped before finishing, so your app was not built. Your credits were not charged. Tap Retry build and Kodra will try a smaller, faster version - your prompt is saved.",
+    "Kodra generated an incomplete app, so it was not saved as a finished build. Your credits were not charged. Tap Retry build and Kodra will repair the missing parts - your prompt is saved.",
+  ]) {
+    assert.equal(friendlyError(msg), msg);
+    assert.doesNotMatch(friendlyError(msg), /Allow build/);
+  }
+});
