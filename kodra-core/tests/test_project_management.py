@@ -40,13 +40,14 @@ BROKEN = ("<!DOCTYPE html><html><head><title>SkillNova Digital</title>"
 
 
 class ProjectManagementTests(unittest.TestCase):
-    def test_empty_draft_no_html_status_draft(self):
+    def test_empty_draft_no_html_status_not_started(self):
         rec = new_empty_project("u1", "My Idea", "application")
         self.assertEqual(rec["html"], "")
         self.assertTrue(rec["title_custom"])
-        self.assertEqual(project_status(rec), "draft")
+        self.assertEqual(project_status(rec), "not_started")
         pub = public_project(rec)
-        self.assertEqual(pub["status"], "draft")
+        self.assertEqual(pub["status"], "not_started")
+        self.assertFalse(pub["generated"])
         self.assertEqual(pub["project_type"], "application")
         self.assertFalse(pub["has_html"])
         self.assertEqual(pub["proposed_slug"], "my-idea")

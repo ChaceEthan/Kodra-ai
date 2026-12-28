@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArchiveRestore, Copy, FolderOpen, Globe, LayoutGrid, MonitorSmartphone, MoreVertical, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
+import { Archive, ArchiveRestore, Copy, FolderOpen, Globe, LayoutGrid, List, MonitorSmartphone, MoreVertical, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
 import { apiFetch } from "../api";
 import type { KodraUser } from "../account";
 import { listZipEntries } from "../attachments";
@@ -10,14 +10,16 @@ interface Project {
   public_path?: string | null; archived?: boolean;
   updated_at?: number; created_at?: number;
   project_type?: string; status?: string; has_html?: boolean;
+  description?: string; generated?: boolean; prompt?: string;
   proposed_slug?: string; slug?: string | null;
 }
 
 const STATUS_LABEL: Record<string, string> = {
-  draft: "Draft", ready: "Ready", needs_repair: "Needs repair",
+  not_started: "Not started", draft: "Not started", ready: "Ready", needs_repair: "Needs repair",
   published: "Published", archived: "Archived",
 };
 const STATUS_CLASS: Record<string, string> = {
+  not_started: "bg-white/10 text-slate-300",
   draft: "bg-white/10 text-slate-300",
   ready: "bg-emerald-500/15 text-emerald-300",
   needs_repair: "bg-amber-500/15 text-amber-300",
@@ -29,21 +31,23 @@ const detailText = (data: any): string =>
   : typeof data?.detail?.message === "string" ? data.detail.message
   : "That did not work - try again.";
 
-/** My Projects (PR #100): clean compact list - icon, name, type,
- *  status, Open, three-dot menu. Everything else lives in menus
- *  and dialogs, so hundreds of projects stay manageable. */
+/** My Apps (PR #101): Published / Other apps / Drafts sections,
+ *  list or grid, row click opens the workspace (no Open button),
+ *  three-dot menu for secondary actions. */
 export const ProjectsPage: React.FC<{
   user: KodraUser | null;
   onOpenProject: (id: string) => void;
   onOpenAccount: () => void;
   onImportGitHub?: () => void;
-}> = ({ user, onOpenProject, onOpenAccount, onImportGitHub }) => {
+  onNewApp?: () => void;
+}> = ({ user, onOpenProject, onOpenAccount, onImportGitHub, onNewApp }) => {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState<string | null>(null);
   const [undoId, setUndoId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "published" | "draft">("all");
+  const [layout, setLayout] = useState<"list" | "grid">("list");
   const [menuId, setMenuId] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -61,11 +65,11 @@ export const ProjectsPage: React.FC<{
     try {
       const res = await apiFetch("/api/build/projects");
       const data = await res.json().catch(() => null);
-      if (!res.ok) { setNote("Couldn't load your projects. Try again."); setProjects([]); return; }
+      if (!res.ok) { setNote("Couldn't load your apps. Try again."); setProjects([]); return; }
       const list: Project[] = data.projects || [];
       list.sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
       setProjects(list);
-    } catch { setNote("Couldn't load your projects. Try again."); }
+    } catch { setNote("Couldn't load your apps. Try again."); }
     finally { setLoading(false); }
   }, [user]);
   useEffect(() => { void load(); }, [load]);
@@ -151,7 +155,7 @@ export const ProjectsPage: React.FC<{
   if (!user) return (
     <div className="mx-auto max-w-xl py-16 text-center">
       <FolderOpen className="mx-auto h-10 w-10 text-slate-500" />
-      <h2 className="mt-4 text-xl font-semibold text-white">My Projects</h2>
+      <h2 className="mt-4 text-xl font-semibold text-white">My Apps</h2>
       <p className="mt-2 text-sm text-slate-400">Log in to see the websites and apps you built with Kodra.</p>
       <button onClick={onOpenAccount} className="mt-5 rounded-full bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-cyan-500">Log in</button>
     </div>);
@@ -159,16 +163,16 @@ export const ProjectsPage: React.FC<{
   const menuItem = "flex w-full items-center gap-2 px-3.5 py-2 text-left text-[13px] text-slate-200 hover:bg-white/10";
 
   return (
-    <div className="mx-auto w-full max-w-3xl">
+    <div className="mx-auto w-full max-w-4xl">
       <div className="flex flex-wrap items-center gap-2.5">
-        <h2 className="min-w-0 flex-1 text-2xl font-semibold text-white">My Projects</h2>
+        <h2 className="min-w-0 flex-1 text-2xl font-semibold text-white">My Apps</h2>
         <button onClick={() => setImportOpen(true)}
           className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-3.5 py-2 text-sm text-slate-200 hover:bg-white/10">
           <Upload className="h-4 w-4" /> Import
         </button>
-        <button onClick={() => setNewOpen(true)}
+        <button onClick={() => (onNewApp ? onNewApp() : setNewOpen(true))}
           className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-400">
-          <Plus className="h-4 w-4" /> New Project
+          <Plus className="h-4 w-4" /> New App
         </button>
       </div>
 
@@ -176,14 +180,20 @@ export const ProjectsPage: React.FC<{
         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3.5 py-2">
           <Search className="h-4 w-4 shrink-0 text-slate-500" />
           <input value={query} onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search projects" aria-label="Search projects"
+            placeholder="Search apps" aria-label="Search apps"
             className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none" />
         </label>
+        <span className="flex rounded-full border border-white/12 p-0.5">
+          {([["list", List], ["grid", LayoutGrid]] as const).map(([value, Icon]) => (
+            <button key={value} onClick={() => setLayout(value)} aria-label={`${value} view`}
+              className={`rounded-full p-1.5 ${layout === value ? "bg-white text-black" : "text-slate-400 hover:text-white"}`}>
+              <Icon className="h-4 w-4" /></button>))}
+        </span>
         {(["all", "published", "draft"] as const).map((f) => (
           <button key={f} onClick={() => setFilter(f)}
             className={`rounded-full px-3.5 py-2 text-[13px] capitalize ${filter === f
               ? "bg-white font-semibold text-black" : "border border-white/15 text-slate-300 hover:bg-white/10"}`}>
-            {f === "all" ? "All" : f}
+            {f === "all" ? "All" : f === "draft" ? "Drafts" : "Published"}
           </button>
         ))}
       </div>
@@ -199,69 +209,84 @@ export const ProjectsPage: React.FC<{
         </p>
       )}
 
-      {loading ? <p className="py-16 text-center text-sm text-slate-500">Loading your projects…</p>
+      {loading ? <p className="py-16 text-center text-sm text-slate-500">Loading your apps…</p>
       : visible.length === 0 ? (
         <div className="py-16 text-center">
           <FolderOpen className="mx-auto h-10 w-10 text-slate-600" />
           <p className="mt-4 text-sm text-slate-400">
-            {projects.length ? "No projects match." : "No projects yet - create your first one."}</p>
+            {projects.length ? "No apps match." : "No apps yet - create your first one."}</p>
           {!projects.length && (
-            <button onClick={() => setNewOpen(true)}
+            <button onClick={() => (onNewApp ? onNewApp() : setNewOpen(true))}
               className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-400">
-              <Plus className="h-4 w-4" /> New Project</button>
+              <Plus className="h-4 w-4" /> New App</button>
           )}
         </div>)
       : (
-        <ul className="mt-4 divide-y divide-white/[0.06] overflow-visible rounded-2xl border border-white/10 bg-white/[0.03]">
-          {visible.map((pr) => {
-            const status = pr.status || (pr.published ? "published" : pr.has_html ? "ready" : "draft");
-            return (
-            <li key={pr.id} className="relative flex items-center gap-3 px-3.5 py-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-500/10 text-cyan-300">
-                {pr.project_type === "application"
-                  ? <LayoutGrid className="h-4.5 w-4.5" />
-                  : <MonitorSmartphone className="h-4.5 w-4.5" />}
-              </span>
-              <button onClick={() => onOpenProject(pr.id)}
-                className="min-w-0 flex-1 text-left" title={pr.title}>
-                <span className={`block truncate text-[15px] font-medium text-white ${pr.archived ? "text-slate-500 line-through" : ""}`}>
-                  {pr.title}</span>
-                <span className="block text-xs capitalize text-slate-500">
-                  {pr.project_type || "website"}
-                  {pr.updated_at ? ` · ${new Date(pr.updated_at * 1000).toLocaleDateString()}` : ""}
-                </span>
-              </button>
-              <span className={`hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline-flex ${STATUS_CLASS[status] || STATUS_CLASS.draft}`}>
-                {STATUS_LABEL[status] || status}</span>
-              <button onClick={() => onOpenProject(pr.id)}
-                className="shrink-0 rounded-full bg-white px-3.5 py-1.5 text-[13px] font-semibold text-black hover:bg-slate-200">
-                Open</button>
-              <div className="relative shrink-0">
-                <button aria-label={`Actions for ${pr.title}`}
-                  onClick={(e) => { e.stopPropagation(); setMenuId(menuId === pr.id ? null : pr.id); }}
-                  className="rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white">
-                  <MoreVertical className="h-4 w-4" />
-                </button>
-                {menuId === pr.id && (
-                  <div className="absolute right-0 top-full z-30 mt-1 w-52 overflow-hidden rounded-xl border border-white/10 bg-[#242424] py-1.5 shadow-xl"
-                    onClick={(e) => e.stopPropagation()}>
-                    <button className={menuItem} onClick={() => { setMenuId(null); setRenameProject(pr); setNewName(pr.title); }}>
-                      <Pencil className="h-3.5 w-3.5" /> Rename project</button>
-                    <button className={menuItem} onClick={() => { setMenuId(null); setPublishProject(pr); }}>
-                      <Globe className="h-3.5 w-3.5" /> {pr.published ? "View deployment" : "Publish"}</button>
-                    <button className={menuItem} onClick={() => void act(pr.id, "duplicate")}>
-                      <Copy className="h-3.5 w-3.5" /> Duplicate</button>
-                    <button className={menuItem} onClick={() => void act(pr.id, "archive", { archived: !pr.archived })}>
-                      {pr.archived ? <ArchiveRestore className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
-                      {pr.archived ? "Unarchive" : "Archive"}</button>
-                    <button className={`${menuItem} text-red-300 hover:bg-red-500/15`}
-                      onClick={() => { setMenuId(null); setDeleteProject(pr); }}>
-                      <Trash2 className="h-3.5 w-3.5" /> Delete project</button>
+        <div>
+          {([["Published", visible.filter((pr) => pr.published)],
+             ["Other apps", visible.filter((pr) => !pr.published && pr.has_html)],
+             ["Drafts", visible.filter((pr) => !pr.published && !pr.has_html)]] as [string, Project[]][])
+            .filter(([, items]) => items.length > 0)
+            .map(([section, items]) => (
+            <section key={section} className="mt-6">
+              <h3 className="text-[13px] font-semibold uppercase tracking-wider text-slate-500">{section}</h3>
+              <ul className={layout === "grid"
+                ? "mt-3 grid grid-cols-1 gap-3 min-[480px]:grid-cols-2"
+                : "mt-3 divide-y divide-white/[0.06] overflow-visible rounded-2xl border border-white/10 bg-white/[0.03]"}>
+              {items.map((pr) => {
+                const status = pr.status || (pr.published ? "published" : pr.has_html ? "ready" : "not_started");
+                return (
+                <li key={pr.id} onClick={() => onOpenProject(pr.id)}
+                  className={`relative flex cursor-pointer items-center gap-3 px-3.5 py-3 hover:bg-white/[0.04] ${
+                    layout === "grid" ? "rounded-2xl border border-white/10 bg-white/[0.03]" : ""}`}>
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/10 text-cyan-300">
+                    {pr.project_type === "application"
+                      ? <LayoutGrid className="h-5 w-5" />
+                      : <MonitorSmartphone className="h-5 w-5" />}
+                  </span>
+                  <span className="min-w-0 flex-1" title={pr.title}>
+                    <span className={`block truncate text-[15px] font-medium text-white ${pr.archived ? "text-slate-500 line-through" : ""}`}>
+                      {pr.title}</span>
+                    <span className="block truncate text-xs text-slate-500">
+                      {pr.description || (pr.has_html ? "Built with Kodra." : "Not started yet - describe what to build.")}
+                    </span>
+                    <span className="block text-[11px] capitalize text-slate-600">
+                      {pr.project_type || "website"}
+                      {pr.updated_at ? ` · Updated ${new Date(pr.updated_at * 1000).toLocaleDateString()}` : ""}
+                    </span>
+                  </span>
+                  <span className={`hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline-flex ${STATUS_CLASS[status] || STATUS_CLASS.not_started}`}>
+                    {STATUS_LABEL[status] || status}</span>
+                  <div className="relative shrink-0">
+                    <button aria-label={`Actions for ${pr.title}`}
+                      onClick={(e) => { e.stopPropagation(); setMenuId(menuId === pr.id ? null : pr.id); }}
+                      className="rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white">
+                      <MoreVertical className="h-4 w-4" />
+                    </button>
+                    {menuId === pr.id && (
+                      <div className="absolute right-0 top-full z-30 mt-1 w-52 overflow-hidden rounded-xl border border-white/10 bg-[#242424] py-1.5 shadow-xl"
+                        onClick={(e) => e.stopPropagation()}>
+                        <button className={menuItem} onClick={() => { setMenuId(null); setRenameProject(pr); setNewName(pr.title); }}>
+                          <Pencil className="h-3.5 w-3.5" /> Rename</button>
+                        <button className={menuItem} disabled={!pr.has_html}
+                          title={pr.has_html ? "" : "Build this app first"}
+                          onClick={() => { setMenuId(null); setPublishProject(pr); }}>
+                          <Globe className="h-3.5 w-3.5" /> {pr.published ? "Deployment" : pr.has_html ? "Publish" : "Publish (build first)"}</button>
+                        <button className={menuItem} onClick={() => void act(pr.id, "duplicate")}>
+                          <Copy className="h-3.5 w-3.5" /> Duplicate</button>
+                        <button className={menuItem} onClick={() => void act(pr.id, "archive", { archived: !pr.archived })}>
+                          {pr.archived ? <ArchiveRestore className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
+                          {pr.archived ? "Unarchive" : "Archive"}</button>
+                        <button className={`${menuItem} text-red-300 hover:bg-red-500/15`}
+                          onClick={() => { setMenuId(null); setDeleteProject(pr); }}>
+                          <Trash2 className="h-3.5 w-3.5" /> Delete</button>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </li>); })}
-        </ul>)}
+                </li>); })}
+              </ul>
+            </section>))}
+        </div>)}
 
       {newOpen && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 sm:items-center"
@@ -356,9 +381,9 @@ export const ProjectsPage: React.FC<{
             onClick={(e) => e.stopPropagation()}>
             <h3 className="text-base font-semibold text-white">Delete “{deleteProject.title}”?</h3>
             <p className="mt-2 text-sm leading-relaxed text-slate-400">
-              The project moves to trash: its source leaves My Projects and
+              The project moves to trash: its source leaves My Apps and
               {deleteProject.published ? " its published website goes offline" : " it stays unpublished"}.
-              You can Undo right after deleting. Other projects are not affected.
+              You can Undo right after deleting. Other apps are not affected.
             </p>
             <div className="mt-5 flex gap-2">
               <button onClick={() => setDeleteProject(null)}

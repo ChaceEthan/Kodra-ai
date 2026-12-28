@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, ChevronUp, Code2, FolderOpen, GitPullRequest, HelpCircle, LayoutGrid, LogIn, LogOut, MessageSquarePlus, Pencil, Search, Settings, Trash2, User, X } from "lucide-react";
+import { Archive, ArchiveRestore, BarChart3, BookOpen, ChevronLeft, ChevronRight, ChevronUp, FolderOpen, HelpCircle, History, KeyRound, LayoutGrid, LogIn, LogOut, Pencil, Play, Plus, Search, Settings, Trash2, User, Wallet, X } from "lucide-react";
 import { planLabel, type KodraUser } from "../account";
 import type { BillingSection } from "../tools";
 import { KodraLogo } from "./KodraLogo";
@@ -38,6 +38,9 @@ interface SidebarProps {
   onOpenSettingsSection?: (section: string) => void;
   /** Open the My projects page (Build projects live there, not in the sidebar). */
   onOpenProjects?: () => void;
+  /** Studio navigation (PR #101): new-app, my-apps, gallery,
+   *  api-projects, api-keys, api-usage, docs, billing, playground. */
+  onOpenStudio?: (view: string) => void;
   onLogout: () => void;
   onClose?: () => void; // mobile drawer
 }
@@ -69,12 +72,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onArchiveConversation,
   onOpenSettingsSection,
   onOpenProjects,
+  onOpenStudio,
   onLogout,
   onClose,
 }) => {
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const visible = conversations.filter(
     (c) => c.entries.length > 0 && Boolean(c.archived) === showArchived &&
       c.title.toLowerCase().includes(query.trim().toLowerCase()),
@@ -86,11 +91,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   return (
-    <div className="flex h-full w-72 flex-col bg-[#171717] text-slate-200">
+    <div className={`flex h-full flex-col bg-[#171717] text-slate-200 ${collapsed ? "w-[68px]" : "w-72"}`}>
       {/* Brand */}
       <div className="flex items-center gap-2.5 px-4 pt-4 pb-2">
         <KodraLogo className="h-7 w-7" />
-        <span className="text-[15px] font-semibold tracking-tight text-white">Kodra</span>
+        {!collapsed && <span className="text-[15px] font-semibold tracking-tight text-white">Kodra</span>}
+        <button onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="ml-auto hidden rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white lg:block">
+          {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}</button>
         {onClose && (
           <button
             onClick={onClose}
@@ -102,43 +110,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* New chat + search */}
-      <div className="space-y-1 px-3 pt-2">
-        <button
-          onClick={onNewChat}
-          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10"
-        >
-          <MessageSquarePlus className="h-[18px] w-[18px] text-cyan-400" />
-          New chat
-        </button>
-        <label className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-400 focus-within:bg-white/5">
-          <Search className="h-[18px] w-[18px] shrink-0" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats"
-            className="w-full bg-transparent text-slate-200 placeholder:text-slate-500 focus:outline-none"
-          />
-        </label>
-      </div>
-
-
-      <nav aria-label="Kodra" className="space-y-0.5 px-3 pt-1">
-        {[
-          ["My projects", FolderOpen, () => (onOpenProjects ? onOpenProjects() : onNewChat())],
-          ["Template library", LayoutGrid, () => (onOpenTemplates ? onOpenTemplates() : onNewChat())],
-          ["Repositories", GitPullRequest, onFixRepo],
-          ["Developer platform", Code2, () => onOpenBilling("api")],
-        ].map(([label, Icon, fn]: any) => (
-          <button key={label} onClick={fn} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 hover:bg-white/5">
-            <Icon className="h-[18px] w-[18px] text-slate-400" />{label}
-          </button>
-        ))}
+      {/* Studio navigation (PR #101) */}
+      <nav aria-label="Kodra Studio" className="min-h-0 space-y-3 overflow-y-auto px-3 pt-2">
+        {([
+          ["EXPLORE", [["Playground", Play, () => onOpenStudio ? onOpenStudio("playground") : onNewChat()],
+                       ["History", History, () => onOpenStudio ? onOpenStudio("history") : onNewChat()]]],
+          ["BUILD", [["New App", Plus, () => onOpenStudio ? onOpenStudio("new-app") : onNewChat()],
+                     ["My Apps", FolderOpen, () => (onOpenProjects ? onOpenProjects() : onNewChat())],
+                     ["Gallery", LayoutGrid, () => onOpenStudio ? onOpenStudio("gallery") : onOpenTemplates?.()]]],
+          ["DEVELOPERS", [["API Projects", FolderOpen, () => onOpenStudio ? onOpenStudio("api-projects") : onOpenBilling("api")],
+                          ["API Keys", KeyRound, () => onOpenStudio ? onOpenStudio("api-keys") : onOpenBilling("api")],
+                          ["API Usage", BarChart3, () => onOpenStudio ? onOpenStudio("api-usage") : onOpenBilling("api")],
+                          ["Documentation", BookOpen, () => onOpenStudio ? onOpenStudio("docs") : onOpenBilling("api")]]],
+          ["MANAGE", [["Billing", Wallet, () => onOpenBilling("app")],
+                      ["Settings", Settings, onOpenSettings]]],
+        ] as [string, [string, any, () => void][]][]).map(([section, items]) => (
+          <div key={section}>
+            {!collapsed && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{section}</p>}
+            <div className="space-y-0.5">
+              {items.map(([label, Icon, fn]) => (
+                <button key={label} onClick={fn} title={label}
+                  aria-current={activeView === label.toLowerCase().replace(/ /g, "-") ? "page" : undefined}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm hover:bg-white/5 ${collapsed ? "justify-center" : ""} ${
+                    label === "New App" ? "font-medium text-white" : "text-slate-300"}`}>
+                  <Icon className={`h-[18px] w-[18px] shrink-0 ${label === "New App" ? "text-cyan-400" : "text-slate-400"}`} />
+                  {!collapsed && label}
+                </button>))}
+            </div>
+          </div>))}
+        {!collapsed && (
+          <label className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-400 focus-within:bg-white/5">
+            <Search className="h-[18px] w-[18px] shrink-0" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search chats" aria-label="Search chats"
+              className="w-full bg-transparent text-slate-200 placeholder:text-slate-500 focus:outline-none" />
+          </label>)}
       </nav>
       {/* Chat history */}
+      {!collapsed && (
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-3">
         <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-          Recent chats
+          History
         </p>
         {visible.length === 0 && (
           <p className="px-3 py-2 text-[13px] text-slate-500">
@@ -186,26 +198,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </ul>
 
         <button onClick={() => setShowArchived(!showArchived)} className="px-3 py-1 text-[12px] text-slate-500 hover:text-slate-200">
-          {showArchived ? "← Recent chats" : "Archived chats"}
+          {showArchived ? "← History" : "Archived chats"}
         </button>
-
-      </div>
+      </div>)}
+      {collapsed && <div className="flex-1" />}
 
       {/* Help, Settings, account menu. Diagnostics, billing details
           and Developer mode live in Settings, not the sidebar. */}
       <div className="border-t border-white/10 px-3 py-2">
         <button onClick={() => onNavigate?.("/support")}
           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-slate-300 hover:bg-white/5">
-          <HelpCircle className="h-[18px] w-[18px] text-slate-400" /> Help &amp; Support
+          <HelpCircle className="h-[18px] w-[18px] shrink-0 text-slate-400" /> {!collapsed && "Help & Support"}
         </button>
-        <button onClick={onOpenSettings}
-          aria-current={activeView === "settings" ? "page" : undefined}
-          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm ${activeView === "settings" ? "bg-white/10 text-white" : "text-slate-300 hover:bg-white/5"}`}>
-          <Settings className="h-[18px] w-[18px] text-slate-400" /> Settings
-          {user && user.email_verified === false && (
-            <span aria-label="Email not verified" title="Email not verified — open Settings"
-              className="ml-auto h-2 w-2 rounded-full bg-amber-400" />)}
-        </button>
+        {user && user.email_verified === false && !collapsed && (
+          <button onClick={onOpenSettings} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] text-amber-300 hover:bg-white/5">
+            <span className="h-2 w-2 rounded-full bg-amber-400" /> Verify your email</button>)}
         {user ? (
           <div className="relative mt-1">
             {accountOpen && (
@@ -226,17 +233,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="flex w-full items-center gap-2.5 rounded-2xl bg-white/5 px-3 py-2.5 text-left hover:bg-white/10">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cyan-600/30 text-xs font-bold text-cyan-200">
                 {user.email.slice(0, 2).toUpperCase()}</span>
-              <span className="min-w-0 flex-1">
+              {!collapsed && <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-white">My account</span>
                 <span className="block truncate text-[11px] text-slate-500">Kodra {planLabel(user.app_plan)}</span>
-              </span>
-              <ChevronUp className={`h-4 w-4 text-slate-400 transition-transform ${accountOpen ? "" : "rotate-180"}`} />
+              </span>}
+              {!collapsed && <ChevronUp className={`h-4 w-4 text-slate-400 transition-transform ${accountOpen ? "" : "rotate-180"}`} />}
             </button>
           </div>
         ) : (
           <button onClick={onOpenAccount}
             className="mt-1 flex w-full items-center gap-2.5 rounded-xl bg-cyan-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-cyan-500">
-            <LogIn className="h-[18px] w-[18px]" /> Log in / Create account
+            <LogIn className="h-[18px] w-[18px] shrink-0" /> {!collapsed && "Log in / Create account"}
           </button>
         )}
       </div>

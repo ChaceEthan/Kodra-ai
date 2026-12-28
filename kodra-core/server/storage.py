@@ -448,6 +448,64 @@ class JsonStorage:
             records = _load_json_records(self._jobs_path, "jobs")
         return [dict(r) for r in records[-limit:]]
 
+    # -- API projects (PR #101: separate from generated apps) ----
+    @property
+    def _api_projects_path(self):
+        return (self.projects_path + ".api-projects.json"
+                if self.projects_path else None)
+
+    def api_project_insert(self, record):
+        with self._projects_lock:
+            records = _load_json_records(self._api_projects_path,
+                                         "api_projects")
+            records.append(record)
+            _save_json_records(self._api_projects_path,
+                               "api_projects", records)
+
+    def api_project_list(self, user_id):
+        with self._projects_lock:
+            records = _load_json_records(self._api_projects_path,
+                                         "api_projects")
+        mine = [dict(r) for r in records
+                if r.get("user_id") == user_id]
+        return sorted(mine, key=lambda r: r.get("updated_at") or 0,
+                      reverse=True)
+
+    def api_project_get(self, project_id):
+        with self._projects_lock:
+            records = _load_json_records(self._api_projects_path,
+                                         "api_projects")
+        for r in records:
+            if r.get("id") == project_id:
+                return dict(r)
+        return None
+
+    def api_project_update(self, record):
+        with self._projects_lock:
+            records = _load_json_records(self._api_projects_path,
+                                         "api_projects")
+            for i, r in enumerate(records):
+                if r.get("id") == record.get("id") and \
+                        r.get("user_id") == record.get("user_id"):
+                    records[i] = record
+                    _save_json_records(self._api_projects_path,
+                                       "api_projects", records)
+                    return True
+        return False
+
+    def api_project_delete(self, project_id, user_id):
+        with self._projects_lock:
+            records = _load_json_records(self._api_projects_path,
+                                         "api_projects")
+            kept = [r for r in records
+                    if not (r.get("id") == project_id
+                            and r.get("user_id") == user_id)]
+            if len(kept) == len(records):
+                return False
+            _save_json_records(self._api_projects_path,
+                               "api_projects", kept)
+            return True
+
 
 _SCHEMA = [
     """
@@ -496,6 +554,16 @@ _SCHEMA = [
     """,
     "CREATE INDEX IF NOT EXISTS kodra_build_projects_user_idx "
     "ON kodra_build_projects (user_id)",
+    """
+    CREATE TABLE IF NOT EXISTS kodra_api_projects (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        record JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS kodra_api_projects_user_idx "
+    "ON kodra_api_projects (user_id)",
     """
     CREATE TABLE IF NOT EXISTS kodra_learning_outcomes (
         id TEXT PRIMARY KEY,
@@ -1111,6 +1179,51 @@ class PostgresStorage:
                 "ORDER BY updated_at DESC LIMIT %s", (limit,))
             return [_as_record(r[0]) for r in cursor.fetchall()]
         return [r for r in self._run(work) if r]
+
+    # -- API projects (PR #101) -----------------------------------
+    def api_project_insert(self, record):
+        def work(cursor):
+            cursor.execute(
+                "INSERT INTO kodra_api_projects (id, user_id, record) "
+                "VALUES (%s, %s, %s::jsonb)",
+                (record["id"], record["user_id"], json.dumps(record)))
+        self._run(work)
+
+    def api_project_list(self, user_id):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_api_projects "
+                "WHERE user_id = %s ORDER BY updated_at DESC",
+                (user_id,))
+            return [_as_record(row[0]) for row in cursor.fetchall()]
+        return [r for r in self._run(work) if r]
+
+    def api_project_get(self, project_id):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_api_projects WHERE id = %s",
+                (project_id,))
+            row = cursor.fetchone()
+            return _as_record(row[0]) if row else None
+        return self._run(work)
+
+    def api_project_update(self, record):
+        def work(cursor):
+            cursor.execute(
+                "UPDATE kodra_api_projects SET record = %s::jsonb, "
+                "updated_at = now() WHERE id = %s AND user_id = %s",
+                (json.dumps(record), record["id"], record["user_id"]))
+            return cursor.rowcount > 0
+        return self._run(work)
+
+    def api_project_delete(self, project_id, user_id):
+        def work(cursor):
+            cursor.execute(
+                "DELETE FROM kodra_api_projects "
+                "WHERE id = %s AND user_id = %s",
+                (project_id, user_id))
+            return cursor.rowcount > 0
+        return self._run(work)
 
 
 def make_storage(keys_path: Optional[str] = None,

@@ -1254,19 +1254,31 @@ def project_type_label(record: Dict[str, Any]) -> str:
     return "website"
 
 
+LIFECYCLE_STATES = ("not_started", "planning", "generating",
+                    "building", "testing", "ready", "needs_repair",
+                    "publishing", "published", "deployment_failed")
+
+
+def is_generated(record: Dict[str, Any]) -> bool:
+    """Only actual generated/imported source may be validated,
+    scored, repaired or published (PR #101 lifecycle fix)."""
+    return bool((record.get("html") or "").strip())
+
+
 def project_status(record: Dict[str, Any]) -> str:
-    """Lifecycle derived from real record state (PR #100): never a
-    fake progress state. Published wins, empty is Draft, a stored
-    readiness verdict or the quality gate decides Ready vs
-    Needs repair."""
+    """Lifecycle derived from real record state: never a fake
+    progress state. An ungenerated app is Not started - it is not
+    a failed build, so no quality score/repair/publish applies.
+    Published wins; a stored readiness verdict or the quality
+    gate decides Ready vs Needs repair for generated apps."""
     if record.get("deleted_at"):
         return "deleted"
     if record.get("archived"):
         return "archived"
     if record.get("published") and record.get("public_slug"):
         return "published"
-    if not (record.get("html") or "").strip():
-        return "draft"
+    if not is_generated(record):
+        return "not_started"
     cached = record.get("readiness_status")
     if cached in ("ready", "needs_repair"):
         return cached
@@ -1304,6 +1316,7 @@ def new_project(user_id: str, title: str, prompt: str,
         "project_type": (project_type if project_type in
                          PROJECT_TYPES else "auto"),
         "prompt": prompt,
+        "description": "",
         "html": doc,
         "memory": project_memory(prompt) if prompt else {},
         "created_at": now,
@@ -1322,6 +1335,15 @@ def new_empty_project(user_id: str, title: str,
     title = (title or "").strip()[:120] or "Untitled project"
     return new_project(user_id, title, "", "",
                        project_type=project_type, title_custom=True)
+
+
+def _project_description(record: Dict[str, Any]) -> str:
+    prompt = " ".join((record.get("prompt") or "").split())
+    if prompt:
+        return prompt[:140] + ("…" if len(prompt) > 140 else "")
+    if not is_generated(record):
+        return "Not started yet - describe what to build."
+    return "Built with Kodra."
 
 
 def public_project(record: Dict[str, Any],
@@ -1344,7 +1366,11 @@ def public_project(record: Dict[str, Any],
         "archived": bool(record.get("archived")),
         "project_type": project_type_label(record),
         "status": project_status(record),
-        "has_html": bool((record.get("html") or "").strip()),
+        "lifecycle": project_status(record),
+        "generated": is_generated(record),
+        "description": (record.get("description")
+                        or _project_description(record)),
+        "has_html": is_generated(record),
         # Owner-only view: the slug is shown so the publish dialog
         # can prefill it; the public path stays published-only.
         "slug": record.get("public_slug"),

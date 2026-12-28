@@ -14,6 +14,7 @@ import { AgentChat, type AgentMode, type EntriesUpdate } from "./components/Agen
 import { ApiPage } from "./components/ApiPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { ProjectsPage } from "./components/ProjectsPage";
+import { ApiProjectsPage, AppWorkspacePage, GalleryPage, NewAppPage } from "./components/StudioPages";
 import { AccountModal } from "./components/AccountModal";
 import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages";
 import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, SupportPage, TermsPage, type PublicRoute } from "./components/PublicPages";
@@ -56,6 +57,9 @@ export default function App() {
   const [mode, setMode] = useState<AgentMode>(() => loadLocalPreferences().default_mode);
   const [settingsSection, setSettingsSection] = useState("general");
   const [openTemplatesSignal, setOpenTemplatesSignal] = useState(0);
+  const [seedPrompt, setSeedPrompt] = useState("");
+  const [workspaceAppId, setWorkspaceAppId] = useState<string | null>(null);
+  const [autoBuildPrompt, setAutoBuildPrompt] = useState<string | undefined>(undefined);
   useEffect(() => { applyPreferences(loadLocalPreferences()); }, []);
   // Developer tools (architecture, training, tokenizer, ...) are
   // admin-only. The toggle itself is hidden from normal users: admin
@@ -109,7 +113,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname.replace(/\/+$/, "") || "/");
+    const match = window.location.pathname.match(/^\/app\/apps\/([A-Za-z0-9-]+)/);
+    if (match) { setWorkspaceAppId(match[1]); setView("workspace"); }
+  }, []);
+  useEffect(() => {
+    const onPop = () => {
+      setPath(window.location.pathname.replace(/\/+$/, "") || "/");
+      const match = window.location.pathname.match(/^\/app\/apps\/([A-Za-z0-9-]+)/);
+      if (match) { setWorkspaceAppId(match[1]); setView("workspace"); }
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -348,12 +360,23 @@ export default function App() {
     setAttachFixSignal((n) => n + 1);
   };
 
-  const openProject = (id: string) => {
-    navigate("/app");
-    setView("chat");
-    setMode("build");
+  const openProject = (id: string, autoBuild?: string) => {
+    navigate(`/app/apps/${id}`);
+    setWorkspaceAppId(id);
+    setAutoBuildPrompt(autoBuild);
+    setView("workspace");
     setSidebarOpen(false);
-    setOpenProjectSignal({ id, nonce: Date.now() });
+  };
+
+  const openStudio = (next: string) => {
+    setSidebarOpen(false);
+    if (next === "playground") { navigate("/app"); setView("chat"); setMode("ask"); return; }
+    if (next === "history") { navigate("/app"); setView("chat"); setSidebarOpen(true); return; }
+    if (next === "api-keys" || next === "api-usage" || next === "docs") {
+      openBilling("api"); return;
+    }
+    navigate("/app");
+    setView(next);
   };
 
   const toggleDeveloperMode = async () => {
@@ -424,7 +447,8 @@ export default function App() {
       onOpenTool={openTool}
       onFixRepo={openFixRepo}
       onOpenProject={openProject}
-      onOpenProjects={() => { navigate("/app"); setView("projects"); setSidebarOpen(false); }}
+      onOpenProjects={() => { navigate("/app"); setView("my-apps"); setSidebarOpen(false); }}
+      onOpenStudio={openStudio}
       onOpenBilling={openBilling}
       onOpenSettings={() => openSettings()}
       onOpenSettingsSection={openSettings}
@@ -578,7 +602,9 @@ export default function App() {
                 <ArrowLeft className="h-4 w-4" /> Chat
               </button>
               <span className="truncate text-[15px] font-medium text-slate-200">
-                {view === "settings" ? "Settings" : view === "projects" ? "My projects" : activeTool?.label ?? "Kodra"}
+                {{ settings: "Settings", "my-apps": "My Apps", projects: "My Apps", "new-app": "New App",
+                   gallery: "Gallery", "api-projects": "API Projects", workspace: "App workspace" }[view]
+                   ?? activeTool?.label ?? "Kodra"}
               </span>
             </>
           )}
@@ -588,7 +614,10 @@ export default function App() {
 
         {/* Main */}
         <main className="min-h-0 flex-1">
-          {view === "chat" ? (
+          {view === "workspace" && workspaceAppId ? (
+            <AppWorkspacePage projectId={workspaceAppId} autoBuildPrompt={autoBuildPrompt}
+              onBack={() => { navigate("/app"); setView("my-apps"); }} />
+          ) : view === "chat" ? (
             activeConversation && (
               <AgentChat
                 key={activeConversation.id}
@@ -600,7 +629,7 @@ export default function App() {
                 attachFixSignal={attachFixSignal}
                 openTemplatesSignal={openTemplatesSignal}
                 openProjectSignal={openProjectSignal}
-                onBackToProjects={() => setView("projects")}
+                onBackToProjects={() => setView("my-apps")}
                 onAttachFixConsumed={() => setAttachFixSignal(0)}
               />
             )
@@ -615,9 +644,28 @@ export default function App() {
                 {developerMode && view === "attention" && <AttentionVisualizer />}
                 {developerMode && view === "training" && <TrainingDashboard />}
                 {developerMode && view === "generation" && <GenerationPlayground />}
-                {view === "projects" && (
+                {(view === "my-apps" || view === "projects") && (
                   <ProjectsPage user={user} onOpenProject={openProject} onImportGitHub={openFixRepo}
+                    onNewApp={() => openStudio("new-app")}
                     onOpenAccount={() => openAccount("login")} />
+                )}
+                {view === "new-app" && (
+                  <NewAppPage user={user} initialPrompt={seedPrompt}
+                    onOpenAccount={() => openAccount("login")}
+                    onOpenApp={openProject}
+                    onOpenGallery={() => openStudio("gallery")}
+                    onImportGitHub={openFixRepo} />
+                )}
+                {view === "gallery" && (
+                  <GalleryPage user={user}
+                    onOpenAccount={() => openAccount("login")}
+                    onUseInBuild={(prompt) => { setSeedPrompt(prompt); openStudio("new-app"); }}
+                    onOpenApp={openProject} />
+                )}
+                {view === "api-projects" && (
+                  <ApiProjectsPage user={user}
+                    onOpenAccount={() => openAccount("login")}
+                    onOpenKeys={() => openBilling("api")} />
                 )}
                 {view === "settings" && (
                   <SettingsPage

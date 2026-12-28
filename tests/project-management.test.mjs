@@ -2,13 +2,15 @@ import test from "node:test"; import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const read=(p)=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 
-test("My Projects compact: search, filters, New Project, three-dot only",()=>{
+test("My Apps compact: sections, search, New App, three-dot only",()=>{
   const page=read("src/components/ProjectsPage.tsx");
-  for(const x of ["My Projects","New Project","Search projects","Import",
-    '"published"','"draft"',"Open","Rename project","View deployment",
-    "Delete project","Auto detect","Import Project","GitHub repository",
+  for(const x of ["My Apps","New App","Search apps","Import",
+    '"published"','"draft"',"Published","Other apps","Drafts",
+    "Not started","Rename","Deployment",
+    "Delete","Auto detect","Import Project","GitHub repository",
     "moved to trash","Undo","Needs repair"])
     assert.ok(page.includes(x),x);
+  assert.ok(!page.includes(">\n                Open</button>"));
   // No excessive per-card button rows remain.
   assert.ok(!page.includes("Visit site"));
   assert.ok(!page.includes("Copy link"));
@@ -23,7 +25,7 @@ test("Publish dialog: slug, readiness, repair, visit/copy",()=>{
 
 test("Workspace compact toolbar, 4 tabs, device icons, secondary menu",()=>{
   const c=read("src/components/AgentChat.tsx");
-  for(const x of ["Back to My Projects","Project menu","Visual editor",
+  for(const x of ["Back to My Apps","Project menu","Visual editor",
     "Mobile","Tablet","Desktop",
     "Refresh preview","Fullscreen preview","Exact viewport width"])
     assert.ok(c.includes(x),x);
