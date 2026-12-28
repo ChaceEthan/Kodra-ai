@@ -16,6 +16,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { ProjectsPage } from "./components/ProjectsPage";
 import { AppWorkspacePage, GalleryPage, NewAppPage } from "./components/StudioPages";
 import { DeveloperConsole, type DeveloperTab } from "./components/DeveloperConsole";
+import { HistoryPage } from "./components/HistoryPage";
 import { AccountModal } from "./components/AccountModal";
 import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages";
 import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, SupportPage, TermsPage, type PublicRoute } from "./components/PublicPages";
@@ -31,6 +32,12 @@ import {
   newConversation,
   saveActiveConversationId,
   saveConversations,
+  deleteServerConversation,
+  fetchServerConversation,
+  fetchServerConversations,
+  importLocalConversations,
+  mergeServerConversations,
+  syncConversation,
   type Conversation,
 } from "./conversations";
 import { ModelConfigUI } from "./types";
@@ -219,6 +226,54 @@ export default function App() {
     setView("chat");
   }, [authChecked, user?.id]);
 
+  const [historySync, setHistorySync] =
+    useState<"idle" | "loading" | "error">("idle");
+
+  // Server history (PR #105): on login, recover device-local Ask
+  // chats into the account (idempotent import), then merge the
+  // server list in -- newest copy wins, no duplicates. This is what
+  // makes History survive logout/login and other devices.
+  useEffect(() => {
+    if (!authChecked || !user?.id) return;
+    let cancelled = false;
+    setHistorySync("loading");
+    (async () => {
+      try {
+        await importLocalConversations(loadConversations(ownerForUser(user.id)));
+        const page = await fetchServerConversations("", undefined, 100, 0);
+        const full = await Promise.all(page.conversations.map(
+          (c) => fetchServerConversation(c.id).catch(() => null)));
+        if (cancelled) return;
+        const server = full.filter((c): c is Conversation => c !== null);
+        setConversations((prev) => mergeServerConversations(prev, server));
+        setHistorySync("idle");
+      } catch {
+        if (!cancelled) setHistorySync("error");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [authChecked, user?.id]);
+
+  // Persist Ask chats to the server as they change (debounced).
+  // Empty drafts and Build-only chats never sync: New Chat creates
+  // no database row and charges nothing.
+  const syncedRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    if (!user?.id) return;
+    const timer = setTimeout(() => {
+      for (const c of conversations) {
+        if (c.entries.length === 0) continue;
+        if (syncedRef.current.get(c.id) === c.updatedAt) continue;
+        syncedRef.current.set(c.id, c.updatedAt);
+        syncConversation(c).catch(() => {
+          syncedRef.current.delete(c.id);
+          setHistorySync("error");
+        });
+      }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [conversations, user?.id]);
+
   const [modelConfig, setModelConfig] = useState<ModelConfigUI>({
     contextLength: 256,
     embeddingDim: 256,
@@ -300,12 +355,21 @@ export default function App() {
   const startNewChat = () => {
     navigate("/app");
     setView("chat");
+    setMode("ask");
     setSidebarOpen(false);
-    // Fresh draft; it joins history only after the first message.
-    if (activeConversation && activeConversation.entries.length === 0) return;
+    // Always a fresh Ask draft (remount clears input/attachments);
+    // it joins history only after the first message -- no database
+    // row, no credits, no app/API project for clicking New Chat.
     const fresh = newConversation();
     setDraftConversation(fresh);
     setActiveConversationId(fresh.id);
+    setTimeout(() => document.getElementById("kodra-composer")?.focus(), 80);
+  };
+
+  const openHistory = () => {
+    navigate("/app");
+    setView("history");
+    setSidebarOpen(false);
   };
 
   const selectConversation = (id: string) => {
@@ -316,9 +380,12 @@ export default function App() {
   };
 
   const renameConversation = (id: string, title: string) =>
-    setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, title } : c)));
+    setConversations((prev) => prev.map((c) =>
+      c.id === id ? { ...c, title, updatedAt: Date.now() } : c));
 
-  const deleteConversation = (id: string) =>
+  const deleteConversation = (id: string) => {
+    if (user?.id) deleteServerConversation(id).catch(() => setHistorySync("error"));
+    syncedRef.current.delete(id);
     setConversations((prev) => {
       const next = prev.filter((c) => c.id !== id);
       if (id === activeConversationId) {
@@ -329,6 +396,7 @@ export default function App() {
       }
       return next;
     });
+  };
 
   const openBilling = (section: BillingSection) => {
     navigate("/app");
@@ -373,7 +441,7 @@ export default function App() {
   const openStudio = (next: string) => {
     setSidebarOpen(false);
     if (next === "playground") { navigate("/app"); setView("chat"); setMode("ask"); return; }
-    if (next === "history") { navigate("/app"); setView("chat"); setSidebarOpen(true); return; }
+    if (next === "history") { openHistory(); return; }
     const devTabs: Record<string, DeveloperTab> = {
       "dev-overview": "overview", "api-projects": "projects",
       "api-keys": "keys", "api-usage": "usage", "dev-models": "models",
@@ -463,7 +531,9 @@ export default function App() {
       onOpenTemplates={() => { navigate("/app"); setView("chat"); setMode("build");
         setSidebarOpen(false); setOpenTemplatesSignal((n) => n + 1); }}
       onArchiveConversation={(id, archived) =>
-        setConversations((prev) => prev.map((c) => c.id === id ? { ...c, archived } : c))}
+        setConversations((prev) => prev.map((c) =>
+          c.id === id ? { ...c, archived, updatedAt: Date.now() } : c))}
+      onOpenHistory={openHistory}
       user={user}
       onOpenAccount={() => openAccount("login")}
       onNavigate={navigate}
@@ -612,7 +682,8 @@ export default function App() {
               <span className="truncate text-[15px] font-medium text-slate-200">
                 {{ settings: "Settings", "my-apps": "My Apps", projects: "My Apps", "new-app": "New App",
                    gallery: "Gallery", developer: developerTab === "docs" ? "Documentation" : "Developer Console",
-                   billing: "Billing", api: "Billing", workspace: "App workspace" }[view]
+                   billing: "Billing", api: "Billing", history: "History",
+                   workspace: "App workspace" }[view]
                    ?? activeTool?.label ?? "Kodra"}
               </span>
             </>
@@ -657,6 +728,17 @@ export default function App() {
                   <ProjectsPage user={user} onOpenProject={openProject} onImportGitHub={openFixRepo}
                     onNewApp={() => openStudio("new-app")}
                     onOpenAccount={() => openAccount("login")} />
+                )}
+                {view === "history" && (
+                  <HistoryPage conversations={conversations}
+                    loggedIn={Boolean(user)} syncState={historySync}
+                    onOpen={(id) => { setMode("ask"); selectConversation(id); }}
+                    onNewChat={startNewChat}
+                    onRename={renameConversation}
+                    onArchive={(id, archived) =>
+                      setConversations((prev) => prev.map((c) =>
+                        c.id === id ? { ...c, archived, updatedAt: Date.now() } : c))}
+                    onDelete={deleteConversation} />
                 )}
                 {view === "new-app" && (
                   <NewAppPage user={user} initialPrompt={seedPrompt}

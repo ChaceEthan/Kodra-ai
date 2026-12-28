@@ -526,6 +526,60 @@ class JsonStorage:
         return sorted(mine, key=lambda r: r.get("created_at") or 0,
                       reverse=True)[:limit]
 
+    # -- Ask conversations (PR #105: server history, owner-only) --
+    @property
+    def _conversations_path(self):
+        return (self.projects_path + ".conversations.json"
+                if self.projects_path else None)
+
+    def conversation_list(self, user_id):
+        with self._projects_lock:
+            records = _load_json_records(self._conversations_path,
+                                         "conversations")
+        mine = [dict(r) for r in records if r.get("user_id") == user_id]
+        return sorted(mine, key=lambda r: r.get("updated_at") or 0,
+                      reverse=True)
+
+    def conversation_get(self, conversation_id):
+        with self._projects_lock:
+            records = _load_json_records(self._conversations_path,
+                                         "conversations")
+        for r in records:
+            if r.get("id") == conversation_id:
+                return dict(r)
+        return None
+
+    def conversation_upsert(self, record):
+        """Idempotent by id; never overwrites another user's record."""
+        with self._projects_lock:
+            records = _load_json_records(self._conversations_path,
+                                         "conversations")
+            for i, r in enumerate(records):
+                if r.get("id") == record.get("id"):
+                    if r.get("user_id") != record.get("user_id"):
+                        return False
+                    records[i] = record
+                    _save_json_records(self._conversations_path,
+                                       "conversations", records)
+                    return True
+            records.append(record)
+            _save_json_records(self._conversations_path,
+                               "conversations", records)
+            return True
+
+    def conversation_delete(self, conversation_id, user_id):
+        with self._projects_lock:
+            records = _load_json_records(self._conversations_path,
+                                         "conversations")
+            kept = [r for r in records
+                    if not (r.get("id") == conversation_id
+                            and r.get("user_id") == user_id)]
+            if len(kept) == len(records):
+                return False
+            _save_json_records(self._conversations_path,
+                               "conversations", kept)
+            return True
+
 
 _SCHEMA = [
     """
@@ -594,6 +648,17 @@ _SCHEMA = [
     """,
     "CREATE INDEX IF NOT EXISTS kodra_api_logs_user_idx "
     "ON kodra_api_request_logs (user_id)",
+
+    """
+    CREATE TABLE IF NOT EXISTS kodra_conversations (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        record JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS kodra_conversations_user_idx "
+    "ON kodra_conversations (user_id)",
     """
     CREATE TABLE IF NOT EXISTS kodra_learning_outcomes (
         id TEXT PRIMARY KEY,
@@ -1274,6 +1339,46 @@ class PostgresStorage:
             return [_as_record(r[0]) for r in cursor.fetchall()]
         return [r for r in self._run(work) if r]
 
+
+    # -- Ask conversations (PR #105) --------------------------------
+    def conversation_list(self, user_id):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_conversations "
+                "WHERE user_id = %s ORDER BY updated_at DESC",
+                (user_id,))
+            return [_as_record(row[0]) for row in cursor.fetchall()]
+        return [r for r in self._run(work) if r]
+
+    def conversation_get(self, conversation_id):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_conversations WHERE id = %s",
+                (conversation_id,))
+            row = cursor.fetchone()
+            return _as_record(row[0]) if row else None
+        return self._run(work)
+
+    def conversation_upsert(self, record):
+        def work(cursor):
+            cursor.execute(
+                "INSERT INTO kodra_conversations (id, user_id, record) "
+                "VALUES (%s, %s, %s::jsonb) "
+                "ON CONFLICT (id) DO UPDATE SET "
+                "record = EXCLUDED.record, updated_at = now() "
+                "WHERE kodra_conversations.user_id = EXCLUDED.user_id",
+                (record["id"], record["user_id"], json.dumps(record)))
+            return cursor.rowcount > 0
+        return self._run(work)
+
+    def conversation_delete(self, conversation_id, user_id):
+        def work(cursor):
+            cursor.execute(
+                "DELETE FROM kodra_conversations "
+                "WHERE id = %s AND user_id = %s",
+                (conversation_id, user_id))
+            return cursor.rowcount > 0
+        return self._run(work)
 
 def make_storage(keys_path: Optional[str] = None,
                  claims_path: Optional[str] = None,

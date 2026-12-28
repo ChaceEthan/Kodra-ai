@@ -71,7 +71,7 @@ export function applyEntriesUpdate(
         ...draft,
         id: activeId,
         entries,
-        title: titleFromTask(entries[0].task),
+        title: titleFromTask(entries[0].task || entries[0].voice?.transcript || ""),
         updatedAt: Date.now(),
       },
       ...conversations,
@@ -85,7 +85,7 @@ export function applyEntriesUpdate(
       entries,
       title:
         c.entries.length === 0 && entries.length > 0
-          ? titleFromTask(entries[0].task)
+          ? titleFromTask(entries[0].task || entries[0].voice?.transcript || "")
           : c.title,
       updatedAt: Date.now(),
     };
@@ -212,4 +212,145 @@ export function saveActiveConversationId(owner: ConversationOwner, id: string | 
   } catch {
     // ignore
   }
+}
+
+// -- Server history (PR #105) --------------------------------------
+// Ask chats persist on the server (Postgres in production) so History
+// survives refresh, logout/login and device changes. localStorage
+// remains an offline cache + the source for one-time recovery import.
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  archived: boolean;
+  created_at: number | null;
+  updated_at: number | null;
+  entry_count: number;
+  preview: string;
+}
+
+/** Only Ask/GitHub-fix chats sync; Build app chats stay in My Apps. */
+export function isAskConversation(c: Conversation): boolean {
+  return c.entries.some((e) => e.mode !== "build" || e.githubFix);
+}
+
+export function conversationSearchText(c: Conversation): string {
+  return [c.title, ...c.entries.flatMap((e) => [
+    e.task, e.result?.final_answer ?? "", e.voice?.transcript ?? "",
+  ])].join(" ").toLowerCase();
+}
+
+export function searchConversations(
+  conversations: Conversation[], query: string,
+): Conversation[] {
+  const q = query.trim().toLowerCase();
+  const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+  return q ? sorted.filter((c) => conversationSearchText(c).includes(q))
+           : sorted;
+}
+
+export type HistoryGroup = "Today" | "Yesterday" | "Previous 7 days"
+  | "Previous 30 days" | "Older";
+
+export function groupConversations(
+  conversations: Conversation[], now = Date.now(),
+): { label: HistoryGroup; items: Conversation[] }[] {
+  const day = 86_400_000;
+  const startOfToday = new Date(now).setHours(0, 0, 0, 0);
+  const buckets: Record<HistoryGroup, Conversation[]> = {
+    Today: [], Yesterday: [], "Previous 7 days": [],
+    "Previous 30 days": [], Older: [],
+  };
+  for (const c of searchConversations(conversations, "")) {
+    const t = c.updatedAt;
+    if (t >= startOfToday) buckets.Today.push(c);
+    else if (t >= startOfToday - day) buckets.Yesterday.push(c);
+    else if (t >= startOfToday - 7 * day) buckets["Previous 7 days"].push(c);
+    else if (t >= startOfToday - 30 * day) buckets["Previous 30 days"].push(c);
+    else buckets.Older.push(c);
+  }
+  return (Object.keys(buckets) as HistoryGroup[])
+    .filter((label) => buckets[label].length > 0)
+    .map((label) => ({ label, items: buckets[label] }));
+}
+
+/** Merge server records into the local cache: newest copy wins,
+ * local media (images/voice bytes the server strips) is preserved
+ * when the local copy is at least as new. No duplicates by id. */
+export function mergeServerConversations(
+  local: Conversation[], server: Conversation[],
+): Conversation[] {
+  const byId = new Map(local.map((c) => [c.id, c]));
+  for (const remote of server) {
+    const mine = byId.get(remote.id);
+    if (!mine || remote.updatedAt > mine.updatedAt) byId.set(remote.id, remote);
+  }
+  return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function serverRecordToConversation(r: any): Conversation {
+  return {
+    id: r.id,
+    title: r.title || "New chat",
+    archived: Boolean(r.archived),
+    createdAt: Math.round((r.created_at ?? 0) * 1000) || Date.now(),
+    updatedAt: Math.round((r.updated_at ?? 0) * 1000) || Date.now(),
+    entries: Array.isArray(r.entries) ? r.entries : [],
+  };
+}
+
+async function convFetch(path: string, init: RequestInit = {}) {
+  const { apiFetch } = await import("./api");
+  return apiFetch(path, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+  });
+}
+
+export async function fetchServerConversations(
+  query = "", archived?: boolean, limit = 50, offset = 0,
+): Promise<{ conversations: ConversationSummary[]; total: number;
+             has_more: boolean }> {
+  const params = new URLSearchParams({ query, limit: String(limit),
+                                         offset: String(offset) });
+  if (archived !== undefined) params.set("archived", String(archived));
+  const res = await convFetch(`/api/conversations?${params}`);
+  if (!res.ok) throw new Error(`History failed (${res.status})`);
+  return res.json();
+}
+
+export async function fetchServerConversation(
+  id: string,
+): Promise<Conversation> {
+  const res = await convFetch(`/api/conversations/${encodeURIComponent(id)}`);
+  if (!res.ok) throw new Error(`Conversation failed (${res.status})`);
+  return serverRecordToConversation((await res.json()).conversation);
+}
+
+export async function syncConversation(c: Conversation): Promise<void> {
+  if (!isAskConversation(c)) return;
+  await convFetch(`/api/conversations/${encodeURIComponent(c.id)}`, {
+    method: "PUT",
+    body: JSON.stringify({ title: c.title, archived: Boolean(c.archived),
+      createdAt: c.createdAt, updatedAt: c.updatedAt, entries: c.entries }),
+  });
+}
+
+export async function importLocalConversations(
+  conversations: Conversation[],
+): Promise<void> {
+  const ask = conversations.filter(isAskConversation).slice(0, 100);
+  if (!ask.length) return;
+  await convFetch("/api/conversations/import", {
+    method: "POST",
+    body: JSON.stringify({ conversations: ask.map((c) => ({
+      id: c.id, title: c.title, archived: Boolean(c.archived),
+      createdAt: c.createdAt, updatedAt: c.updatedAt, entries: c.entries,
+    })) }),
+  });
+}
+
+export async function deleteServerConversation(id: string): Promise<void> {
+  await convFetch(`/api/conversations/${encodeURIComponent(id)}`,
+                  { method: "DELETE" });
 }

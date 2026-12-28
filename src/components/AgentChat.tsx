@@ -2033,6 +2033,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 <Plus className="h-5 w-5 transition-transform" />
               </button>
               <textarea
+                id="kodra-composer"
                 ref={textareaRef}
                 value={task}
                 onChange={(e) => setTask(e.target.value)}
