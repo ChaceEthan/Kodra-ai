@@ -47,6 +47,12 @@ DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 _OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
 
+def v3_enabled() -> bool:
+    return os.environ.get("KODRA_V3_ENABLED", "").strip().lower() in ("1","true","yes","on")
+
+def v3_status() -> Dict[str, bool]:
+    return {"enabled": v3_enabled(), "endpoint_configured": bool(os.environ.get("KODRA_V3_ENDPOINT")), "api_key_configured": bool(os.environ.get("KODRA_V3_API_KEY")), "model_configured": bool(os.environ.get("KODRA_V3_MODEL"))}
+
 def configured_fallback_providers() -> List[str]:
     """External fallback brains with a key set, in chain order."""
     names = []
@@ -575,8 +581,9 @@ class OpenAICompatibleProvider(ModelProvider):
             "max_tokens": (8192 if _is_build(system_prompt)
                            else self._MAX_OUTPUT_TOKENS),
         }
-        headers = {"Content-Type": "application/json",
-                   "Authorization": f"Bearer {self.api_key}"}
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         headers.update(self.extra_headers)
         return urllib.request.Request(
             self.endpoint, data=json.dumps(body).encode("utf-8"),
@@ -727,6 +734,35 @@ class OpenRouterProvider(OpenAICompatibleProvider):
     default_model = DEFAULT_OPENROUTER_MODEL
     signup_hint = "openrouter.ai (free models)"
     extra_headers = {"X-Title": "Kodra"}
+
+class KodraV3Provider(OpenAICompatibleProvider):
+    """Kodra v3 (Qwen LoRA merged) served via OpenAI-compatible endpoint.
+    Default OFF; only joins chain when KODRA_V3_ENABLED and endpoint set.
+    Validates planner JSON so non-JSON triggers fallback."""
+    name = "kodra_v3"
+    api_key_env = "KODRA_V3_API_KEY"
+    model_env = "KODRA_V3_MODEL"
+    default_model = "kodra-v3"
+    signup_hint = "your v3 inference host"
+    def __init__(self, api_key=None, model=None, timeout=None, endpoint=None):
+        self.endpoint = (endpoint or os.environ.get("KODRA_V3_ENDPOINT", "")).strip()
+        if not self.endpoint:
+            raise ProviderError("KODRA_V3_ENDPOINT is not set.")
+        # bypass key-required check: key optional for self-hosted llama-server
+        self.api_key = api_key if api_key is not None else os.environ.get(self.api_key_env, "")
+        self.model = model or os.environ.get(self.model_env) or self.default_model
+        self.timeout = timeout if timeout is not None else float(os.environ.get("KODRA_V3_TIMEOUT", os.environ.get("KODRA_AGENT_TIMEOUT", "60")))
+    def complete(self, system_prompt, messages):
+        text = super().complete(system_prompt, messages)
+        if _is_build(system_prompt) or "READ-ONLY" in (system_prompt or ""):
+            return text
+        try:
+            obj = json.loads(text.strip())
+        except Exception:
+            raise ProviderError("kodra_v3 returned non-JSON planner step; falling back.") from None
+        if not isinstance(obj, dict) or not (obj.get("tool") or obj.get("final") is not None):
+            raise ProviderError("kodra_v3 returned invalid planner JSON; falling back.")
+        return text
 
 class KodraLocalError(ProviderError):
     """Local KodraGPT could not produce a valid planner step. In hybrid
@@ -918,7 +954,7 @@ class FallbackChainProvider(ModelProvider):
     name = "chain"
     is_external = True  # an external brain may drive; gates still apply
 
-    _LABELS = {"kodra": "KodraGPT", "gemini": "Gemini",
+    _LABELS = {"kodra": "KodraGPT", "kodra_v3": "Kodra v3", "gemini": "Gemini",
                "groq": "Groq", "openrouter": "OpenRouter"}
 
     def __init__(self, entries: List[Tuple[str, Callable[[], ModelProvider]]],
@@ -967,7 +1003,7 @@ class FallbackChainProvider(ModelProvider):
             # Only media-capable external brains may answer; KodraGPT
             # and text-only fallbacks must never "answer" an image
             # question from the codebase instead.
-            vision_entries = [e for e in entries if e[0] != "kodra"]
+            vision_entries = [e for e in entries if e[0] not in ("kodra", "kodra_v3")]
             if vision_entries:
                 entries = vision_entries
         if read_only and len(entries) > 1:
@@ -979,7 +1015,7 @@ class FallbackChainProvider(ModelProvider):
             # brain is configured KodraGPT is skipped entirely in Ask:
             # CPU generation as "last resort" held the single run lock
             # for minutes (next Ask -> 409) and rarely answers well.
-            external = [e for e in entries if e[0] != "kodra"]
+            external = [e for e in entries if e[0] not in ("kodra", "kodra_v3")]
             entries = external or entries
         import logging as _logging
         _log = _logging.getLogger("kodra.accounts")
@@ -1156,7 +1192,10 @@ def build_provider(name: Optional[str] = None, model: Optional[str] = None,
         return make_local()
 
     external = _external_chain_entries(model=model, api_key=api_key)
+    v3_entries = [("kodra_v3", lambda: KodraV3Provider())] if (v3_enabled() and os.environ.get("KODRA_V3_ENDPOINT")) else []
     if mode == "gemini":
+        if v3_entries:
+            return FallbackChainProvider(v3_entries + external, mode_name="gemini")
         if not external:
             # Preserve the helpful setup error when nothing is configured.
             return GeminiProvider(api_key=api_key, model=model)
@@ -1166,7 +1205,7 @@ def build_provider(name: Optional[str] = None, model: Optional[str] = None,
 
     # hybrid: local first; external chain may be empty (local-only
     # until a key is added - failures then surface the local error).
-    entries: List[Tuple[str, Callable[[], ModelProvider]]] = [
-        ("kodra", make_local)]
+    entries: List[Tuple[str, Callable[[], ModelProvider]]] = list(v3_entries)
+    entries.append(("kodra", make_local))
     entries.extend(external)
     return HybridProvider(entries=entries)

@@ -351,6 +351,7 @@ def agent_status():
         ProviderError,
         configured_fallback_providers,
         last_brain_used,
+        v3_status,
         resolve_provider_mode,
     )
     from agent.runtime import KODRA_AGENT_RUNTIME_STATUS
@@ -396,6 +397,7 @@ def agent_status():
         "openrouter_configured": openrouter_configured,
         # Configured external brains in fallback order (names only).
         "fallback_providers": configured_fallback_providers(),
+        "kodra_v3": v3_status(),
         "kodra_checkpoint_loaded": kodra_ready,
         "kodra_context_length": state.config.model.context_length,
         # Boolean only - never expose the key itself.
