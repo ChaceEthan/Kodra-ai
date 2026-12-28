@@ -48,8 +48,29 @@ class ScaleupDatasetTest(unittest.TestCase):
         rows = build_records(ROOT, tool_count=20)
         users = [r["messages"][0]["content"] for r in rows]
         for c in CASES:
+            self.assertNotIn(c["prompt"], users)
             if c["task_type"] == "github_fix":
                 self.assertNotIn(f"{PROTOCOL}\nTask: {c['prompt']}", users)
+
+    def test_ask_build_expanded_counts(self):
+        # v3 Ask/Build pass was 0.5 with only 58 ask + 3 build rows.
+        rows = build_records(ROOT, tool_count=20)
+        ask = [r for r in rows if r["task_type"] == "ask"]
+        build = [r for r in rows if r["task_type"] == "build"]
+        self.assertGreaterEqual(len(ask), 900)
+        self.assertGreaterEqual(len(build), 600)
+        train_ask = [r for r in ask if r["split"] == "train"]
+        train_build = [r for r in build if r["split"] == "train"]
+        # Notebook v4 quotas (800 ask / 500 build of 8000) must be fillable.
+        self.assertGreaterEqual(len(train_ask), 800)
+        self.assertGreaterEqual(len(train_build), 500)
+        # Kinyarwanda and auth-policy coverage present.
+        users = " ".join(r["messages"][0]["content"] for r in rows)
+        self.assertIn("Kinyarwanda", users)
+        assistants = " ".join(r["messages"][1]["content"] for r in build)
+        self.assertIn("guest-first", assistants)
+        self.assertIn("not included", assistants)
+        self.assertIn("<!DOCTYPE html>", assistants)
 
     def test_write_manifest(self):
         with tempfile.TemporaryDirectory() as d:
@@ -69,6 +90,11 @@ class ScaleupEvalTest(unittest.TestCase):
         s = score(self._perfect())
         self.assertEqual((s["json_validity"], s["tool_match"], s["ask_build_pass"]), (1.0, 1.0, 1.0))
         self.assertTrue(decision(s, s)["promote"])
+
+    def test_eval_cases_expanded(self):
+        from collections import Counter
+        counts = Counter(c["task_type"] for c in CASES)
+        self.assertEqual(counts, {"ask": 6, "build": 6, "github_fix": 4})
 
     def test_empty_candidate_holds(self):
         s = score({})

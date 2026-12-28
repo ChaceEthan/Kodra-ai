@@ -2,7 +2,7 @@
 
 Status: **v3 PROMOTE candidate (B4 JSON 1.0, tool 1.0, Ask/Build 0.5 on 2026-12-28) — serving integration in code, default OFF, nothing live until a host is chosen and env set.** The LoRA adapter trained on
 2026-12-28 (Qwen2.5-Coder-1.5B-Instruct base, 8,000 examples, 500 steps)
-lives in Google Drive `MyDrive/kodra_qwen_lora_v3/final`. It must pass the
+lives in Google Drive `MyDrive/kodra_qwen_lora_v3/final`. A v4 retrain (expanded Ask/Build dataset, adapter `MyDrive/kodra_qwen_lora_v4/final`) is prepared in the notebook but NOT trained yet; it must beat v3 on the expanded 16-case B4 before replacing it. It must pass the
 full eval gates in the notebook (Track B step 4: JSON validity >= 90%,
 tool match >= 70%, no Ask/Build regression vs the current hybrid) before
 any user traffic touches it. No eval score exists until that cell runs.
@@ -62,7 +62,7 @@ long generations; revisit option 3 if traffic grows.
 Set `KODRA_V3_ENABLED=false` (or unset it) and redeploy/restart:
 Kodra returns to today's hybrid behaviour with no code change. Keep the
 previous adapter folders in Drive (`kodra_qwen_lora`, `kodra_qwen_lora_v2`;
-new runs get a fresh folder like `kodra_qwen_lora_v3`, never overwritten in place) so a bad
+new runs get a fresh folder like `kodra_qwen_lora_v4`, never overwritten in place) so a bad
 adapter can be swapped back.
 
 ## License
@@ -74,7 +74,7 @@ applies: Qwen2.5-Coder-3B is Qwen Research License, **not** Apache-2.0 —
 do not use it commercially.
 
 ## Isaac steps (exact)
-1. Colab B5: merge adapter -> Drive `kodra_v3_merged` (optional HF push with getpass token).
+1. Colab B5: merge the promoted adapter -> Drive merged folder (`kodra_v4_merged` for v4) (optional HF push with getpass token).
 2. Choose host: CPU VPS GGUF llama-server (est. $10-25/mo), GPU vLLM (est. $0.30-1.00/hr), or hosted inference (est. cents/1k req, verify custom model support). Costs are estimates.
 3. Serve OpenAI-compatible `/v1/chat/completions` over HTTPS with an API key.
 4. Render env: KODRA_V3_ENABLED=true, KODRA_V3_ENDPOINT, KODRA_V3_API_KEY, KODRA_V3_MODEL=kodra-v3. Never paste key in chat/repo.
