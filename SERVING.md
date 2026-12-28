@@ -2,7 +2,7 @@
 
 Status: **plan only — nothing here is live.** The LoRA adapter trained on
 2026-12-28 (Qwen2.5-Coder-1.5B-Instruct base, 8,000 examples, 500 steps)
-lives in Google Drive `MyDrive/kodra_qwen_lora/final`. It must pass the
+lives in Google Drive `MyDrive/kodra_qwen_lora_v2/final`. It must pass the
 full eval gates in the notebook (Track B step 4: JSON validity >= 90%,
 tool match >= 70%, no Ask/Build regression vs the current hybrid) before
 any user traffic touches it. No eval score exists until that cell runs.
@@ -62,7 +62,7 @@ long generations; revisit option 3 if traffic grows.
 
 Unset `KODRA_LOCAL_MODEL_URL` (or set the flag off) and redeploy/restart:
 Kodra returns to today's hybrid behaviour with no code change. Keep the
-previous adapter folder in Drive (`kodra_qwen_lora/final` versions are
+previous adapter folder in Drive (`kodra_qwen_lora_v2/final` versions are
 never overwritten in place — save new runs to a dated folder) so a bad
 adapter can be swapped back.
 
