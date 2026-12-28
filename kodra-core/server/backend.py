@@ -2096,6 +2096,36 @@ def auth_put_preferences(request: Request, payload: Dict[str, Any] = Body(defaul
     return {"preferences": prefs}
 
 
+@app.get("/api/auth/profile-picture")
+def auth_get_profile_picture(request: Request):
+    from server.public_api import PublicApiError
+    user = _session_user(request)
+    if user is None:
+        return _public_error(PublicApiError(401, "login_required", "Log in to Kodra first."))
+    return _get_accounts().get_profile_picture(user)
+
+
+@app.put("/api/auth/profile-picture")
+def auth_put_profile_picture(request: Request, payload: Dict[str, Any] = Body(default={})):
+    from server.public_api import PublicApiError
+    user = _session_user(request)
+    if user is None:
+        return _public_error(PublicApiError(401, "login_required", "Log in to Kodra first."))
+    try:
+        return _get_accounts().set_profile_picture(user, payload or {})
+    except PublicApiError as e:
+        return _public_error(e)
+
+
+@app.delete("/api/auth/profile-picture")
+def auth_delete_profile_picture(request: Request):
+    from server.public_api import PublicApiError
+    user = _session_user(request)
+    if user is None:
+        return _public_error(PublicApiError(401, "login_required", "Log in to Kodra first."))
+    return _get_accounts().remove_profile_picture(user)
+
+
 @app.get("/api/admin/overview")
 def admin_overview(request: Request,
                    authorization: Optional[str] = Header(default=None),

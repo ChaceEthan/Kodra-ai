@@ -449,6 +449,9 @@ async function startServer() {
   app.get("/api/auth/me", proxyToPy);
   app.get("/api/auth/preferences", proxyToPy);
   app.put("/api/auth/preferences", proxyToPy);
+  app.get("/api/auth/profile-picture", proxyToPy);
+  app.put("/api/auth/profile-picture", proxyToPy);
+  app.delete("/api/auth/profile-picture", proxyToPy);
   app.get("/api/admin/overview", proxyToPy);
   app.get("/api/auth/keys", proxyToPy);
   app.post("/api/auth/keys", proxyToPy);

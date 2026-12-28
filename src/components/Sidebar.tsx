@@ -5,6 +5,7 @@ import type { BillingSection } from "../tools";
 import { KodraLogo } from "./KodraLogo";
 import type { Conversation } from "../conversations";
 import { profileInitials } from "../preferences";
+import { useAvatar } from "../avatar";
 
 interface SidebarProps {
   conversations: Conversation[];
@@ -86,6 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [accountOpen, setAccountOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(true);
+  const avatarUri = useAvatar(user?.id || null, user?.has_avatar, user?.avatar_updated_at);
 
 
   return (
@@ -206,6 +208,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="relative mt-1">
             {accountOpen && (
               <div className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-white/10 bg-[#242424] p-1.5 shadow-2xl">
+                <div className="flex items-center gap-2.5 px-3 py-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-cyan-600/30 text-xs font-bold text-cyan-200">
+                    {avatarUri ? <img src={avatarUri} alt="" className="h-full w-full object-cover" />
+                      : profileInitials(profileName || user.preferences?.display_name || "", user.email)}</span>
+                  <span className="min-w-0"><span className="block truncate text-sm font-medium text-white">{profileName || user.preferences?.display_name || "My account"}</span>
+                  <span className="block truncate text-[11px] text-slate-500">{user.email}</span></span>
+                </div>
                 {[["My Account", "profile"], ["Settings", "general"]].map(([label, sec]) => (
                   <button key={sec} onClick={() => { setAccountOpen(false);
                       onOpenSettingsSection ? onOpenSettingsSection(sec) : onOpenSettings(); }}
@@ -219,8 +228,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>)}
             <button onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen}
               className="flex w-full items-center gap-2.5 rounded-2xl bg-white/5 px-3 py-2.5 text-left hover:bg-white/10">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cyan-600/30 text-xs font-bold text-cyan-200">
-                {profileInitials(profileName || user.preferences?.display_name || "", user.email)}</span>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-cyan-600/30 text-xs font-bold text-cyan-200">
+                {avatarUri ? <img src={avatarUri} alt="" className="h-full w-full object-cover" />
+                  : profileInitials(profileName || user.preferences?.display_name || "", user.email)}</span>
               {!collapsed && <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-white">{profileName || user.preferences?.display_name || "My account"}</span>
                 <span className="block truncate text-[11px] text-slate-500">Kodra {planLabel(user.app_plan)}</span>

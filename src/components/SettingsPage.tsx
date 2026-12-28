@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import { forgotPassword, planLabel, resendVerification, type KodraUser } from "../account";
 import type { BillingSection } from "../tools";
 import { apiFetch } from "../api";
-import { DEFAULT_PREFERENCES, loadLocalPreferences, savePreferences, saveProfileName, validateProfileName, type KodraPreferences } from "../preferences";
+import { DEFAULT_PREFERENCES, loadLocalPreferences, profileInitials, savePreferences, saveProfileName, validateProfileName, type KodraPreferences } from "../preferences";
+import { AVATAR_ACCEPT, cropSourceRect, setAvatar, useAvatar, validateAvatarFile } from "../avatar";
+import { Camera, Check, Image as ImageIcon, Pencil, RotateCw, Trash2, Upload, X, ZoomIn, ZoomOut } from "lucide-react";
 
 interface Props {
   user: KodraUser | null;
@@ -16,6 +18,7 @@ interface Props {
   onOpenBilling: (section: BillingSection) => void;
   onLogout: () => void;
   onPreferencesChange?: (p: KodraPreferences) => void;
+  onAvatarChange?: (hasAvatar: boolean, updatedAt: string | null) => void;
 }
 const SECTIONS = ["general","profile","appearance","ai","personalization","memory","voice","connections","notifications","security","subscription","usage","developer"] as const;
 const LABELS: Record<string,string> = {general:"General",profile:"Profile",appearance:"Appearance",ai:"AI & Build",personalization:"Personalization",memory:"Memory & Data",voice:"Voice",connections:"Connections",notifications:"Notifications",security:"Security",subscription:"Subscription",usage:"Usage",developer:"Developer"};
@@ -40,7 +43,7 @@ const Toggle=({label,value,onChange}:{label:string,value:boolean,onChange:(v:boo
     {label}<span className={`relative h-5 w-9 rounded-full ${value?"bg-cyan-500":"bg-white/15"}`}>
     <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${value?"left-[18px]":"left-0.5"}`}/></span></button>);
 
-export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin, developerMode, developerModeBusy, onToggleDeveloperMode, onOpenTool, onOpenAccount, onOpenBilling, onLogout, onPreferencesChange}) => {
+export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin, developerMode, developerModeBusy, onToggleDeveloperMode, onOpenTool, onOpenAccount, onOpenBilling, onLogout, onPreferencesChange, onAvatarChange}) => {
   const [active,setActive]=useState<string>(SECTIONS.includes(section as any)?section:"general");
   useEffect(()=>{ if(SECTIONS.includes(section as any)) setActive(section); },[section]);
   const [prefs,setPrefs]=useState<KodraPreferences>(()=>({...loadLocalPreferences(), ...(user?.preferences||{})}));
@@ -69,10 +72,90 @@ export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin,
       const p=await saveProfileName(prefs, profileDraft.trim());
       setPrefs(p); setProfileSavedName(p.display_name); setProfileDraft(p.display_name);
       setProfileStatus("saved"); onPreferencesChange?.(p);
+      setEditingProfile(false); showToast("Profile name saved.");
     }catch(e:any){ setProfileStatus("error");
       setProfileError(e?.message||"Could not save your profile name. Your changes are still here -- try again."); }
   };
-  const cancelProfile=()=>{ setProfileDraft(profileSavedName); setProfileStatus("idle"); setProfileError(""); };
+  const cancelProfile=()=>{ setProfileDraft(profileSavedName); setProfileStatus("idle"); setProfileError(""); setEditingProfile(false); };
+  // Profile view/edit mode (PR #107): Save/Cancel only while editing.
+  const [editingProfile,setEditingProfile]=useState(false);
+  const [toast,setToast]=useState("");
+  const toastTimer=React.useRef<any>(null);
+  const showToast=(msg:string)=>{ setToast(msg); clearTimeout(toastTimer.current);
+    toastTimer.current=setTimeout(()=>setToast(""),3000); };
+  const avatarUri=useAvatar(user?.id||null, user?.has_avatar, user?.avatar_updated_at);
+  const [pictureMenu,setPictureMenu]=useState(false);
+  const [cropSrc,setCropSrc]=useState<string|null>(null);
+  const [cropName,setCropName]=useState("");
+  const [zoom,setZoom]=useState(1); const [pan,setPan]=useState({x:0,y:0});
+  const [rotation,setRotation]=useState(0);
+  const [pictureBusy,setPictureBusy]=useState(false);
+  const [pictureProgress,setPictureProgress]=useState<number|null>(null);
+  const [pictureError,setPictureError]=useState("");
+  const cameraRef=React.useRef<HTMLInputElement>(null);
+  const galleryRef=React.useRef<HTMLInputElement>(null);
+  const uploadRef=React.useRef<HTMLInputElement>(null);
+  const dragRef=React.useRef<{x:number,y:number,panX:number,panY:number}|null>(null);
+  const pickPicture=(file:File|undefined)=>{
+    setPictureMenu(false); if(!file) return;
+    const err=validateAvatarFile(file);
+    if(err){ setPictureError(err); return; }
+    setPictureError(""); setCropName(file.name);
+    const reader=new FileReader();
+    reader.onload=()=>{ setCropSrc(String(reader.result||"")); setZoom(1); setPan({x:0,y:0}); setRotation(0); };
+    reader.onerror=()=>setPictureError("That file could not be read. Choose another photo.");
+    reader.readAsDataURL(file);
+  };
+  const renderCropped=():Promise<string>=>new Promise((resolve,reject)=>{
+    const img=new Image();
+    img.onload=()=>{
+      const canvas=document.createElement("canvas"); canvas.width=512; canvas.height=512;
+      const ctx=canvas.getContext("2d"); if(!ctx){ reject(new Error("Canvas unavailable")); return; }
+      const rect=cropSourceRect(img.naturalWidth,img.naturalHeight,zoom,pan.x,pan.y,rotation);
+      ctx.fillStyle="#ffffff"; ctx.fillRect(0,0,512,512);
+      ctx.save(); ctx.translate(256,256); ctx.rotate(rotation*Math.PI/180);
+      // Draw the visible square (in rotated space) into the 512 canvas.
+      const effW=rect.rotated?img.naturalHeight:img.naturalWidth;
+      const effH=rect.rotated?img.naturalWidth:img.naturalHeight;
+      const scale=512/rect.size;
+      ctx.translate(-(rect.sx+rect.size/2-effW/2)*scale,-(rect.sy+rect.size/2-effH/2)*scale);
+      ctx.scale(scale,scale); ctx.translate(-img.naturalWidth/2,-img.naturalHeight/2);
+      ctx.drawImage(img,0,0); ctx.restore();
+      resolve(canvas.toDataURL("image/jpeg",0.9));
+    };
+    img.onerror=()=>reject(new Error("That image appears corrupted. Choose another photo."));
+    img.src=cropSrc||"";
+  });
+  const savePicture=async()=>{
+    if(pictureBusy||!cropSrc) return; // no duplicate submissions
+    setPictureBusy(true); setPictureError(""); setPictureProgress(0);
+    try{
+      const dataUri=await renderCropped();
+      setPictureProgress(50);
+      const res=await apiFetch("/api/auth/profile-picture",{method:"PUT",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({image_base64:dataUri})});
+      const data=await res.json().catch(()=>null);
+      if(!res.ok) throw new Error(data?.error?.message||data?.detail||"Upload failed. Your current picture is unchanged -- try again.");
+      setPictureProgress(100);
+      // Only now replace the visible picture (server confirmed + stored).
+      setAvatar(dataUri, user?`${user.id}:${data.avatar_updated_at||""}`:null);
+      onAvatarChange?.(true, data.avatar_updated_at||null);
+      setCropSrc(null); showToast("Profile picture updated.");
+    }catch(e:any){ setPictureError(e?.message||"Upload failed. Your current picture is unchanged -- try again."); }
+    finally{ setPictureBusy(false); setPictureProgress(null); }
+  };
+  const removePicture=async()=>{
+    setPictureMenu(false); if(pictureBusy) return;
+    setPictureBusy(true); setPictureError("");
+    try{
+      const res=await apiFetch("/api/auth/profile-picture",{method:"DELETE"});
+      if(!res.ok) throw new Error("Could not remove your picture. Try again.");
+      setAvatar(null,null); onAvatarChange?.(false,null);
+      showToast("Profile picture removed.");
+    }catch(e:any){ setPictureError(e?.message||"Could not remove your picture. Try again."); }
+    finally{ setPictureBusy(false); }
+  };
   const update=(patch:Partial<KodraPreferences>)=>{
     const next={...prefs,...patch}; setPrefs(next); setSaved("Saving…");
     savePreferences(next, Boolean(user)).then((p)=>{setPrefs(p);setSaved(user?"Saved to your account.":"Saved on this device.");onPreferencesChange?.(p);})
@@ -97,24 +180,90 @@ export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin,
         <Row label="Default workspace"><Select value={prefs.default_mode} onChange={v=>update({default_mode:v})} options={[["ask","Ask"],["build","Build"]]}/></Row>
         <p className={note}>Language sets the page language; Kodra answers in the language you write or speak.</p></section>}
       {active==="profile"&&<section className={card}><h2 className="font-semibold text-white">Profile</h2>
-        {user?<><p className="mt-3 break-all text-sm text-slate-200">{user.email}</p>
-        <p className={note}>{user.email_verified===false?"Email not verified.":"Email verified."} Account created {user.created_at?new Date(user.created_at).toLocaleDateString():"—"}.</p>
+        {toast&&<div className="fixed bottom-5 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-full bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-2xl" role="status"><Check className="h-4 w-4"/>{toast}</div>}
+        {user?<>
+        <div className="mt-4 flex items-center gap-4">
+          <div className="relative shrink-0">
+            <button type="button" aria-label="Change profile picture" onClick={()=>setPictureMenu(!pictureMenu)}
+              className="block h-20 w-20 overflow-hidden rounded-full bg-cyan-600/30 text-xl font-bold text-cyan-200">
+              {avatarUri?<img src={avatarUri} alt="Profile picture" className="h-full w-full object-cover"/>
+                :<span className="flex h-full w-full items-center justify-center">{profileInitials(profileSavedName,user.email)}</span>}
+            </button>
+            <button type="button" aria-label="Profile picture options" onClick={()=>setPictureMenu(!pictureMenu)}
+              className="absolute -bottom-0.5 -right-0.5 rounded-full border border-white/20 bg-[#242424] p-1.5 text-slate-200 shadow hover:bg-[#303030]">
+              <Camera className="h-3.5 w-3.5"/></button>
+            {pictureMenu&&<div className="absolute left-0 top-full z-40 mt-2 w-56 rounded-2xl border border-white/10 bg-[#242424] p-1.5 shadow-2xl" role="menu">
+              <button type="button" className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-slate-200 hover:bg-white/10" onClick={()=>cameraRef.current?.click()}><Camera className="h-4 w-4 text-slate-400"/>Take a photo</button>
+              <button type="button" className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-slate-200 hover:bg-white/10" onClick={()=>galleryRef.current?.click()}><ImageIcon className="h-4 w-4 text-slate-400"/>Choose from gallery</button>
+              <button type="button" className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-slate-200 hover:bg-white/10" onClick={()=>uploadRef.current?.click()}><Upload className="h-4 w-4 text-slate-400"/>Upload image</button>
+              {(avatarUri||user.has_avatar)&&<button type="button" disabled={pictureBusy} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-red-300 hover:bg-white/10 disabled:opacity-60" onClick={removePicture}><Trash2 className="h-4 w-4"/>Remove profile picture</button>}
+            </div>}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-base font-semibold text-white">{profileSavedName||"My account"}</p>
+            <p className="truncate text-sm text-slate-400">{user.email}</p>
+            <p className={note}>{user.email_verified===false?"Email not verified.":"Email verified."} Account created {user.created_at?new Date(user.created_at).toLocaleDateString():"—"}.</p>
+          </div>
+          {!editingProfile&&<button type="button" className={ghost} onClick={()=>{setProfileDraft(profileSavedName);setProfileStatus("idle");setEditingProfile(true);}}>
+            <Pencil className="h-4 w-4"/>Edit</button>}
+        </div>
+        <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" aria-label="Take a photo"
+          onChange={e=>{pickPicture(e.target.files?.[0]); e.target.value="";}}/>
+        <input ref={galleryRef} type="file" accept={AVATAR_ACCEPT} className="hidden" aria-label="Choose from gallery"
+          onChange={e=>{pickPicture(e.target.files?.[0]); e.target.value="";}}/>
+        <input ref={uploadRef} type="file" accept={AVATAR_ACCEPT} className="hidden" aria-label="Upload image"
+          onChange={e=>{pickPicture(e.target.files?.[0]); e.target.value="";}}/>
+        {pictureError&&!cropSrc&&<p className="mt-2 text-[13px] text-red-300" role="alert">{pictureError}</p>}
         {user.email_verified===false&&<button className={`${btn} mt-3`} disabled={verify!=="idle"}
           onClick={async()=>{setVerify("sending");try{await resendVerification();setVerify("sent");}catch{setVerify("error");}}}>
           {verify==="sent"?"Verification email sent":"Resend verification email"}</button>}
+        {editingProfile&&<>
         <Row label="Profile name"><input className={input} value={profileDraft} placeholder="Enter your profile name"
           autoComplete="name" maxLength={80} aria-invalid={Boolean(profileDirty&&profileValidation)}
           onChange={e=>{setProfileDraft(e.target.value); if(profileStatus!=="saving") setProfileStatus("idle");}}/></Row>
         <p className={note}>This name will appear on your Kodra account.</p>
         {profileDirty&&profileValidation&&<p className="mt-1 text-[13px] text-amber-300" role="alert">{profileValidation}</p>}
-        {profileStatus==="saved"&&<p className="mt-1 text-[13px] text-emerald-300" role="status">Profile name saved.</p>}
         {profileStatus==="error"&&<p className="mt-1 text-[13px] text-red-300" role="alert">{profileError}</p>}
         <div className="mt-3 flex gap-2">
-          <button type="button" className={ghost} disabled={!profileDirty||profileStatus==="saving"} onClick={cancelProfile}>Cancel</button>
+          <button type="button" className={ghost} disabled={profileStatus==="saving"} onClick={cancelProfile}>Cancel</button>
           <button type="button" className={btn} disabled={!profileDirty||Boolean(profileValidation)||profileStatus==="saving"} onClick={saveProfile}>
             {profileStatus==="saving"?"Saving…":"Save changes"}</button>
-        </div>
-        <p className={note}>Profile photo upload is not available yet.</p></>
+        </div></>}
+        {cropSrc&&<div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 p-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Edit profile picture">
+          <div className="w-full max-w-sm rounded-3xl border border-white/10 bg-[#1d1d1d] p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-white">Profile picture</h3>
+              <button type="button" aria-label="Cancel" disabled={pictureBusy} onClick={()=>setCropSrc(null)} className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10"><X className="h-5 w-5"/></button>
+            </div>
+            <p className="mt-1 truncate text-[13px] text-slate-500">{cropName}</p>
+            <div className="mx-auto mt-4 h-72 w-72 max-w-full touch-none select-none overflow-hidden rounded-full bg-black/40"
+              onPointerDown={e=>{dragRef.current={x:e.clientX,y:e.clientY,panX:pan.x,panY:pan.y}; (e.target as HTMLElement).setPointerCapture?.(e.pointerId);}}
+              onPointerMove={e=>{const d=dragRef.current; if(d) setPan({x:d.panX+(e.clientX-d.x),y:d.panY+(e.clientY-d.y)});}}
+              onPointerUp={()=>{dragRef.current=null;}} onPointerCancel={()=>{dragRef.current=null;}}>
+              <img src={cropSrc} alt="Crop preview" draggable={false}
+                className="h-full w-full object-cover"
+                style={{transform:`translate(${pan.x}px,${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`}}/>
+            </div>
+            <p className="mt-2 text-center text-[13px] text-slate-500">Drag to reposition</p>
+            <div className="mt-3 flex items-center gap-2">
+              <button type="button" aria-label="Zoom out" className={ghost} onClick={()=>setZoom(Math.max(1,+(zoom-0.2).toFixed(2)))}><ZoomOut className="h-4 w-4"/></button>
+              <input type="range" min={1} max={3} step={0.05} value={zoom} aria-label="Zoom"
+                onChange={e=>setZoom(Number(e.target.value))} className="flex-1 accent-cyan-500"/>
+              <button type="button" aria-label="Zoom in" className={ghost} onClick={()=>setZoom(Math.min(3,+(zoom+0.2).toFixed(2)))}><ZoomIn className="h-4 w-4"/></button>
+              <button type="button" aria-label="Rotate image" className={ghost} onClick={()=>setRotation((rotation+90)%360)}><RotateCw className="h-4 w-4"/></button>
+            </div>
+            {pictureProgress!==null&&<div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={pictureProgress} aria-valuemin={0} aria-valuemax={100}>
+              <div className="h-full bg-cyan-500 transition-all" style={{width:`${pictureProgress}%`}}/></div>}
+            {pictureError&&<p className="mt-2 text-[13px] text-red-300" role="alert">{pictureError} Tap Save picture to retry.</p>}
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className={ghost} disabled={pictureBusy} onClick={()=>galleryRef.current?.click()}>Change image</button>
+              <button type="button" className={ghost} disabled={pictureBusy} onClick={()=>setCropSrc(null)}>Cancel</button>
+              <button type="button" className={`${btn} flex-1`} disabled={pictureBusy} onClick={savePicture}>
+                {pictureBusy?"Saving…":"Save picture"}</button>
+            </div>
+          </div>
+        </div>}
+        </>
         :<><p className={note}>Log in to manage your profile.</p><button className={`${btn} mt-3`} onClick={onOpenAccount}>Log in / Create account</button></>}</section>}
       {active==="appearance"&&<section className={card}><h2 className="font-semibold text-white">Appearance</h2>
         <Row label="Theme"><Select value={prefs.theme} onChange={v=>update({theme:v})} options={[["dark","Dark"],["light","Light"],["system","System"]]}/></Row>

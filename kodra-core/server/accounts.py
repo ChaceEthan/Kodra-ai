@@ -219,6 +219,8 @@ class AccountStore:
         self.emailer = emailer
         # Verification resends / reset requests: tighter than login.
         self.email_limiter = AuthRateLimiter(limit=5)
+        # Profile-picture uploads: 20/hour per account (abuse cap).
+        self.avatar_limiter = AuthRateLimiter(limit=20)
 
     def _call(self, fn, *args):
         from server.storage import StorageError
@@ -620,6 +622,42 @@ class AccountStore:
         result, _ = self._call(self.backend.mutate_user, user["id"], transition)
         return result or prefs
 
+    # -- profile picture (PR #107) -------------------------------------
+    # Stored on the user record (Postgres in production): survives
+    # refresh/logout/redeploy/other devices, no external storage keys.
+    def set_profile_picture(self, user, payload):
+        from server.profile_picture import (ProfilePictureError,
+                                            avatar_fields, decode_upload,
+                                            optimize_avatar)
+        self.avatar_limiter.check("", f"avatar:{user['id']}")
+        try:
+            jpeg, meta = optimize_avatar(decode_upload(payload))
+        except ProfilePictureError as e:
+            raise PublicApiError(e.status, "invalid_profile_picture",
+                                 str(e)) from None
+        updated = _now_iso()
+        self._set_fields(user["id"], **avatar_fields(jpeg, updated))
+        return {"success": True, "has_avatar": True,
+                "avatar_updated_at": updated, **meta}
+
+    def remove_profile_picture(self, user):
+        self._set_fields(user["id"], avatar_data=None,
+                         avatar_content_type=None, avatar_updated_at=None)
+        return {"success": True, "has_avatar": False,
+                "avatar_updated_at": None}
+
+    def get_profile_picture(self, user):
+        """Owner-only bytes (session user is the owner by construction;
+        there is no user-id parameter to tamper with)."""
+        fresh = self._call(self.backend.user_get_by_id, user["id"]) or user
+        data = fresh.get("avatar_data")
+        if not data:
+            return {"has_avatar": False, "image_data_uri": None,
+                    "avatar_updated_at": None}
+        return {"has_avatar": True,
+                "image_data_uri": "data:image/jpeg;base64," + data,
+                "avatar_updated_at": fresh.get("avatar_updated_at")}
+
     def public_user(self, user: Dict[str, Any],
                     include_keys: bool = False) -> Dict[str, Any]:
         body = {
@@ -635,6 +673,8 @@ class AccountStore:
             "email_verified": is_email_verified(user),
             "email_verification_enabled": bool(self.emailer.enabled),
             "created_at": user.get("created_at"),
+            "has_avatar": bool(user.get("avatar_data")),
+            "avatar_updated_at": user.get("avatar_updated_at"),
             "preferences": self.get_preferences(user),
             "credits": _credits_summary(user),
         }
