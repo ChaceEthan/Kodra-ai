@@ -442,7 +442,7 @@ export function ContactPage(props: PublicPageProps) {
 
 const faqs: [string, string][] = [
   ["How do I build a website or app with Kodra?",
-   "Open Kodra, choose Build mode, describe the website or app you want, review the plan, and tap Allow build. Kodra generates a live preview you can edit, publish with a share link, or download as a ZIP with the full code."],
+   "Open Kodra, choose Build mode, describe the website or app you want, choose Auto Build or Plan First in the composer, and approve the plan if you picked Plan First. Kodra generates a live preview you can edit, publish with a share link, or download as a ZIP with the full code."],
   ["How does GitHub Fix work?",
    "In the chat, attach GitHub Fix, pick the repository, and describe the task in plain words - no issue number needed. Kodra opens a pull request in that repository for you to review. Choose Dry run, Open PR, or Open PR + Auto-merge per task."],
   ["Kodra says it is busy. What should I do?",

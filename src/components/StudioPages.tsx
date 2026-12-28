@@ -11,6 +11,8 @@ import type { KodraUser } from "../account";
 import { BUILD_TEMPLATES, type BuildTemplate } from "../buildTemplates";
 import { KodraLogo } from "./KodraLogo";
 import { PublishDialog } from "./PublishDialog";
+import { BuildCreditIndicator, BuildModeSelect, BuildPlanView } from "./BuildModeSelect";
+import { BUILD_MODE_KEY, newBuildRequestId, resolveBuildModePref, type BuildModePref } from "../buildPlan";
 import { projectZip, splitProject } from "../projectZip";
 import { listZipEntries, processImageFile, type ImagePayload } from "../attachments";
 import { blobToVoiceNote, openMicrophoneStream, pickRecordingMimeType, type VoiceNotePayload } from "../voice";
@@ -56,6 +58,17 @@ export const NewAppPage: React.FC<{
   const [context, setContext] = useState("");
   const [recording, setRecording] = useState(false);
   const [voice, setVoice] = useState<VoiceNotePayload | null>(null);
+  const [buildMode, setBuildMode] = useState<BuildModePref>(() => {
+    try { return resolveBuildModePref(window.localStorage.getItem(BUILD_MODE_KEY)); }
+    catch { return "auto"; }
+  });
+  const chooseBuildMode = (mode: BuildModePref) => {
+    setBuildMode(mode);
+    try { window.localStorage.setItem(BUILD_MODE_KEY, mode); } catch { /* private mode */ }
+  };
+  // Plan First: structured plan awaiting approval. No project is
+  // created and no credits charged until Approve & Build.
+  const [pendingPlan, setPendingPlan] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -99,10 +112,16 @@ export const NewAppPage: React.FC<{
     recorderRef.current = rec; rec.start(); setRecording(true);
   };
 
-  const create = async (build: boolean) => {
+  const create = async (build: boolean, planApproved = false) => {
     if (!user) { onOpenAccount(); return; }
+    if (busy) return;
     const fullPrompt = (prompt.trim() + context).trim();
     if (build && !fullPrompt && !voice) { setNote("Describe what you want to build first."); return; }
+    if (build && buildMode === "plan" && !planApproved) {
+      setPendingPlan(fullPrompt || "Voice message");
+      setNote(null);
+      return;
+    }
     setBusy(true); setNote(null);
     try {
       const title = name.trim() || suggestAppName(prompt);
@@ -147,7 +166,7 @@ export const NewAppPage: React.FC<{
           className="w-full resize-none bg-transparent px-2 text-[15px] leading-relaxed text-white placeholder:text-slate-500 focus:outline-none" />
         {!!attached.length && <p className="flex flex-wrap gap-1.5 px-2 pb-1">
           {attached.map((a, i) => <span key={i} className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-slate-300">{a}</span>)}</p>}
-        <div className="flex items-center gap-1.5 px-1 pt-1">
+        <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
           <div className="relative">
             <button onClick={() => setAttachOpen(!attachOpen)} aria-label="Attach"
               className="rounded-full p-2 text-slate-300 hover:bg-white/10 hover:text-white"><Paperclip className="h-5 w-5" /></button>
@@ -165,18 +184,31 @@ export const NewAppPage: React.FC<{
           <input ref={fileRef} type="file" className="hidden" aria-label="Attach file"
             accept="image/*,.zip,.html,.htm,.txt,.md,.csv,.json,.js,.ts,.css"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) void attach(f); e.target.value = ""; }} />
+          <BuildModeSelect value={buildMode} onChange={chooseBuildMode} />
+          <BuildCreditIndicator />
           <button onClick={() => void toggleVoice()} aria-label={recording ? "Stop recording" : "Record voice note"}
             className={`rounded-full p-2 hover:bg-white/10 ${recording ? "text-red-400" : "text-slate-300 hover:text-white"}`}>
             {recording ? <Square className="h-5 w-5" /> : <Mic className="h-5 w-5" />}</button>
           {recording && <span className="text-xs text-red-300">Recording… tap to stop</span>}
-          <span className="ml-auto hidden text-[11px] text-slate-500 sm:inline">5 credits per build · creating a draft is free</span>
+          <span className="min-w-0 flex-1" />
           <button onClick={() => void create(false)} disabled={busy}
+            aria-label="Save draft - creating a draft is free" title="Creating a draft is free"
             className="rounded-full border border-white/15 px-3.5 py-2 text-[13px] text-slate-200 hover:bg-white/10 disabled:opacity-50">Save draft</button>
           <button onClick={() => void create(true)} disabled={busy}
             className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-400 disabled:opacity-50">
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Build</button>
         </div>
       </div>
+      {pendingPlan !== null && (
+        <div className="mt-4">
+          <BuildPlanView
+            prompt={pendingPlan}
+            onApprove={() => { setPendingPlan(null); void create(true, true); }}
+            onEdit={(next) => { setPrompt(next); setPendingPlan(next); }}
+            onCancel={() => setPendingPlan(null)}
+          />
+        </div>
+      )}
       {note && <p className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-sm text-amber-200">{note}</p>}
       <div className="mt-5 flex flex-wrap gap-2">
         {shortcuts.map(([label, fn]) => (
@@ -373,6 +405,27 @@ export const AppWorkspacePage: React.FC<{
   const [split, setSplit] = useState(38);
   const previewRef = useRef<HTMLDivElement>(null);
   const autoRan = useRef(false);
+  const [buildMode, setBuildMode] = useState<BuildModePref>(() => {
+    try { return resolveBuildModePref(window.localStorage.getItem(BUILD_MODE_KEY)); }
+    catch { return "auto"; }
+  });
+  const chooseBuildMode = (mode: BuildModePref) => {
+    setBuildMode(mode);
+    try { window.localStorage.setItem(BUILD_MODE_KEY, mode); } catch { /* private mode */ }
+  };
+  // Plan First: plan awaiting approval; nothing generated/charged yet.
+  const [pendingPlan, setPendingPlan] = useState<string | null>(null);
+  const [wsImages, setWsImages] = useState<ImagePayload[]>([]);
+  const [wsContext, setWsContext] = useState("");
+  const [wsAttached, setWsAttached] = useState<string[]>([]);
+  const [wsVoice, setWsVoice] = useState<VoiceNotePayload | null>(null);
+  const [wsRecording, setWsRecording] = useState(false);
+  const wsFileRef = useRef<HTMLInputElement>(null);
+  const wsRecorderRef = useRef<MediaRecorder | null>(null);
+  const wsChunksRef = useRef<Blob[]>([]);
+  const wsStartedRef = useRef(0);
+  const buildingRef = useRef(false);
+  const failedRequestRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -392,8 +445,13 @@ export const AppWorkspacePage: React.FC<{
   }, [projectId]);
   useEffect(() => { void load(); }, [load]);
 
-  const build = useCallback(async (text: string) => {
-    if (!text.trim() || building) return;
+  const build = useCallback(async (text: string, opts?: {
+    mode?: BuildModePref; planApproved?: boolean; requestId?: string;
+    images?: ImagePayload[]; audio?: VoiceNotePayload | null;
+  }) => {
+    if (!text.trim() || buildingRef.current) return;
+    buildingRef.current = true;
+    const requestId = opts?.requestId || newBuildRequestId();
     setBuilding(true); setNote(null); setEvents([]); setFailedPrompt(null);
     setMessages((m) => [...m, { role: "You", text }]);
     // Real job events via polling the persistent job record
@@ -413,34 +471,92 @@ export const AppWorkspacePage: React.FC<{
       const res = await apiFetch("/api/build/generate", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: text, project_id: projectId,
-          images: attach.images || undefined, audio: attach.audio || undefined }),
+          build_mode: opts?.mode || "auto",
+          plan_approved: opts?.planApproved || false,
+          client_request_id: requestId,
+          images: opts?.images?.length ? opts.images : attach.images || undefined,
+          audio: opts?.audio || attach.audio || undefined }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
+        failedRequestRef.current = requestId;
         setFailedPrompt(text);
         setNote(detailText(data, res.status));
         setTab("chat");
         return;
       }
+      failedRequestRef.current = null;
       setMessages((m) => [...m, { role: "Kodra", text: data.message || "Built." }]);
       const jobEvents = data.orchestration?.job?.events || [];
       setEvents([...jobEvents.map((e: any) => `${e.type}: ${e.detail}`),
         "files: index.html, styles.css, app.js, README.md"]);
       await load(); setTab("preview");
     } catch {
+      failedRequestRef.current = requestId;
       setFailedPrompt(text);
       setNote("Kodra could not reach the builder, so your app was not built. "
         + "Your credits were not charged. Tap Retry build - your prompt is saved.");
       setTab("chat");
     }
-    finally { window.clearInterval(poll); setBuilding(false); }
-  }, [building, load, projectId]);
+    finally { window.clearInterval(poll); buildingRef.current = false; setBuilding(false); }
+  }, [load, projectId]);
 
   useEffect(() => {
     if (autoBuildPrompt && project && !autoRan.current && !project.has_html) {
       autoRan.current = true; void build(autoBuildPrompt);
     }
   }, [autoBuildPrompt, project, build]);
+
+  const submitBuild = (raw: string) => {
+    const text = (raw.trim() + wsContext).trim() || (wsVoice ? "Voice message" : "");
+    if (!text || buildingRef.current) return;
+    if (buildMode === "plan") { setPendingPlan(text); setPrompt(""); return; }
+    setPrompt("");
+    const images = wsImages; const audio = wsVoice;
+    setWsImages([]); setWsContext(""); setWsAttached([]); setWsVoice(null);
+    void build(text, { mode: "auto", planApproved: false, images, audio });
+  };
+  const retryFailed = () => {
+    if (!failedPrompt || buildingRef.current) return;
+    if (buildMode === "plan") { setPendingPlan(failedPrompt); return; }
+    void build(failedPrompt, { mode: "auto", planApproved: false,
+      requestId: failedRequestRef.current || undefined });
+  };
+  const attachWs = async (file: File) => {
+    try {
+      if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+        const processed = await processImageFile(file);
+        setWsImages((prev) => [...prev,
+          { name: file.name, mime_type: processed.mimeType, data: processed.data }].slice(0, 3));
+      } else if (/\.zip$/i.test(file.name)) {
+        const entries = listZipEntries(await file.arrayBuffer());
+        setWsContext((c) => c + `\n[ZIP ${file.name} contents: ${entries.slice(0, 80).join(", ")}]`);
+      } else {
+        const text = (await file.text()).slice(0, 8000);
+        setWsContext((c) => c + `\n[File ${file.name}]\n${text}`);
+      }
+      setWsAttached((a) => [...a, file.name]);
+    } catch { setNote("Could not read that file - try another."); }
+  };
+  const toggleWsVoice = async () => {
+    if (wsRecording) { wsRecorderRef.current?.stop(); return; }
+    const opened = await openMicrophoneStream(navigator.mediaDevices, window.isSecureContext);
+    if (!opened.ok) { setNote(opened.message); return; }
+    const stream = opened.stream as MediaStream;
+    const mime = pickRecordingMimeType((m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m));
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    wsChunksRef.current = []; wsStartedRef.current = Date.now();
+    rec.ondataavailable = (e) => { if (e.data.size) wsChunksRef.current.push(e.data); };
+    rec.onstop = async () => {
+      setWsRecording(false);
+      stream.getTracks().forEach((t) => t.stop());
+      const blob = new Blob(wsChunksRef.current, { type: rec.mimeType || "audio/webm" });
+      const seconds = Math.max(1, Math.round((Date.now() - wsStartedRef.current) / 1000));
+      const { payload } = await blobToVoiceNote(blob, seconds);
+      setWsVoice(payload); setWsAttached((a) => [...a, "Voice note"]);
+    };
+    wsRecorderRef.current = rec; rec.start(); setWsRecording(true);
+  };
 
   const generated = !!(project?.has_html || project?.html?.trim());
   const files = useMemo(() => project?.html ? splitProject(project.html) : null, [project?.html]);
@@ -501,33 +617,71 @@ export const AppWorkspacePage: React.FC<{
           <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5">
             <p className="text-sm text-amber-200">{note}</p>
             {failedPrompt && !building && (
-              <button onClick={() => void build(failedPrompt)}
+              <button onClick={retryFailed}
                 className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-400">
-                <RotateCcw className="h-3.5 w-3.5" /> Retry build
+                <RotateCcw className="h-3.5 w-3.5" /> {buildMode === "plan" ? "Review plan" : "Retry build"}
               </button>)}
           </div>)}
         {!note && failedPrompt && !building && (
           <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5">
             <p className="text-sm text-amber-200">Your last build did not finish and your credits were not charged. Your prompt is saved.</p>
-            <button onClick={() => void build(failedPrompt)}
+            <button onClick={retryFailed}
               className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-400">
-              <RotateCcw className="h-3.5 w-3.5" /> Retry build
+              <RotateCcw className="h-3.5 w-3.5" /> {buildMode === "plan" ? "Review plan" : "Retry build"}
             </button>
           </div>)}
       </div>
+      {pendingPlan !== null && (
+        <div className="shrink-0 overflow-y-auto border-t border-white/10 p-3">
+          <BuildPlanView
+            prompt={pendingPlan}
+            isUpdate={generated}
+            onApprove={() => {
+              const text = pendingPlan; setPendingPlan(null);
+              const images = wsImages; const audio = wsVoice;
+              setWsImages([]); setWsContext(""); setWsAttached([]); setWsVoice(null);
+              void build(text, { mode: "plan", planApproved: true,
+                requestId: failedRequestRef.current || undefined, images, audio });
+            }}
+            onEdit={(next) => setPendingPlan(next)}
+            onCancel={() => { setPrompt(pendingPlan); setPendingPlan(null); }}
+          />
+        </div>
+      )}
       <div className="border-t border-white/10 p-3">
-        <div className="flex items-end gap-2 rounded-2xl border border-white/10 bg-white/[0.04] p-2 focus-within:border-cyan-500/50">
+        <div className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.04] p-2 focus-within:border-cyan-500/50">
           <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={2}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitBuild(prompt); }
+            }}
             placeholder={generated ? "Ask for changes…" : "Describe what you want to build…"}
             aria-label="Build prompt"
-            className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-white placeholder:text-slate-500 focus:outline-none" />
-          <button disabled={building || !prompt.trim()}
-            onClick={() => { const t = prompt; setPrompt(""); void build(t); }}
-            aria-label="Build"
-            className="shrink-0 rounded-full bg-cyan-500 p-2.5 text-white hover:bg-cyan-400 disabled:opacity-50">
-            {building ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}</button>
+            className="w-full min-w-0 resize-none bg-transparent px-2 py-1.5 text-sm text-white placeholder:text-slate-500 focus:outline-none" />
+          {!!wsAttached.length && <p className="flex flex-wrap gap-1.5 px-2 pb-1">
+            {wsAttached.map((a, i) => <span key={i} className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-slate-300">{a}</span>)}</p>}
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <button type="button" onMouseDown={(e) => e.preventDefault()}
+              onClick={() => wsFileRef.current?.click()} aria-label="Attach"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white">
+              <Paperclip className="h-5 w-5" /></button>
+            <input ref={wsFileRef} type="file" className="hidden" aria-label="Attach file"
+              accept="image/*,.zip,.html,.htm,.txt,.md,.csv,.json,.js,.ts,.css"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) void attachWs(f); e.target.value = ""; }} />
+            <BuildModeSelect value={buildMode} onChange={chooseBuildMode} />
+            <BuildCreditIndicator />
+            <span className="min-w-0 flex-1" />
+            <button type="button" onClick={() => void toggleWsVoice()}
+              aria-label={wsRecording ? "Stop recording" : "Record voice note"}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-white/10 ${wsRecording ? "text-red-400" : "text-slate-300 hover:text-white"}`}>
+              {wsRecording ? <Square className="h-5 w-5" /> : <Mic className="h-5 w-5" />}</button>
+            {wsRecording && <span className="text-xs text-red-300">Recording…</span>}
+            <button disabled={building || (!prompt.trim() && !wsVoice)}
+              onClick={() => submitBuild(prompt)}
+              aria-label="Build"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cyan-500 text-white hover:bg-cyan-400 disabled:opacity-50">
+              {building ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}</button>
+          </div>
         </div>
-        <p className="mt-1.5 px-1 text-[11px] text-slate-500">5 credits per build · Auto Build</p>
       </div>
     </div>
   );

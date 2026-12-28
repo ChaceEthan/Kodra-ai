@@ -442,21 +442,23 @@ class AccountStore:
         return result
 
     # -- app credits + spend cap (server/usage_meter.py) ----------------
-    def reserve_app_action(self, user: Dict[str, Any], action: str):
+    def reserve_app_action(self, user: Dict[str, Any], action: str,
+                           request_id=None):
         """Check credits + hard spend cap and deduct/reserve BEFORE
         paid work starts. Raises PublicApiError(429) when exhausted.
         Returns the public credits summary."""
         from server.usage_meter import reserve_transition
         result, error = self._call(
             self.backend.mutate_user, user["id"],
-            reserve_transition(action))
+            reserve_transition(action, request_id=request_id))
         if error is not None:
             raise error
         return result
 
     def settle_app_action(self, user_id: str, action: str,
                           actual_cost_usd: float,
-                          refund_credits: bool = False):
+                          refund_credits: bool = False,
+                          request_id=None):
         """Settle a reservation to the metered estimate. Best-effort:
         metering must never break a completed answer."""
         from server.usage_meter import settle_transition
@@ -464,7 +466,8 @@ class AccountStore:
             result, _ = self._call(
                 self.backend.mutate_user, user_id,
                 settle_transition(action, actual_cost_usd,
-                                  refund_credits=refund_credits))
+                                  refund_credits=refund_credits,
+                                  request_id=request_id))
             return result
         except Exception:
             return None

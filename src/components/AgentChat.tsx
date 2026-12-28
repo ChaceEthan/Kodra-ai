@@ -8,7 +8,8 @@ import { effectiveAgentMode } from "../adminAccess";
 import { projectSlug, projectZip, splitProject, type BackendPackage } from "../projectZip";
 import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay } from "../friendlyError";
 import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
-import { BUILD_CREDIT_COST, BUILD_MODE_KEY, BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, planFromPrompt, resolveBuildModePref, revealedLines, type BuildModePref } from "../buildPlan";
+import { BUILD_MODE_KEY, BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, newBuildRequestId, planFromPrompt, resolveBuildModePref, revealedLines, type BuildModePref } from "../buildPlan";
+import { BuildCreditIndicator, BuildModeSelect, BuildPlanView } from "./BuildModeSelect";
 import { attachmentKind, IMAGE_ACCEPT, imageAttachmentContext, imagePayloads, processImageFile, sentImages, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment, type ImagePayload } from "../attachments";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import { blobToVoiceNote, formatDuration, MAX_RECORDING_SECONDS, normalizeAudioMime, openMicrophoneStream, pickRecordingMimeType, stopStream, voiceErrorMessage, VOICE_UNSUPPORTED_MESSAGE, waveformBars, type VoiceBubble, type VoiceNotePayload } from "../voice";
@@ -103,6 +104,10 @@ export interface ChatEntry {
                   auth?: { included: boolean; reason: string };
                   agents: string[] };
     status: "plan" | "building" | "revealing";
+    /** Mode chosen in the composer dropdown for this attempt. */
+    mode?: BuildModePref;
+    /** Idempotency id: repeated submissions never charge twice. */
+    requestId?: string;
     startedAt?: number;
     pendingBuild?: BuildProjectState;
     /** Rebuild from scratch: do not send the broken current HTML. */
@@ -186,6 +191,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   useEffect(() => { if (openTemplatesSignal) setShowTemplates(true); }, [openTemplatesSignal]);
   // Plan First: image payloads waiting for Allow, by entry index.
   const buildImagesRef = useRef<Map<number, ImagePayload[]>>(new Map());
+  const buildInFlightRef = useRef<Set<string>>(new Set());
   const buildAudioRef = useRef<Map<number, VoiceNotePayload>>(new Map());
   const [websiteRef, setWebsiteRef] = useState("");
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -703,6 +709,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     if (images.length) buildImagesRef.current.set(index, images);
     if (audio) buildAudioRef.current.set(index, audio);
     const auto = buildModePref === "auto";
+    const requestId = newBuildRequestId();
     append({
       task: display || trimmed, mode: "build",
       buildProjectId: currentBuild?.projectId || null,
@@ -710,7 +717,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       images: displayImages.length ? displayImages : undefined,
       voice: voiceBubble,
       buildPlan: { title: plan.title, features: plan.features, blueprint: plan.blueprint,
-                   status: auto ? "building" : "plan" },
+                   status: auto ? "building" : "plan",
+                   mode: buildModePref, requestId },
     });
     setTask("");
     setToolsOpen(false);
@@ -719,16 +727,36 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       stickToBottomRef.current = false;
       entryRefs.current.get(index)?.scrollIntoView({ block: "start", behavior: "smooth" });
     }, 60);
-    // Auto Build: no Allow click - credit cost was shown in the
-    // composer before sending. Plan First waits for Allow.
+    // Auto Build: Kodra analyzes/plans internally and builds at
+    // once, no approval click. Plan First waits for Approve & Build;
+    // nothing is generated or charged before that.
     if (auto) runBuild(index, trimmed, false, images, audio,
-      { projectId: currentBuild?.projectId || null, html: currentBuild?.html || null });
+      { projectId: currentBuild?.projectId || null, html: currentBuild?.html || null },
+      { mode: "auto", planApproved: false, requestId });
   };
 
-  const editBuildPlan = (index: number) => {
-    const prompt = entries[index]?.task || "";
+  // Edit Plan: revise the prompt in the plan card, plan recomputes,
+  // attachments/voice for this entry are preserved, still no charge.
+  const editBuildPlan = (index: number, prompt: string) => {
+    const entry = entries[index];
+    if (!entry?.buildPlan || entry.buildPlan.status !== "plan" || !prompt.trim()) return;
+    const plan = planFromPrompt(prompt, !!entry.buildIterating);
+    onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
+      ? { ...e, task: prompt,
+          buildPlan: { ...e.buildPlan, title: plan.title,
+                       features: plan.features, blueprint: plan.blueprint } }
+      : e));
+  };
+
+  // Cancel plan: no generation, no charge; prompt returns to the
+  // composer so the user loses nothing.
+  const cancelBuildPlan = (index: number) => {
+    const entry = entries[index];
+    if (!entry?.buildPlan || entry.buildPlan.status !== "plan") return;
+    buildImagesRef.current.delete(index);
+    buildAudioRef.current.delete(index);
     onEntriesChange((prev) => prev.filter((_, i) => i !== index));
-    setTask(prompt);
+    setTask(entry.task);
     window.setTimeout(() => textareaRef.current?.focus(), 60);
   };
 
@@ -740,13 +768,16 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const plan = planFromPrompt(prompt, false);
     const newIndex = entries.length;
     const auto = buildModePref === "auto";
+    const requestId = newBuildRequestId();
     append({
       task: prompt, mode: "build", buildProjectId: null, buildIterating: false,
       buildPlan: { title: plan.title, features: plan.features,
                    blueprint: plan.blueprint,
-                   status: auto ? "building" : "plan", fresh: true },
+                   status: auto ? "building" : "plan", fresh: true,
+                   mode: buildModePref, requestId },
     });
-    if (auto) runBuild(newIndex, prompt, true);
+    if (auto) runBuild(newIndex, prompt, true, [], undefined, undefined,
+      { mode: "auto", planApproved: false, requestId });
     window.setTimeout(() => {
       stickToBottomRef.current = false;
       entryRefs.current.get(newIndex)?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -768,18 +799,22 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     if (!entry?.buildPlan || entry.buildPlan.status !== "plan") return;
     runBuild(index, entry.task, !!entry.buildPlan.fresh,
       buildImagesRef.current.get(index) || [],
-      buildAudioRef.current.get(index), buildTargetFor(index));
+      buildAudioRef.current.get(index), buildTargetFor(index),
+      { mode: entry.buildPlan.mode || "plan", planApproved: true,
+        requestId: entry.buildPlan.requestId || newBuildRequestId() });
   };
 
   // Failed build (PR #102): Retry resends the SAME prompt to the
-  // SAME project with the same attachments. Auto Build runs at
-  // once ("Retry build"); Plan First shows the plan card again so
-  // credits are only charged after Allow build.
+  // SAME project with the same attachments and the same request id
+  // (the failed attempt was refunded, so the retry charges once).
+  // Auto Build runs at once; Plan First shows the plan again so
+  // credits are only charged after Approve & Build.
   const retryBuild = (index: number) => {
     const entry = entries[index];
     if (!entry || entry.mode !== "build" || !entry.error) return;
     const plan = planFromPrompt(entry.task, !!entry.buildIterating);
     const auto = buildModePref === "auto";
+    const requestId = entry.buildPlan?.requestId || newBuildRequestId();
     onEntriesChange((prev) => prev.map((e, i) => i === index
       ? { task: e.task, mode: "build" as AgentMode,
           images: e.images, voice: e.voice,
@@ -787,15 +822,24 @@ export const AgentChat: React.FC<AgentChatProps> = ({
           buildPlan: { title: plan.title, features: plan.features,
                        blueprint: plan.blueprint,
                        status: auto ? "building" as const : "plan" as const,
-                       fresh: !e.buildIterating } }
+                       fresh: !e.buildIterating,
+                       mode: buildModePref, requestId } }
       : e));
     if (auto) runBuild(index, entry.task, !entry.buildIterating,
       buildImagesRef.current.get(index) || [],
-      buildAudioRef.current.get(index), buildTargetFor(index));
+      buildAudioRef.current.get(index), buildTargetFor(index),
+      { mode: "auto", planApproved: false, requestId });
   };
 
   const runBuild = (index: number, trimmed: string, fresh: boolean, images: ImagePayload[] = [], audio?: VoiceNotePayload,
-    target?: { projectId: string | null; html: string | null }) => {
+    target?: { projectId: string | null; html: string | null },
+    attempt?: { mode: BuildModePref; planApproved: boolean; requestId: string }) => {
+    // Duplicate-submission guard: the same attempt can never run
+    // twice from this client, and the server deduplicates by
+    // request id across refreshes/repeated requests.
+    const requestId = attempt?.requestId || newBuildRequestId();
+    if (buildInFlightRef.current.has(requestId)) return;
+    buildInFlightRef.current.add(requestId);
     stickToBottomRef.current = false;
     entryRefs.current.get(index)?.scrollIntoView({ block: "start", behavior: "smooth" });
     onEntriesChange((prev) => prev.map((e, i) => i === index && e.buildPlan
@@ -810,6 +854,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt: trimmed,
+        build_mode: attempt?.mode || "auto",
+        plan_approved: attempt?.planApproved || false,
+        client_request_id: requestId,
         images: images.length ? images : undefined,
         audio: audio || undefined,
         project_id: fresh ? null
@@ -859,7 +906,8 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               ? "Build cancelled. If the server had already finished, the project is saved under My Apps."
               : "Kodra could not reach the builder, so your app was not built. Your credits were not charged. Tap Retry build - your prompt is saved." }
         : e)))
-      .finally(() => { setLoading(false); buildAbortRef.current = null; });
+      .finally(() => { setLoading(false); buildAbortRef.current = null;
+                       buildInFlightRef.current.delete(requestId); });
   };
 
   // Staged code reveal: when the received code has fully appeared,
@@ -1373,9 +1421,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       {entry.buildPlan ? (
                         <BuildPlanCard
                           plan={entry.buildPlan}
+                          prompt={entry.task}
+                          isUpdate={!!entry.buildIterating}
                           nowMs={nowMs}
                           onAllow={() => allowBuild(i)}
-                          onEdit={() => editBuildPlan(i)}
+                          onEdit={(prompt) => editBuildPlan(i, prompt)}
+                          onCancelPlan={() => cancelBuildPlan(i)}
                           onCancel={() => buildAbortRef.current?.abort()}
                         />
                       ) : entry.build ? (
@@ -1750,7 +1801,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                           {entry.mode === "build" && (
                             <button onClick={() => retryBuild(i)}
                               className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-400">
-                              <RotateCcw className="h-3.5 w-3.5" /> {buildModePref === "auto" ? "Retry build" : "Allow build"}
+                              <RotateCcw className="h-3.5 w-3.5" /> {buildModePref === "auto" ? "Retry build" : "Review plan"}
                             </button>
                           )}
                         </div>
@@ -1901,20 +1952,6 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               ))}
             </div>
           )}
-          {mode === "build" && !fixAttached && (
-            <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Build mode">
-              {([["auto", "Auto Build"], ["plan", "Plan First"]] as const).map(([pref, label]) => (
-                <button key={pref} onClick={() => chooseBuildMode(pref)} aria-pressed={buildModePref === pref}
-                  className={`rounded-full px-3 py-1 text-xs ${buildModePref === pref ? "bg-cyan-500 font-semibold text-white" : "bg-white/10 text-slate-300 hover:text-white"}`}>
-                  {label}
-                </button>
-              ))}
-              <span className="text-[11px] text-slate-500">
-                {BUILD_CREDIT_COST} credits per build when logged in
-                {buildModePref === "auto" ? " · starts immediately" : " · review the plan, then Allow"}
-              </span>
-            </div>
-          )}
           <div className="relative">
             {toolsOpen && (
               <>
@@ -2021,17 +2058,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               </button>
             </div>
             ) : (
-            <div className="flex items-end gap-1.5 rounded-[28px] border border-white/10 bg-[#2f2f2f] p-2 shadow-lg focus-within:border-white/20">
-              <button
-                onClick={() => setToolsOpen((v) => !v)}
-                aria-label="Open attach menu"
-                aria-expanded={toolsOpen}
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/10 hover:text-white ${
-                  toolsOpen ? "rotate-45 bg-white/10" : ""
-                }`}
-              >
-                <Plus className="h-5 w-5 transition-transform" />
-              </button>
+            <div className="flex flex-col rounded-[28px] border border-white/10 bg-[#2f2f2f] p-2 shadow-lg focus-within:border-white/20">
               <textarea
                 id="kodra-composer"
                 ref={textareaRef}
@@ -2052,8 +2079,28 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                       ? currentBuild ? "Ask Kodra to make changes…" : "Describe anything you want to build…"
                       : "Ask Kodra…"
                 }
-                className={`max-h-40 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-[15px] text-white placeholder:text-slate-500 focus:outline-none ${mode === "build" && !currentBuild && entries.length === 0 ? "min-h-[72px]" : ""}`}
+                className={`max-h-40 w-full min-w-0 resize-none bg-transparent px-2 py-2 text-[15px] text-white placeholder:text-slate-500 focus:outline-none ${mode === "build" && !currentBuild && entries.length === 0 ? "min-h-[72px]" : ""}`}
               />
+              <div className="flex min-w-0 items-center gap-1">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setToolsOpen((v) => !v)}
+                aria-label="Open attach menu"
+                aria-expanded={toolsOpen}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/10 hover:text-white ${
+                  toolsOpen ? "rotate-45 bg-white/10" : ""
+                }`}
+              >
+                <Plus className="h-5 w-5 transition-transform" />
+              </button>
+              {mode === "build" && !fixAttached && (
+                <>
+                  <BuildModeSelect value={buildModePref} onChange={chooseBuildMode} />
+                  <BuildCreditIndicator />
+                </>
+              )}
+              <span className="min-w-0 flex-1" />
               <button
                 onClick={toggleVoice}
                 disabled={micRequesting}
@@ -2082,6 +2129,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                   <ArrowUp className="h-5 w-5" aria-hidden="true" />
                 )}
               </button>
+              </div>
             </div>
             )}
           </div>
@@ -2092,7 +2140,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 ? `Fix target: ${normalizeRepo(fixRepo)} · ${fixDryRun ? "Dry run, no PR" : fixAutoMerge ? "Open PR + Auto-merge — Kodra will merge into main without review" : "Open PR"} — check this is the right repository before sending.`
                 : "Pick a repository above first — Kodra will not reuse a previous one."
               : mode === "build"
-                ? `Build creates a website/app preview here (${BUILD_CREDIT_COST} credits when logged in, ${buildModePref === "auto" ? "Auto Build" : "Plan First"}).`
+                ? ""
                 : "Ask is read-only and needs no key."}{" "}
             Kodra can make mistakes — check important code.
           </p>
@@ -2105,50 +2153,23 @@ export const AgentChat: React.FC<AgentChatProps> = ({
 
 const BuildPlanCard: React.FC<{
   plan: NonNullable<ChatEntry["buildPlan"]>;
+  prompt: string;
+  isUpdate?: boolean;
   nowMs: number;
   onAllow: () => void;
-  onEdit: () => void;
+  onEdit: (prompt: string) => void;
+  onCancelPlan: () => void;
   onCancel?: () => void;
-}> = ({ plan, nowMs, onAllow, onEdit, onCancel }) => {
+}> = ({ plan, prompt, isUpdate, nowMs, onAllow, onEdit, onCancelPlan, onCancel }) => {
   if (plan.status === "plan") {
     return (
-      <div className="overflow-hidden rounded-2xl border border-cyan-500/25 bg-[#1c1c1c]">
-        <div className="px-4 py-3.5">
-          <p className="text-sm font-semibold text-white">{plan.title}</p>
-          <p className="mt-1 text-xs text-slate-400">
-            Kodra will build this for you. Nothing is charged until you allow it
-            (5 credits when logged in).
-          </p>
-          {plan.blueprint && (
-            <div className="mt-3 space-y-1.5 text-[12px] leading-relaxed text-slate-400">
-              <p><b className="text-slate-200">{plan.blueprint.appType} blueprint</b> · Roles: {plan.blueprint.roles.length ? plan.blueprint.roles.join(", ") : "none (public)"}</p>
-              <p>Pages: {plan.blueprint.pages.join(" → ")}</p>
-              {plan.blueprint.auth && (
-                <p>Auth: {plan.blueprint.auth.included
-                  ? "included" : "not included"} — {plan.blueprint.auth.reason}</p>
-              )}
-              <p>Agents: {plan.blueprint.agents.join(" → ")}</p>
-            </div>
-          )}
-          <ul className="mt-3 space-y-1.5">
-            {plan.features.map((f) => (
-              <li key={f} className="flex items-start gap-2 text-[13px] text-slate-200">
-                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-400" /> {f}
-              </li>
-            ))}
-          </ul>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button onClick={onAllow}
-              className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-400">
-              <Play className="h-4 w-4" /> Allow build
-            </button>
-            <button onClick={onEdit}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-sm text-slate-200 hover:text-white">
-              <Pencil className="h-4 w-4" /> Edit prompt
-            </button>
-          </div>
-        </div>
-      </div>
+      <BuildPlanView
+        prompt={prompt}
+        isUpdate={isUpdate}
+        onApprove={onAllow}
+        onEdit={onEdit}
+        onCancel={onCancelPlan}
+      />
     );
   }
   const elapsedSec = Math.max(0, (nowMs - (plan.startedAt || nowMs)) / 1000);

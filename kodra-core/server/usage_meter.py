@@ -98,6 +98,29 @@ def usage_summary(user: Dict[str, Any],
     }
 
 
+BUILD_MODES = ("auto", "plan")
+
+
+def build_mode_error(mode: Any, plan_approved: Any) -> Optional[str]:
+    """Plan First must never generate code before approval (PR #108).
+    Auto Build plans internally and needs no approval. Returns a
+    user-safe error, or None when generation may start."""
+    if mode not in BUILD_MODES:
+        return "Choose Auto Build or Plan First, then try again."
+    if mode == "plan" and plan_approved is not True:
+        return ("Review and approve the plan before building. "
+                "No credits were charged.")
+    return None
+
+
+def _requests(usage: Dict[str, Any]) -> Dict[str, Any]:
+    requests = usage.setdefault("requests", {})
+    if not isinstance(requests, dict):
+        requests = {}
+        usage["requests"] = requests
+    return requests
+
+
 def _prune(record: Dict[str, Any], keep_month: str) -> Dict[str, Any]:
     usage = record.setdefault("app_usage", {})
     for key in list(usage):
@@ -107,7 +130,8 @@ def _prune(record: Dict[str, Any], keep_month: str) -> Dict[str, Any]:
         "credits_used": 0, "spend_usd": 0.0, "actions": {}})
 
 
-def reserve_transition(action: str, month: Optional[str] = None):
+def reserve_transition(action: str, month: Optional[str] = None,
+                       request_id: Optional[str] = None):
     """Storage transition: check credits + spend cap, deduct credits
     and reserve worst-case spend. Returns (summary, changed, error)
     in the mutate_user convention; error is a PublicApiError."""
@@ -123,6 +147,19 @@ def reserve_transition(action: str, month: Optional[str] = None):
                 401, "login_required", "Log in to Kodra first.")
         limits = plan_limits(record.get("app_plan"))
         usage = _prune(record, month)
+        # Idempotency (PR #108): the same build attempt submitted
+        # twice (double tap, refresh resend, repeated request) is
+        # refused with no second charge while it is running or
+        # after it completed. A refunded failure may retry with
+        # the same id and is charged exactly once.
+        if request_id:
+            prior = _requests(usage).get(request_id) or {}
+            if prior.get("status") in ("reserved", "completed"):
+                return None, False, PublicApiError(
+                    409, "duplicate_build",
+                    "This build was already submitted, so it was not "
+                    "charged again. Check My Apps for the result, or "
+                    "start a new build.")
         if (usage["credits_used"] + credits
                 > limits["credits_per_month"]
                 or usage["spend_usd"] + reserve
@@ -132,6 +169,20 @@ def reserve_transition(action: str, month: Optional[str] = None):
         usage["credits_used"] += credits
         usage["spend_usd"] = round(usage["spend_usd"] + reserve, 6)
         usage["actions"][action] = usage["actions"].get(action, 0) + 1
+        if request_id:
+            import time as _time
+            requests = _requests(usage)
+            prior = requests.get(request_id) or {}
+            requests[request_id] = {
+                "status": "reserved", "action": action,
+                "attempts": int(prior.get("attempts", 0)) + 1,
+                "at": _time.time()}
+            # Bound the idempotency ledger on the user record.
+            if len(requests) > 50:
+                for key in sorted(requests,
+                                  key=lambda k: requests[k].get("at", 0)
+                                  )[:len(requests) - 50]:
+                    del requests[key]
         return usage_summary(record, month), True, None
 
     return transition
@@ -139,7 +190,8 @@ def reserve_transition(action: str, month: Optional[str] = None):
 
 def settle_transition(action: str, actual_cost_usd: float,
                       refund_credits: bool = False,
-                      month: Optional[str] = None):
+                      month: Optional[str] = None,
+                      request_id: Optional[str] = None):
     """Replace the reservation with the metered estimate (never above
     the reservation, so the hard cap checked at reserve time holds).
     refund_credits is for work that never started (busy/missing
@@ -162,6 +214,11 @@ def settle_transition(action: str, actual_cost_usd: float,
                 usage["actions"][action] = count - 1
             elif count == 1:
                 del usage["actions"][action]
+        if request_id:
+            import time as _time
+            entry = _requests(usage).setdefault(request_id, {})
+            entry.update(status="failed" if refund_credits else "completed",
+                         action=action, at=_time.time())
         return usage_summary(record, month), True, None
 
     return transition

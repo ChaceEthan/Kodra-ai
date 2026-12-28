@@ -270,7 +270,7 @@ export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin,
         <Row label="Accent color"><Select value={prefs.accent} onChange={v=>update({accent:v})} options={[["cyan","Cyan"],["violet","Violet"],["emerald","Emerald"],["amber","Amber"]]}/></Row></section>}
       {active==="ai"&&<section className={card}><h2 className="font-semibold text-white">AI &amp; Build</h2>
         <Row label="Build authorization"><Select value={prefs.build_mode} onChange={v=>update({build_mode:v})} options={[["auto","Auto Build"],["plan","Plan First"]]}/></Row>
-        <p className={note}>Auto Build starts immediately (5 credits shown before sending). Plan First shows the plan and waits for Allow. Automatic error repair and staged code reveal are always on; true live code streaming is not available yet.</p></section>}
+        <p className={note}>Auto Build plans internally and builds immediately. Plan First shows a structured plan and waits for Approve & Build. Validation and automatic error repair are always on.</p></section>}
       {active==="personalization"&&<section className={card}><h2 className="font-semibold text-white">Personalization</h2>
         <Row label="Custom instructions"><textarea className={input} rows={4} value={prefs.custom_instructions}
           placeholder="e.g. Answer in Kinyarwanda, keep code simple"
