@@ -51,7 +51,7 @@ export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin,
 
   return <div className="mx-auto w-full max-w-5xl">
     <h1 className="text-xl font-semibold text-white">Settings</h1>
-    <p className="mt-1 text-sm text-slate-400">Your account, preferences, subscription and developer tools.</p>
+    <p className="mt-1 text-sm text-slate-400">Your account and preferences. Billing and API management live in their own canonical pages.</p>
     {saved&&<p className="mt-2 text-[13px] text-emerald-300" role="status">{saved}</p>}
     <div className="mt-5 flex flex-col gap-4 md:flex-row">
       <nav aria-label="Settings sections" className="flex shrink-0 gap-1 overflow-x-auto md:w-52 md:flex-col">
@@ -115,12 +115,12 @@ export const SettingsPage: React.FC<Props> = ({user, section="general", isAdmin,
         <p className="mt-1 text-sm text-slate-200">Kodra API: <b>{planLabel(user.api_plan)}</b> (separate product)</p>
         <div className="mt-4 flex flex-wrap gap-2">
           <button className={btn} onClick={()=>onOpenBilling("app")}>Manage Kodra subscription</button>
-          <button className={ghost} onClick={()=>onOpenBilling("api")}>Developer platform &amp; API billing</button></div>
+          <button className={ghost} onClick={()=>onOpenBilling("api")}>Kodra API billing</button></div>
         <p className={note}>Upgrade, downgrade and cancellation happen in Billing via Paddle. Invoices/payment methods live in Paddle and are not duplicated here yet.</p></>
         :<button className={btn} onClick={onOpenAccount}>Log in</button>}</section>}
       {active==="usage"&&<section className={card}><h2 className="font-semibold text-white">Usage</h2>
         {user?.credits?<><p className="mt-3 text-2xl font-bold text-white">{user.credits.credits_remaining.toLocaleString()} <span className="text-sm font-normal text-slate-400">/ {user.credits.credits_total.toLocaleString()} credits left</span></p>
-        <p className={note}>Used this month: {user.credits.credits_used.toLocaleString()}. Ask 1 · Build 5 · GitHub Fix 10. Resets monthly. API usage is in the Developer platform.</p></>
+        <p className={note}>Used this month: {user.credits.credits_used.toLocaleString()}. Ask 1 · Build 5 · GitHub Fix 10. Resets monthly. API usage and logs are in the Developer Console.</p></>
         :<p className={note}>Log in to see your credits.</p>}</section>}
       {active==="developer"&&isAdmin&&<section className={card}><h2 className="font-semibold text-white">Developer</h2>
         <Toggle label={developerModeBusy?"Checking key…":"Developer mode"} value={Boolean(developerMode)} onChange={()=>onToggleDeveloperMode?.()}/>

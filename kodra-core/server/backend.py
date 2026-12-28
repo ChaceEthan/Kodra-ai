@@ -2149,11 +2149,23 @@ def auth_create_own_key(request: Request,
                         payload: Dict[str, Any] = Body(default={})):
     from server.public_api import PublicApiError
 
+    user = _session_user(request)
+    project_id = payload.get("project_id") or None
+    if project_id and user:
+        proj = _get_storage().api_project_get(str(project_id))
+        if not proj or proj.get("user_id") != user["id"]:
+            raise HTTPException(status_code=404,
+                                detail="API project not found.")
     try:
         record, plaintext = _get_accounts().create_own_api_key(
-            _session_user(request), payload.get("name"))
+            user, payload.get("name"), project_id=project_id)
     except PublicApiError as e:
         return _public_error(e)
+    if project_id:
+        proj = _get_storage().api_project_get(str(project_id))
+        if proj and record["id"] not in (proj.get("key_ids") or []):
+            proj["key_ids"] = list(proj.get("key_ids") or []) + [record["id"]]
+            _get_storage().api_project_update(proj)
     # Plaintext shown once, exactly like admin/billing issuance.
     return {"key": plaintext, "record": record}
 
@@ -2171,6 +2183,49 @@ def auth_revoke_own_key(key_id: str, request: Request):
             key_id, user["id"], user["email"])
     except PublicApiError as e:
         return _public_error(e)
+
+
+@app.post("/api/auth/keys/{key_id}/rotate")
+def auth_rotate_own_key(key_id: str, request: Request):
+    from server.public_api import PublicApiError
+    user = _session_user(request)
+    if user is None:
+        return _public_error(PublicApiError(
+            401, "login_required", "Log in to Kodra first."))
+    try:
+        record, plaintext = _get_api_key_store().rotate_own_key(
+            key_id, user["id"], user["email"])
+    except PublicApiError as e:
+        return _public_error(e)
+    return {"key": plaintext, "record": record}
+
+
+@app.put("/api/auth/keys/{key_id}/project")
+def auth_assign_key_project(key_id: str, request: Request,
+                            payload: Dict[str, Any] = Body(default={})):
+    """Assign a legacy/unassigned key to a project (or unassign with
+    project_id null) without invalidating the key."""
+    from server.public_api import PublicApiError
+    user = _require_login(request)
+    own = _own_keys_by_id(user)
+    if key_id not in own:
+        raise HTTPException(status_code=404, detail="API key not found.")
+    project_id = payload.get("project_id") or None
+    if project_id:
+        _owned_api_project(str(project_id), request)
+    store = _get_api_key_store()
+    updated = store.update_key(key_id, project_id=project_id)
+    # Keep project key_ids in sync both ways.
+    for proj in _get_storage().api_project_list(user["id"]):
+        ids = list(proj.get("key_ids") or [])
+        want = proj["id"] == project_id
+        if want and key_id not in ids:
+            proj["key_ids"] = ids + [key_id]
+            _get_storage().api_project_update(proj)
+        elif not want and key_id in ids:
+            proj["key_ids"] = [k for k in ids if k != key_id]
+            _get_storage().api_project_update(proj)
+    return {"success": True, "record": updated}
 
 
 # --- API Projects (PR #101): developer integrations, separate
@@ -2199,10 +2254,14 @@ def _public_api_project(record, keys_by_id, store):
             "total_tokens": usage.get("total_tokens", 0),
             "revoked_at": pub["revoked_at"],
             "last_used_at": pub["last_used_at"]})
+    last = max([k.get("last_used_at") or "" for k in keys], default="")
     return {"id": record.get("id"), "name": record.get("name"),
             "description": record.get("description") or "",
             "key_ids": list(record.get("key_ids") or []),
-            "keys": keys,
+            "keys": keys, "key_count": len(keys),
+            "requests_used": sum(k["requests_used"] for k in keys),
+            "total_tokens": sum(k["total_tokens"] for k in keys),
+            "last_activity": last or None,
             "created_at": record.get("created_at"),
             "updated_at": record.get("updated_at")}
 
@@ -2252,14 +2311,26 @@ def api_project_create(request: Request,
     own = _own_keys_by_id(user)
     key_ids = [k for k in (payload.get("key_ids") or [])
                if k in own]
+    # Idempotent create: a double-submit/retry with the same
+    # idempotency_key returns the first project instead of a
+    # duplicate (existing same-name projects are never auto-deleted).
+    idem = str(payload.get("idempotency_key") or "")[:80]
+    if idem:
+        for existing in _get_storage().api_project_list(user["id"]):
+            if existing.get("idempotency_key") == idem:
+                return {"success": True, "deduplicated": True,
+                        "project": _public_api_project(
+                            existing, own, _get_api_key_store())}
     now = _t.time()
     record = {"id": _u.uuid4().hex, "user_id": user["id"],
               "name": name,
               "description": str(payload.get("description")
                                  or "")[:300],
-              "key_ids": key_ids,
+              "key_ids": key_ids, "idempotency_key": idem or None,
               "created_at": now, "updated_at": now}
     _get_storage().api_project_insert(record)
+    for kid in key_ids:
+        _get_api_key_store().update_key(kid, project_id=record["id"])
     return {"success": True, "project": _public_api_project(
         record, own, _get_api_key_store())}
 
@@ -2294,7 +2365,103 @@ def api_project_delete(project_id: str, request: Request):
     _get_storage().api_project_delete(project_id, user["id"])
     return {"success": True,
             "message": "API project deleted. Its API keys were "
-                       "not revoked."}
+                       "not revoked; they become unassigned and keep "
+                       "working. Historical usage is preserved."}
+
+
+def _developer_entitlement(user):
+    """Account entitlement from any active key, else the account's
+    api_plan with zero usage (same PLANS source of truth)."""
+    from server.public_api import PLANS
+    store = _get_api_key_store()
+    own = _own_keys_by_id(user)
+    raw = list(own.values())
+    if raw:
+        # Raw records needed for usage; list_keys is public-shaped,
+        # so rebuild from storage records via account_keys on a stub.
+        stub = {"user_id": user["id"], "owner_email": user["email"],
+                "plan": user.get("api_plan") or "free", "id": "stub"}
+        return store.entitlement(stub), own
+    plan = user.get("api_plan") or "free"
+    limits = PLANS.get(plan, PLANS["free"])
+    return {"plan": plan, "monthly_quota": limits["monthly_quota"],
+            "monthly_token_cap": limits["monthly_token_cap"],
+            "rate_limit_per_minute": limits["rate_limit_per_minute"],
+            "usage": {"requests": 0, "prompt_tokens": 0,
+                      "completion_tokens": 0, "total_tokens": 0},
+            "requests_remaining": limits["monthly_quota"],
+            "tokens_remaining": limits["monthly_token_cap"]}, own
+
+
+def _own_logs(user):
+    try:
+        return _get_storage().api_log_list(user["id"], limit=1000)
+    except Exception:
+        return []
+
+
+@app.get("/api/developer/overview")
+def developer_overview(request: Request):
+    from server.developer import overview_body
+    user = _require_login(request)
+    ent, own = _developer_entitlement(user)
+    projects = _get_storage().api_project_list(user["id"])
+    return overview_body(user=user, entitlement=ent, projects=projects,
+                         keys=list(own.values()), logs=_own_logs(user))
+
+
+@app.get("/api/developer/usage")
+def developer_usage(request: Request):
+    from server.developer import filter_logs
+    user = _require_login(request)
+    ent, own = _developer_entitlement(user)
+    q = request.query_params
+    def _num(name):
+        try:
+            return float(q[name]) if q.get(name) else None
+        except ValueError:
+            return None
+    result = filter_logs(
+        _own_logs(user), project_id=q.get("project_id") or None,
+        key_id=q.get("key_id") or None, model=q.get("model") or None,
+        status=q.get("status") or None,
+        date_from=_num("date_from"), date_to=_num("date_to"),
+        page=int(q.get("page") or 1),
+        page_size=int(q.get("page_size") or 25))
+    result["entitlement"] = ent
+    result["keys"] = [{"id": k["id"], "name": k.get("name"),
+                       "key_prefix": k.get("key_prefix")}
+                      for k in own.values()]
+    result["projects"] = [{"id": p["id"], "name": p.get("name")}
+                          for p in _get_storage()
+                          .api_project_list(user["id"])]
+    return result
+
+
+@app.get("/api/developer/models")
+def developer_models(request: Request):
+    from server.public_api import models_body
+    _require_login(request)
+    return models_body()
+
+
+@app.get("/api/developer/projects/{project_id}")
+def api_project_detail(project_id: str, request: Request):
+    from server.developer import filter_logs
+    user, record = _owned_api_project(project_id, request)
+    own = _own_keys_by_id(user)
+    logs = [l for l in _own_logs(user)
+            if l.get("project_id") == project_id
+            or l.get("key_id") in (record.get("key_ids") or [])]
+    return {"project": _public_api_project(
+                record, own, _get_api_key_store()),
+            "usage": filter_logs(logs, page=1, page_size=25),
+            "available_keys": [
+                {"id": k["id"], "name": k.get("name"),
+                 "key_prefix": k.get("key_prefix"),
+                 "project_id": k.get("project_id"),
+                 "revoked_at": k.get("revoked_at")}
+                for k in own.values()]}
 
 
 # --- Gallery remix (PR #101): independent draft from a template

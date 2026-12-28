@@ -453,9 +453,15 @@ async function startServer() {
   app.get("/api/auth/keys", proxyToPy);
   app.post("/api/auth/keys", proxyToPy);
   app.delete("/api/auth/keys/:keyId", proxyToPy);
-  // API Projects (PR #101): separate from generated apps.
+  app.post("/api/auth/keys/:keyId/rotate", proxyToPy);
+  app.put("/api/auth/keys/:keyId/project", proxyToPy);
+  // Developer Console (PR #104): one canonical API surface.
+  app.get("/api/developer/overview", proxyToPy);
+  app.get("/api/developer/usage", proxyToPy);
+  app.get("/api/developer/models", proxyToPy);
   app.get("/api/developer/projects", proxyToPy);
   app.post("/api/developer/projects", proxyToPy);
+  app.get("/api/developer/projects/:projectId", proxyToPy);
   app.put("/api/developer/projects/:projectId", proxyToPy);
   app.delete("/api/developer/projects/:projectId", proxyToPy);
   app.post("/api/agent/run", (req, res, next) => {
