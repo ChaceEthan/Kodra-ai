@@ -5,7 +5,7 @@ const read=(p)=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 test("Sidebar studio sections",()=>{
   const s=read("src/components/Sidebar.tsx");
   for(const x of ["EXPLORE","Playground","History","BUILD","New App","My Apps","Gallery",
-    "DEVELOPERS","API Projects","API Keys","API Usage","Documentation","MANAGE","Billing","Settings",
+    "Developer Console","API Projects","API Keys","Usage & Logs","Documentation","MANAGE","Billing","Settings",
     "Collapse sidebar"]) assert.ok(s.includes(x),x);
 });
 

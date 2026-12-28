@@ -14,7 +14,8 @@ import { AgentChat, type AgentMode, type EntriesUpdate } from "./components/Agen
 import { ApiPage } from "./components/ApiPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { ProjectsPage } from "./components/ProjectsPage";
-import { ApiProjectsPage, AppWorkspacePage, GalleryPage, NewAppPage } from "./components/StudioPages";
+import { AppWorkspacePage, GalleryPage, NewAppPage } from "./components/StudioPages";
+import { DeveloperConsole, type DeveloperTab } from "./components/DeveloperConsole";
 import { AccountModal } from "./components/AccountModal";
 import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages";
 import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, SupportPage, TermsPage, type PublicRoute } from "./components/PublicPages";
@@ -60,6 +61,7 @@ export default function App() {
   const [seedPrompt, setSeedPrompt] = useState("");
   const [workspaceAppId, setWorkspaceAppId] = useState<string | null>(null);
   const [autoBuildPrompt, setAutoBuildPrompt] = useState<string | undefined>(undefined);
+  const [developerTab, setDeveloperTab] = useState<DeveloperTab>("overview");
   useEffect(() => { applyPreferences(loadLocalPreferences()); }, []);
   // Developer tools (architecture, training, tokenizer, ...) are
   // admin-only. The toggle itself is hidden from normal users: admin
@@ -332,7 +334,7 @@ export default function App() {
     navigate("/app");
     setBillingSection(section);
     setBillingScrollSignal((n) => n + 1);
-    setView(section === "app" ? "billing" : "api");
+    setView("billing");
     setSidebarOpen(false);
   };
 
@@ -372,8 +374,14 @@ export default function App() {
     setSidebarOpen(false);
     if (next === "playground") { navigate("/app"); setView("chat"); setMode("ask"); return; }
     if (next === "history") { navigate("/app"); setView("chat"); setSidebarOpen(true); return; }
-    if (next === "api-keys" || next === "api-usage" || next === "docs") {
-      openBilling("api"); return;
+    const devTabs: Record<string, DeveloperTab> = {
+      "dev-overview": "overview", "api-projects": "projects",
+      "api-keys": "keys", "api-usage": "usage", "dev-models": "models",
+      "dev-playground": "playground", docs: "docs",
+    };
+    if (devTabs[next]) {
+      navigate("/app"); setDeveloperTab(devTabs[next]);
+      setView("developer"); return;
     }
     navigate("/app");
     setView(next);
@@ -603,7 +611,8 @@ export default function App() {
               </button>
               <span className="truncate text-[15px] font-medium text-slate-200">
                 {{ settings: "Settings", "my-apps": "My Apps", projects: "My Apps", "new-app": "New App",
-                   gallery: "Gallery", "api-projects": "API Projects", workspace: "App workspace" }[view]
+                   gallery: "Gallery", developer: developerTab === "docs" ? "Documentation" : "Developer Console",
+                   billing: "Billing", api: "Billing", workspace: "App workspace" }[view]
                    ?? activeTool?.label ?? "Kodra"}
               </span>
             </>
@@ -662,10 +671,11 @@ export default function App() {
                     onUseInBuild={(prompt) => { setSeedPrompt(prompt); openStudio("new-app"); }}
                     onOpenApp={openProject} />
                 )}
-                {view === "api-projects" && (
-                  <ApiProjectsPage user={user}
+                {view === "developer" && (
+                  <DeveloperConsole user={user} tab={developerTab}
+                    onTab={setDeveloperTab}
                     onOpenAccount={() => openAccount("login")}
-                    onOpenKeys={() => openBilling("api")} />
+                    onOpenBilling={openBilling} />
                 )}
                 {view === "settings" && (
                   <SettingsPage

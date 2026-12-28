@@ -356,7 +356,7 @@ class AccountStore:
                     == user["email"])]
 
     def create_own_api_key(self, user: Optional[Dict[str, Any]],
-                           name: Any):
+                           name: Any, project_id: Any = None):
         """Create a key for a logged-in account. Plan/quota follow the
         account's current api_plan (never client input). At most
         MAX_ACTIVE_API_KEYS_PER_ACCOUNT active keys per account, so
@@ -405,7 +405,8 @@ class AccountStore:
             plan = "free"
         return self.keys.create_key(
             name, plan=plan, owner_email=user["email"],
-            user_id=user["id"])
+            user_id=user["id"],
+            project_id=(str(project_id)[:64] if project_id else None))
 
     # -- updates (billing webhook) --------------------------------------
     def get_by_email(self, email: str) -> Optional[Dict[str, Any]]:

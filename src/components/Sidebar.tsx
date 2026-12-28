@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, BarChart3, BookOpen, ChevronLeft, ChevronRight, ChevronUp, FolderOpen, HelpCircle, History, KeyRound, LayoutGrid, LogIn, LogOut, Pencil, Play, Plus, Search, Settings, Trash2, User, Wallet, X } from "lucide-react";
+import { Archive, ArchiveRestore, BarChart3, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FolderOpen, HelpCircle, History, KeyRound, LayoutGrid, LogIn, LogOut, Pencil, Play, Plus, Search, Settings, Trash2, User, Wallet, X } from "lucide-react";
 import { planLabel, type KodraUser } from "../account";
 import type { BillingSection } from "../tools";
 import { KodraLogo } from "./KodraLogo";
@@ -80,6 +80,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [showArchived, setShowArchived] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(true);
   const visible = conversations.filter(
     (c) => c.entries.length > 0 && Boolean(c.archived) === showArchived &&
       c.title.toLowerCase().includes(query.trim().toLowerCase()),
@@ -118,10 +119,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           ["BUILD", [["New App", Plus, () => onOpenStudio ? onOpenStudio("new-app") : onNewChat()],
                      ["My Apps", FolderOpen, () => (onOpenProjects ? onOpenProjects() : onNewChat())],
                      ["Gallery", LayoutGrid, () => onOpenStudio ? onOpenStudio("gallery") : onOpenTemplates?.()]]],
-          ["DEVELOPERS", [["API Projects", FolderOpen, () => onOpenStudio ? onOpenStudio("api-projects") : onOpenBilling("api")],
-                          ["API Keys", KeyRound, () => onOpenStudio ? onOpenStudio("api-keys") : onOpenBilling("api")],
-                          ["API Usage", BarChart3, () => onOpenStudio ? onOpenStudio("api-usage") : onOpenBilling("api")],
-                          ["Documentation", BookOpen, () => onOpenStudio ? onOpenStudio("docs") : onOpenBilling("api")]]],
+          ["DEVELOPERS", [["Documentation", BookOpen, () => onOpenStudio ? onOpenStudio("docs") : onOpenBilling("api")]]],
           ["MANAGE", [["Billing", Wallet, () => onOpenBilling("app")],
                       ["Settings", Settings, onOpenSettings]]],
         ] as [string, [string, any, () => void][]][]).map(([section, items]) => (
@@ -138,6 +136,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>))}
             </div>
           </div>))}
+        <div>
+          {!collapsed && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Developers</p>}
+          <button onClick={() => setConsoleOpen(!consoleOpen)} aria-expanded={consoleOpen}
+            title="Developer Console"
+            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-300 hover:bg-white/5 ${collapsed ? "justify-center" : ""}`}>
+            <KeyRound className="h-[18px] w-[18px] shrink-0 text-slate-400" />
+            {!collapsed && <span className="flex-1 text-left">Developer Console</span>}
+            {!collapsed && <ChevronDown className={`h-4 w-4 text-slate-500 transition-transform ${consoleOpen ? "" : "-rotate-90"}`} />}
+          </button>
+          {consoleOpen && !collapsed && (
+            <div className="ml-4 space-y-0.5 border-l border-white/10 pl-2">
+              {[["Overview", "dev-overview"], ["API Projects", "api-projects"],
+                ["API Keys", "api-keys"], ["Usage & Logs", "api-usage"],
+                ["Models", "dev-models"], ["API Playground", "dev-playground"]].map(([label, view]) => (
+                <button key={view} onClick={() => onOpenStudio ? onOpenStudio(view) : onOpenBilling("api")}
+                  className="flex w-full items-center rounded-xl px-3 py-1.5 text-left text-[13px] text-slate-400 hover:bg-white/5 hover:text-white">
+                  {label}</button>))}
+            </div>)}
+        </div>
         {!collapsed && (
           <label className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-400 focus-within:bg-white/5">
             <Search className="h-[18px] w-[18px] shrink-0" />
@@ -206,6 +223,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Help, Settings, account menu. Diagnostics, billing details
           and Developer mode live in Settings, not the sidebar. */}
       <div className="border-t border-white/10 px-3 py-2">
+        {!collapsed && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Account</p>}
         <button onClick={() => onNavigate?.("/support")}
           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-slate-300 hover:bg-white/5">
           <HelpCircle className="h-[18px] w-[18px] shrink-0 text-slate-400" /> {!collapsed && "Help & Support"}
@@ -217,8 +235,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="relative mt-1">
             {accountOpen && (
               <div className="absolute bottom-full left-0 right-0 mb-2 rounded-2xl border border-white/10 bg-[#242424] p-1.5 shadow-2xl">
-                {[["Profile", "profile"], ["Subscription", "subscription"],
-                  ["Usage", "usage"], ["Settings", "general"]].map(([label, sec]) => (
+                {[["My Account", "profile"], ["Settings", "general"]].map(([label, sec]) => (
                   <button key={sec} onClick={() => { setAccountOpen(false);
                       onOpenSettingsSection ? onOpenSettingsSection(sec) : onOpenSettings(); }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-slate-200 hover:bg-white/10">

@@ -506,6 +506,26 @@ class JsonStorage:
                                "api_projects", kept)
             return True
 
+    # -- API request logs (PR #104: metadata only, no prompts) ----
+    @property
+    def _api_logs_path(self):
+        return (self.projects_path + ".api-logs.json"
+                if self.projects_path else None)
+
+    def api_log_insert(self, record):
+        with self._projects_lock:
+            records = _load_json_records(self._api_logs_path, "api_logs")
+            records.append(record)
+            _save_json_records(self._api_logs_path, "api_logs",
+                               records[-5000:])
+
+    def api_log_list(self, user_id, limit=1000):
+        with self._projects_lock:
+            records = _load_json_records(self._api_logs_path, "api_logs")
+        mine = [dict(r) for r in records if r.get("user_id") == user_id]
+        return sorted(mine, key=lambda r: r.get("created_at") or 0,
+                      reverse=True)[:limit]
+
 
 _SCHEMA = [
     """
@@ -564,6 +584,16 @@ _SCHEMA = [
     """,
     "CREATE INDEX IF NOT EXISTS kodra_api_projects_user_idx "
     "ON kodra_api_projects (user_id)",
+    """
+    CREATE TABLE IF NOT EXISTS kodra_api_request_logs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        record JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS kodra_api_logs_user_idx "
+    "ON kodra_api_request_logs (user_id)",
     """
     CREATE TABLE IF NOT EXISTS kodra_learning_outcomes (
         id TEXT PRIMARY KEY,
@@ -1224,6 +1254,25 @@ class PostgresStorage:
                 (project_id, user_id))
             return cursor.rowcount > 0
         return self._run(work)
+
+    def api_log_insert(self, record):
+        def work(cursor):
+            cursor.execute(
+                "INSERT INTO kodra_api_request_logs "
+                "(id, user_id, record) VALUES (%s, %s, %s::jsonb) "
+                "ON CONFLICT (id) DO NOTHING",
+                (record["id"], record.get("user_id"),
+                 json.dumps(record)))
+        self._run(work)
+
+    def api_log_list(self, user_id, limit=1000):
+        def work(cursor):
+            cursor.execute(
+                "SELECT record FROM kodra_api_request_logs "
+                "WHERE user_id = %s ORDER BY created_at DESC LIMIT %s",
+                (user_id, limit))
+            return [_as_record(r[0]) for r in cursor.fetchall()]
+        return [r for r in self._run(work) if r]
 
 
 def make_storage(keys_path: Optional[str] = None,
