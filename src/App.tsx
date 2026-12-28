@@ -535,6 +535,7 @@ export default function App() {
           c.id === id ? { ...c, archived, updatedAt: Date.now() } : c))}
       onOpenHistory={openHistory}
       user={user}
+      profileName={user?.preferences?.display_name || ""}
       onOpenAccount={() => openAccount("login")}
       onNavigate={navigate}
       onLogout={handleLogout}
@@ -768,7 +769,8 @@ export default function App() {
                     developerModeBusy={developerModeBusy}
                     onToggleDeveloperMode={toggleDeveloperMode}
                     onOpenTool={openTool}
-                    onPreferencesChange={(p: KodraPreferences) => setMode(p.default_mode)}
+                    onPreferencesChange={(p: KodraPreferences) => { setMode(p.default_mode);
+                      setUser((u) => u ? { ...u, preferences: { ...(u.preferences||{}), ...p } } : u); }}
                     onOpenAccount={() => openAccount("login")}
                     onOpenBilling={openBilling}
                     onLogout={handleLogout}
