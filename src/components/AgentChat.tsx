@@ -10,6 +10,8 @@ import { friendlyError, hasInternals, serverErrorMessage, answerTextForDisplay }
 import { BUILD_STYLES, BUILD_TEMPLATES } from "../buildTemplates";
 import { BUILD_MODE_KEY, BUILD_STEPS, buildLooksIncomplete, buildStepIndex, formatElapsed, codeRevealUnits, newBuildRequestId, planFromPrompt, resolveBuildModePref, revealedLines, type BuildModePref } from "../buildPlan";
 import { BuildCreditIndicator, BuildModeSelect, BuildPlanView } from "./BuildModeSelect";
+import { AskCreditIndicator, AskModeSelect } from "./AskModeSelect";
+import { ASK_MODE_KEY, ASK_SUGGESTIONS, askContextPrefix, newAskRequestId, resolveAskMode, type AskIntelligenceMode } from "../askModes";
 import { attachmentKind, IMAGE_ACCEPT, imageAttachmentContext, imagePayloads, processImageFile, sentImages, isValidReferenceUrl, listZipEntries, referenceContext, textAttachmentContext, validateAttachment, zipAttachmentContext, type Attachment, type ImagePayload } from "../attachments";
 import { fixTargetMismatch, isValidRepo, normalizeRepo } from "../repoAttach";
 import { blobToVoiceNote, formatDuration, MAX_RECORDING_SECONDS, normalizeAudioMime, openMicrophoneStream, pickRecordingMimeType, stopStream, voiceErrorMessage, VOICE_UNSUPPORTED_MESSAGE, waveformBars, type VoiceBubble, type VoiceNotePayload } from "../voice";
@@ -133,13 +135,6 @@ interface AgentChatProps {
   onBackToProjects?: () => void;
 }
 
-const EXAMPLES = [
-  "How do I use Kodra to build an app or website?",
-  "How do I fix a bug in my GitHub repository?",
-  "How do I explain code or an error with Kodra?",
-  "How do plans, credits and the Kodra API work?",
-];
-
 const TEMPLATE_ICONS: Record<string, React.FC<{ className?: string }>> = {
   cart: ShoppingCart, film: Film, utensils: UtensilsCrossed,
   trophy: Trophy, briefcase: Briefcase, rocket: Rocket,
@@ -187,6 +182,17 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     setBuildModePref(pref);
     try { window.localStorage.setItem(BUILD_MODE_KEY, pref); } catch { /* private mode */ }
   };
+  // Ask intelligence (PR #109): Auto default, Deep Think = backend
+  // analyze + verify passes. Build controls stay in Build only.
+  const [askMode, setAskMode] = useState<AskIntelligenceMode>(() => {
+    try { return resolveAskMode(window.localStorage.getItem(ASK_MODE_KEY)); }
+    catch { return "auto"; }
+  });
+  const chooseAskMode = (m: AskIntelligenceMode) => {
+    setAskMode(m);
+    try { window.localStorage.setItem(ASK_MODE_KEY, m); } catch { /* private mode */ }
+  };
+  const askAbortRef = useRef<AbortController | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   useEffect(() => { if (openTemplatesSignal) setShowTemplates(true); }, [openTemplatesSignal]);
   // Plan First: image payloads waiting for Allow, by entry index.
@@ -1127,29 +1133,43 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const askImages = imagePayloads(attachments);
     const askDisplayImages = sentImages(attachments);
     const askContext = attachmentContext();
+    const intelligence = askMode;
+    // One id per question: double taps / refresh resends / the 409
+    // busy retry can never charge credits twice (server ledger).
+    const requestId = newAskRequestId();
+    const contextPrefix = askContextPrefix(entries);
     setAttachments([]);
     stickToBottomRef.current = true;
     setLoading(true);
     setTask("");
     setToolsOpen(false);
+    const controller = new AbortController();
+    askAbortRef.current = controller;
     const runOnce = () =>
       apiFetch("/api/agent/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
-          task: trimmed + askContext,
+          task: contextPrefix + trimmed + askContext,
           mode: entryMode,
+          intelligence_mode: intelligence,
+          client_request_id: requestId,
           approve_mutations: false,
           images: askImages.length ? askImages : undefined,
         }),
       });
-    // One retry on 409 (another run briefly holding the server lock,
-    // e.g. a slow provider fallback) instead of an instant failure.
     runOnce()
       .then(async (res) => {
         if (res.status === 409) {
-          await new Promise((r) => setTimeout(r, 4000));
-          return runOnce();
+          // Retry once only when another run held the lock (that
+          // attempt was refunded server-side, same request id).
+          const peek = await res.clone().json().catch(() => null);
+          const detail = serverErrorMessage(peek, 409);
+          if (/already running/i.test(detail)) {
+            await new Promise((r) => setTimeout(r, 4000));
+            if (!controller.signal.aborted) return runOnce();
+          }
         }
         return res;
       })
@@ -1162,15 +1182,18 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         }
         append({ task: askDisplay, mode: entryMode, images: askDisplayImages.length ? askDisplayImages : undefined, result: data });
       })
-      .catch(() => {
+      .catch((err) => {
         append({
           task: askDisplay,
           mode: entryMode,
           images: askDisplayImages.length ? askDisplayImages : undefined,
-          error: "Kodra couldn't complete that. Please try again.",
+          error: err?.name === "AbortError"
+            ? "Cancelled. Kodra stopped waiting for this answer - ask again when ready."
+            : "Kodra couldn't complete that. Please try again.",
         });
       })
       .finally(() => {
+        if (askAbortRef.current === controller) askAbortRef.current = null;
         setLoading(false);
       });
   };
@@ -1195,6 +1218,9 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     }
     const askImages = imagePayloads(attachments);
     const askDisplayImages = sentImages(attachments);
+    const requestId = newAskRequestId();
+    const controller = new AbortController();
+    askAbortRef.current = controller;
     setAttachments([]);
     stickToBottomRef.current = true;
     setLoading(true);
@@ -1203,9 +1229,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     const runOnce = () => apiFetch("/api/agent/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({
         task: typed || "Voice message",
         mode: "ask",
+        intelligence_mode: askMode,
+        client_request_id: requestId,
         approve_mutations: false,
         images: askImages.length ? askImages : undefined,
         audio: payload,
@@ -1214,8 +1243,11 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     runOnce()
       .then(async (res) => {
         if (res.status === 409) {
-          await new Promise((r) => setTimeout(r, 4000));
-          return runOnce();
+          const peek = await res.clone().json().catch(() => null);
+          if (/already running/i.test(serverErrorMessage(peek, 409))) {
+            await new Promise((r) => setTimeout(r, 4000));
+            if (!controller.signal.aborted) return runOnce();
+          }
         }
         return res;
       })
@@ -1235,11 +1267,16 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                    ? { ...bubble, transcript: data.transcript } : bubble,
                  result: data });
       })
-      .catch(() => append({
+      .catch((err) => append({
         task: typed || "Voice message", mode: "ask", voice: bubble,
-        error: "Kodra couldn't hear that voice message. Please try again.",
+        error: err?.name === "AbortError"
+          ? "Cancelled. Kodra stopped waiting for this answer."
+          : "Kodra couldn't hear that voice message. Please try again.",
       }))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (askAbortRef.current === controller) askAbortRef.current = null;
+        setLoading(false);
+      });
   };
 
   const empty = entries.length === 0 && !loading;
@@ -1255,14 +1292,15 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               <h2 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
                 {mode === "build" && !fixAttached
                   ? "What do you want to build?"
-                  : "Hello! How can Kodra help?"}
+                  : fixAttached ? "Hello! How can Kodra help?"
+                  : "How can Kodra help?"}
               </h2>
               <p className="mt-2 max-w-md text-sm text-slate-400">
                 {fixAttached
                   ? `Describe what to fix${fixRepo.trim() ? ` in ${fixRepo.trim()}` : ""} and Kodra will do it right here in this chat.`
                   : mode === "build"
                     ? "Turn your ideas into real websites and applications."
-                    : "Ask about the code, switch to Build to create a website or app, or attach a GitHub repo from the + menu."}
+                    : "Ask, learn, solve problems and explore ideas."}
               </p>
               {mode === "build" && !fixAttached ? (
                 <div className="mt-6 w-full text-left">
@@ -1340,20 +1378,27 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 </div>
               ) : (
               <div className="mt-7 flex flex-wrap justify-center gap-2">
-                {(fixAttached ? FIX_EXAMPLES : EXAMPLES).map((ex) => (
+                {fixAttached ? FIX_EXAMPLES.map((ex) => (
                   <button
                     key={ex}
                     onClick={() => {
-                      if (fixAttached) {
-                        setTask(ex);
-                        textareaRef.current?.focus();
-                      } else {
-                        send(ex);
-                      }
+                      setTask(ex);
+                      textareaRef.current?.focus();
                     }}
                     className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[13px] text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-300"
                   >
                     {ex}
+                  </button>
+                )) : ASK_SUGGESTIONS.map((sug) => (
+                  <button
+                    key={sug.label}
+                    onClick={() => {
+                      setTask(sug.starter);
+                      textareaRef.current?.focus();
+                    }}
+                    className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[13px] text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-300"
+                  >
+                    {sug.label}
                   </button>
                 ))}
               </div>
@@ -1851,7 +1896,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
               {loading && !buildingActive && (
                 <div className="flex gap-3">
                   <KodraLogo className="mt-0.5 h-7 w-7" />
-                  <div className="flex items-center gap-1.5 pt-2">
+                  <div className="flex items-center gap-2 pt-2">
+                    <span className="text-xs text-slate-400">
+                      {mode === "ask" && askMode === "deep"
+                        ? "Deep thinking - analyzing, then verifying…"
+                        : "Thinking…"}
+                    </span>
                     {[0, 1, 2].map((d) => (
                       <span
                         key={d}
@@ -1859,6 +1909,13 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                         style={{ animationDelay: `${d * 0.15}s` }}
                       />
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => askAbortRef.current?.abort()}
+                      className="ml-1 rounded-full border border-white/15 px-3 py-1 text-xs text-slate-300 hover:text-white"
+                    >
+                      Cancel
+                    </button>
                   </div>
                 </div>
               )}
@@ -2098,6 +2155,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 <>
                   <BuildModeSelect value={buildModePref} onChange={chooseBuildMode} />
                   <BuildCreditIndicator />
+                </>
+              )}
+              {mode === "ask" && !fixAttached && (
+                <>
+                  <AskModeSelect value={askMode} onChange={chooseAskMode} />
+                  <AskCreditIndicator mode={askMode} />
                 </>
               )}
               <span className="min-w-0 flex-1" />

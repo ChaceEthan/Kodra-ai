@@ -67,6 +67,7 @@ const AGENT_PROXY_TIMEOUT_MS = resolvePort(process.env.KODRA_AGENT_PROXY_TIMEOUT
 // request spends Gemini quota). Run mode stays behind KODRA_API_KEY.
 const AGENT_ASK_RATE_LIMIT = resolvePort(process.env.KODRA_AGENT_ASK_RATE_LIMIT_PER_HOUR, 30);
 const ASK_MAX_STEPS = 8;
+const ASK_DEEP_MAX_STEPS = 10; // Deep Think analyze pass (PR #109)
 
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.KODRA_ALLOWED_ORIGINS);
 
@@ -197,7 +198,8 @@ async function startServer() {
       return;
     }
     // Instant knowledge prompts spend no provider quota: never rate-limit.
-    if (!hasImageAttachments(req.body) &&
+    const deepThink = (req.body as any)?.intelligence_mode === "deep";
+    if (!deepThink && !hasImageAttachments(req.body) &&
         isInstantAskPrompt((req.body as any)?.task)) { next(); return; }
     const decision = askRateLimiter.check(req.ip || req.socket.remoteAddress || "unknown");
     if (!decision.allowed) {
@@ -209,8 +211,9 @@ async function startServer() {
       return;
     }
     const requested = Number((req.body as any)?.max_steps);
+    const cap = deepThink ? ASK_DEEP_MAX_STEPS : ASK_MAX_STEPS;
     (req.body as any).max_steps =
-      Number.isFinite(requested) && requested > 0 ? Math.min(requested, ASK_MAX_STEPS) : ASK_MAX_STEPS;
+      Number.isFinite(requested) && requested > 0 ? Math.min(requested, cap) : cap;
     next();
   }
 
@@ -484,7 +487,10 @@ async function startServer() {
     }
     // Image/voice attached: never an instant/canned answer - the
     // backend must answer from the media itself.
+    // Deep Think bypasses canned instant answers: it must really
+    // run the analyze + verify workflow on the backend.
     const reply = hasImageAttachments(req.body) || hasAudioAttachment(req.body)
+        || (req.body as any)?.intelligence_mode === "deep"
       ? null
       : instantAskReply((req.body as any)?.task, (req.body as any)?.mode);
     if (reply !== null) {

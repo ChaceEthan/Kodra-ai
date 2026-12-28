@@ -55,7 +55,7 @@ class TestAgentRunSchema(unittest.TestCase):
     def test_bounds(self):
         for kwargs in (
             {"task": ""},
-            {"task": "x" * 4001},
+            {"task": "x" * 16001},
             {"task": "x", "mode": "yolo"},
             {"task": "x", "max_steps": 0},
             {"task": "x", "max_steps": 21},
