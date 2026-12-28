@@ -13,6 +13,7 @@ import { TestRunner } from "./components/TestRunner";
 import { AgentChat, type AgentMode, type EntriesUpdate } from "./components/AgentChat";
 import { ApiPage } from "./components/ApiPage";
 import { SettingsPage } from "./components/SettingsPage";
+import { ProjectsPage } from "./components/ProjectsPage";
 import { AccountModal } from "./components/AccountModal";
 import { ResetPasswordPage, VerifyEmailPage } from "./components/EmailAuthPages";
 import { ContactPage, LandingPage, PricingPage, PrivacyPage, RefundPage, SupportPage, TermsPage, type PublicRoute } from "./components/PublicPages";
@@ -423,6 +424,7 @@ export default function App() {
       onOpenTool={openTool}
       onFixRepo={openFixRepo}
       onOpenProject={openProject}
+      onOpenProjects={() => { navigate("/app"); setView("projects"); setSidebarOpen(false); }}
       onOpenBilling={openBilling}
       onOpenSettings={() => openSettings()}
       onOpenSettingsSection={openSettings}
@@ -576,7 +578,7 @@ export default function App() {
                 <ArrowLeft className="h-4 w-4" /> Chat
               </button>
               <span className="truncate text-[15px] font-medium text-slate-200">
-                {view === "settings" ? "Settings" : activeTool?.label ?? "Kodra"}
+                {view === "settings" ? "Settings" : view === "projects" ? "My projects" : activeTool?.label ?? "Kodra"}
               </span>
             </>
           )}
@@ -612,6 +614,10 @@ export default function App() {
                 {developerMode && view === "attention" && <AttentionVisualizer />}
                 {developerMode && view === "training" && <TrainingDashboard />}
                 {developerMode && view === "generation" && <GenerationPlayground />}
+                {view === "projects" && (
+                  <ProjectsPage user={user} onOpenProject={openProject}
+                    onOpenAccount={() => openAccount("login")} />
+                )}
                 {view === "settings" && (
                   <SettingsPage
                     user={user}
